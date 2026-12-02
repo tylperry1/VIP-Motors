@@ -107,8 +107,9 @@ export function LoginForm() {
   if (step === "code") {
     return (
       <div>
-        <h1 className="text-[28px] font-bold tracking-tight text-slate-900">Two-factor verification</h1>
-        <p className="mt-1 text-sm text-slate-500">
+        <p className="text-[10px] font-semibold uppercase tracking-[0.24em] text-brand-600">Step 2 of 2</p>
+        <h1 className="mt-2 text-[26px] font-bold tracking-tight text-navy-900">Two-factor verification</h1>
+        <p className="mt-1.5 text-sm text-[#6f6a60]">
           {useRecoveryCode
             ? "Enter one of the recovery codes you saved when you enabled two-factor."
             : "Enter the 6-digit code from your authenticator app."}
@@ -158,7 +159,7 @@ export function LoginForm() {
           <button
             type="submit"
             disabled={submitting || (useRecoveryCode ? recoveryCode.trim().length < 6 : code.length !== 6)}
-            className="inline-flex h-12 w-full items-center justify-center rounded-lg bg-navy-800 px-4 text-sm font-semibold text-white transition-colors hover:bg-navy-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-navy-700 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60"
+            className="btn-primary h-12 w-full"
           >
             {submitting ? "Verifying…" : "Verify and sign in"}
           </button>
@@ -185,8 +186,9 @@ export function LoginForm() {
 
   return (
     <div>
-      <h1 className="text-[28px] font-bold tracking-tight text-slate-900">Sign In</h1>
-      <p className="mt-1 text-sm text-slate-500">Access the VIP Motors Title Tracker</p>
+              <p className="text-[10px] font-semibold uppercase tracking-[0.24em] text-brand-600">Secure access</p>
+      <h1 className="mt-2 text-[26px] font-bold tracking-tight text-navy-900">Sign In</h1>
+      <p className="mt-1.5 text-sm text-[#6f6a60]">Access the VIP Motors Title Tracker</p>
 
       {errorBanner}
 
@@ -262,7 +264,7 @@ export function LoginForm() {
         <button
           type="submit"
           disabled={submitting}
-          className="inline-flex h-12 w-full items-center justify-center rounded-lg bg-navy-800 px-4 text-sm font-semibold text-white transition-colors hover:bg-navy-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-navy-700 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60"
+          className="btn-primary h-12 w-full"
         >
           {submitting ? "Signing in…" : "Sign In"}
         </button>
