@@ -1,28 +1,42 @@
 export const APP_NAME = "VIP Motors Title Tracker";
 
 export type TitleStatus =
+  | "ready_to_process"
+  | "issue"
+  | "not_completed"
+  | "completed"
+  | "waiting_on_bmv"
+  | "title_out"
+  | "waiting_on_documents"
   | "awaiting_title"
   | "title_received"
   | "needs_processing"
   | "submitted_bmv"
   | "issue_rejection"
-  | "title_issued"
-  | "completed";
+  | "title_issued";
 
 type StatusDefinition = {
   value: TitleStatus;
   label: string;
   tone: "yellow" | "blue" | "red" | "green";
+  /** Statuses carried over from the previous version, kept so old records stay readable. */
+  legacy?: boolean;
 };
 
 export const TITLE_STATUSES: StatusDefinition[] = [
-  { value: "awaiting_title", label: "Awaiting Title", tone: "yellow" },
-  { value: "title_received", label: "Title Received", tone: "blue" },
-  { value: "needs_processing", label: "Needs Processing", tone: "blue" },
-  { value: "submitted_bmv", label: "Submitted to BMV", tone: "blue" },
-  { value: "issue_rejection", label: "Issue / Rejection", tone: "red" },
-  { value: "title_issued", label: "Title Issued", tone: "green" },
+  { value: "ready_to_process", label: "Ready To Process", tone: "yellow" },
+  { value: "issue", label: "Issue", tone: "red" },
+  { value: "not_completed", label: "NOT COMPLETED", tone: "red" },
   { value: "completed", label: "Completed", tone: "green" },
+  { value: "waiting_on_bmv", label: "Waiting on BMV", tone: "blue" },
+  { value: "title_out", label: "Title Out", tone: "blue" },
+  { value: "waiting_on_documents", label: "Waiting on Documents", tone: "yellow" },
+  { value: "awaiting_title", label: "Awaiting Title (legacy)", tone: "yellow", legacy: true },
+  { value: "title_received", label: "Title Received (legacy)", tone: "blue", legacy: true },
+  { value: "needs_processing", label: "Needs Processing (legacy)", tone: "blue", legacy: true },
+  { value: "submitted_bmv", label: "Submitted to BMV (legacy)", tone: "blue", legacy: true },
+  { value: "issue_rejection", label: "Issue / Rejection (legacy)", tone: "red", legacy: true },
+  { value: "title_issued", label: "Title Issued (legacy)", tone: "green", legacy: true },
 ];
 
 export const TITLE_STATUS_VALUES = TITLE_STATUSES.map((status) => status.value);
@@ -65,22 +79,45 @@ export function titleSourceLabel(value: string | null): string {
 }
 
 export const DOCUMENT_CATEGORIES = [
+  { value: "bmv_receipt", label: "BMV Receipt" },
+  { value: "title_application", label: "Title Application" },
   { value: "original_title", label: "Original Title" },
-  { value: "reassigned_title", label: "Reassigned Title" },
+  { value: "returned_title", label: "Returned Title" },
+  { value: "customer_paperwork", label: "Customer Paperwork" },
+  { value: "power_of_attorney", label: "Power of Attorney" },
+  { value: "tax_form", label: "Tax Form" },
   { value: "bill_of_sale", label: "Bill of Sale" },
+  { value: "reassigned_title", label: "Reassigned Title" },
   { value: "purchase_documents", label: "Purchase Documents" },
   { value: "st_108", label: "ST-108" },
   { value: "st_921", label: "ST-921" },
-  { value: "power_of_attorney", label: "Power of Attorney" },
   { value: "odometer_disclosure", label: "Odometer Disclosure" },
   { value: "vin_inspection", label: "VIN Inspection" },
   { value: "customer_id", label: "Customer ID" },
+  { value: "receipt", label: "Receipt" },
   { value: "other", label: "Other" },
 ] as const;
 
 export type DocumentCategory = (typeof DOCUMENT_CATEGORIES)[number]["value"];
 
 export const DOCUMENT_CATEGORY_VALUES = DOCUMENT_CATEGORIES.map((category) => category.value);
+
+export const EXPENSE_DOCUMENT_CATEGORIES = [
+  { value: "receipt", label: "Receipt" },
+  { value: "bmv_receipt", label: "BMV Receipt" },
+  { value: "tax_form", label: "Tax Form" },
+  { value: "other", label: "Other" },
+] as const;
+
+export const TITLE_OUT_DOCUMENT_CATEGORIES = [
+  { value: "bmv_receipt", label: "BMV Receipt" },
+  { value: "title_application", label: "Title Application" },
+  { value: "returned_title", label: "Returned Title" },
+  { value: "customer_paperwork", label: "Customer Paperwork" },
+  { value: "power_of_attorney", label: "Power of Attorney" },
+  { value: "tax_form", label: "Tax Form" },
+  { value: "other", label: "Other" },
+] as const;
 
 export function documentCategoryLabel(value: string): string {
   return DOCUMENT_CATEGORIES.find((category) => category.value === value)?.label ?? value;
@@ -155,5 +192,70 @@ export const STATE_CODES = US_STATES.map((state) => state.code);
 
 /** Indiana, Ohio and Kentucky are pinned first in pickers. */
 export const PRIORITY_STATE_CODES = ["IN", "OH", "KY"] as const;
+
+export const PAYMENT_METHODS = [
+  { value: "company_card", label: "Company Card" },
+  { value: "personal_card", label: "Personal Card" },
+  { value: "cash", label: "Cash" },
+  { value: "check", label: "Check" },
+  { value: "ach", label: "ACH / Bank Transfer" },
+  { value: "other", label: "Other" },
+] as const;
+
+export const PAYMENT_METHOD_VALUES = PAYMENT_METHODS.map((method) => method.value);
+
+export function paymentMethodLabel(value: string | null): string {
+  if (!value) return "—";
+  return PAYMENT_METHODS.find((method) => method.value === value)?.label ?? value;
+}
+
+export const EXPENSE_CATEGORIES = [
+  { value: "bmv_fees", label: "BMV Fees" },
+  { value: "title_fees", label: "Title Fees" },
+  { value: "registration", label: "Registration" },
+  { value: "gas", label: "Gas" },
+  { value: "parking", label: "Parking" },
+  { value: "travel", label: "Travel" },
+  { value: "general_dealership", label: "General Dealership Expense" },
+  { value: "other", label: "Other" },
+] as const;
+
+export const EXPENSE_CATEGORY_VALUES = EXPENSE_CATEGORIES.map((category) => category.value);
+
+export function expenseCategoryLabel(value: string): string {
+  return EXPENSE_CATEGORIES.find((category) => category.value === value)?.label ?? value;
+}
+
+export const REIMBURSEMENT_STATUSES = [
+  { value: "not_requested", label: "Not Submitted", tone: "slate" },
+  { value: "pending", label: "Outstanding", tone: "yellow" },
+  { value: "reimbursed", label: "Reimbursed", tone: "green" },
+  { value: "denied", label: "Not Reimbursable", tone: "red" },
+] as const;
+
+export type ReimbursementStatus = (typeof REIMBURSEMENT_STATUSES)[number]["value"];
+
+export const REIMBURSEMENT_STATUS_VALUES = REIMBURSEMENT_STATUSES.map((status) => status.value);
+
+export function reimbursementStatusLabel(value: string): string {
+  return REIMBURSEMENT_STATUSES.find((status) => status.value === value)?.label ?? value;
+}
+
+export const TITLE_SUBMISSION_STATUSES = [
+  { value: "preparing", label: "Preparing", tone: "yellow" },
+  { value: "submitted", label: "Submitted", tone: "blue" },
+  { value: "waiting", label: "Waiting on BMV", tone: "blue" },
+  { value: "received", label: "Received", tone: "green" },
+  { value: "completed", label: "Completed", tone: "green" },
+  { value: "issue", label: "Issue", tone: "red" },
+] as const;
+
+export type TitleSubmissionStatus = (typeof TITLE_SUBMISSION_STATUSES)[number]["value"];
+
+export const TITLE_SUBMISSION_STATUS_VALUES = TITLE_SUBMISSION_STATUSES.map((status) => status.value);
+
+export function titleSubmissionStatusLabel(value: string): string {
+  return TITLE_SUBMISSION_STATUSES.find((status) => status.value === value)?.label ?? value;
+}
 
 export const PAGE_SIZE_DEFAULT = 10;

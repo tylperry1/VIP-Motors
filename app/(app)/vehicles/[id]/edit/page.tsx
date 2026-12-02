@@ -27,9 +27,9 @@ export default async function EditVehiclePage({ params }: Params) {
         className="inline-flex items-center gap-1 text-sm font-medium text-slate-500 hover:text-slate-700"
       >
         <ChevronLeftIcon className="h-4 w-4" />
-        Back to Vehicle
+        Back to Title Record
       </Link>
-      <h1 className="mt-3 text-2xl font-bold tracking-tight text-slate-900">Edit Vehicle</h1>
+      <h1 className="mt-3 text-2xl font-bold tracking-tight text-slate-900">Edit Title Record</h1>
       <p className="mt-1 text-sm text-slate-500">
         {vehicle.year} {vehicle.make} {vehicle.model} · VIN {vehicle.vin}
       </p>
@@ -63,6 +63,11 @@ export default async function EditVehiclePage({ params }: Params) {
           date_submitted: vehicle.date_submitted?.slice(0, 10) ?? "",
           date_issued: vehicle.date_issued?.slice(0, 10) ?? "",
           notes: vehicle.notes ?? "",
+          deal_number: vehicle.deal_number ?? "",
+          bmv_state: vehicle.bmv_state ?? "",
+          paid_via: vehicle.paid_via ?? "",
+          contact_date: vehicle.contact_date?.slice(0, 10) ?? "",
+          complete_by: vehicle.complete_by?.slice(0, 10) ?? "",
         }}
       />
     </div>

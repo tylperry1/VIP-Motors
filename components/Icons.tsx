@@ -6,6 +6,35 @@ function base(className?: string) {
   return className ?? "h-4 w-4";
 }
 
+export function DashboardIcon({ className }: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" className={base(className)} aria-hidden="true">
+      <rect x="3.5" y="3.5" width="7" height="7" rx="1.4" />
+      <rect x="13.5" y="3.5" width="7" height="7" rx="1.4" />
+      <rect x="3.5" y="13.5" width="7" height="7" rx="1.4" />
+      <rect x="13.5" y="13.5" width="7" height="7" rx="1.4" />
+    </svg>
+  );
+}
+
+export function ReceiptIcon({ className }: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" className={base(className)} aria-hidden="true">
+      <path d="M6 3.5h12v17l-2.4-1.6-2.4 1.6-2.4-1.6L8.4 20.5 6 18.9V3.5Z" strokeLinejoin="round" />
+      <path d="M9 8h6M9 11.5h6M9 15h3.5" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+export function SendIcon({ className }: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" className={base(className)} aria-hidden="true">
+      <path d="M20.5 3.5 10 14" strokeLinecap="round" />
+      <path d="m20.5 3.5-6.2 17-4.3-6.5-6.5-4.3 17-6.2Z" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
 export function CarIcon({ className }: IconProps) {
   return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" className={base(className)} aria-hidden="true">

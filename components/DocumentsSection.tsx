@@ -21,13 +21,22 @@ import {
   MAX_DOCUMENT_BYTES,
   documentCategoryLabel,
 } from "@/lib/constants";
-import { DOCUMENT_PREFIX, sanitizeFilename } from "@/lib/document-paths";
+import { documentPrefix, sanitizeFilename } from "@/lib/document-paths";
 import { fileKind, formatBytes, formatDateTime } from "@/lib/format";
 import type { DocumentRecord } from "@/lib/vehicles";
 
+export type DocumentOwnerType = "vehicle" | "expense" | "submission";
+
+type CategoryOption = { value: string; label: string };
+
 type Props = {
-  vehicleId: string;
   documents: DocumentRecord[];
+  vehicleId?: string;
+  owner?: { type: DocumentOwnerType; id: string };
+  categories?: readonly CategoryOption[];
+  heading?: string;
+  emptyText?: string;
+  uploadLabel?: string;
 };
 
 const EXTENSION_MIME: Record<string, string> = {
@@ -45,11 +54,19 @@ function mimeFor(file: File): string {
   return EXTENSION_MIME[extension] ?? "";
 }
 
-export function DocumentsSection({ vehicleId, documents }: Props) {
+export function DocumentsSection({
+  documents,
+  vehicleId,
+  owner,
+  categories = DOCUMENT_CATEGORIES,
+  heading = "Title Documents",
+  emptyText = "Upload titles, BMV receipts, applications and customer paperwork.",
+  uploadLabel = "Upload Document",
+}: Props) {
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [uploadOpen, setUploadOpen] = useState(false);
-  const [category, setCategory] = useState<string>(DOCUMENT_CATEGORIES[0].value);
+  const [category, setCategory] = useState<string>(categories[0]?.value ?? "other");
   const [files, setFiles] = useState<File[]>([]);
   const [uploading, setUploading] = useState(false);
   const [progress, setProgress] = useState(0);
@@ -59,9 +76,12 @@ export function DocumentsSection({ vehicleId, documents }: Props) {
   const [deleting, setDeleting] = useState(false);
   const [rowError, setRowError] = useState<string | null>(null);
 
+  const resolvedOwner =
+    owner ?? (vehicleId ? { type: "vehicle" as const, id: vehicleId } : null);
+
   function resetUpload() {
     setFiles([]);
-    setCategory(DOCUMENT_CATEGORIES[0].value);
+    setCategory(categories[0]?.value ?? "other");
     setProgress(0);
     setUploadError(null);
     if (fileInputRef.current) fileInputRef.current.value = "";
@@ -91,7 +111,7 @@ export function DocumentsSection({ vehicleId, documents }: Props) {
   }
 
   async function startUpload() {
-    if (files.length === 0) {
+    if (!resolvedOwner || files.length === 0) {
       setUploadError("Choose at least one file to upload.");
       return;
     }
@@ -102,12 +122,16 @@ export function DocumentsSection({ vehicleId, documents }: Props) {
       for (let index = 0; index < files.length; index += 1) {
         const file = files[index];
         setProgress(Math.round((index / files.length) * 100));
-        const pathname = `${DOCUMENT_PREFIX}/${vehicleId}/${crypto.randomUUID()}-${sanitizeFilename(file.name)}`;
+        const pathname = `${documentPrefix(resolvedOwner.type, resolvedOwner.id)}${crypto.randomUUID()}-${sanitizeFilename(file.name)}`;
 
         const blob = await upload(pathname, file, {
           access: "private",
           handleUploadUrl: "/api/documents/upload",
-          clientPayload: JSON.stringify({ vehicleId, category }),
+          clientPayload: JSON.stringify({
+            ownerType: resolvedOwner.type,
+            ownerId: resolvedOwner.id,
+            category,
+          }),
           contentType: mimeFor(file),
           multipart: file.size > 4 * 1024 * 1024,
           onUploadProgress: (event) => {
@@ -120,7 +144,8 @@ export function DocumentsSection({ vehicleId, documents }: Props) {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            vehicleId,
+            ownerType: resolvedOwner.type,
+            ownerId: resolvedOwner.id,
             pathname: blob.pathname,
             originalFilename: file.name,
             category,
@@ -170,10 +195,13 @@ export function DocumentsSection({ vehicleId, documents }: Props) {
   return (
     <div className="card">
       <div className="flex flex-col gap-3 border-b border-slate-200 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
-        <h2 className="text-base font-semibold text-slate-900">Title Documents</h2>
+        <div>
+          <h2 className="text-base font-semibold text-slate-900">{heading}</h2>
+          <p className="mt-0.5 text-xs text-slate-500">PDF, JPG, PNG or HEIC · up to 25 MB per file</p>
+        </div>
         <button type="button" className="btn-primary self-start" onClick={() => setUploadOpen(true)}>
           <PlusIcon className="h-4 w-4" />
-          Upload Document
+          {uploadLabel}
         </button>
       </div>
 
@@ -238,7 +266,7 @@ export function DocumentsSection({ vehicleId, documents }: Props) {
         {documents.length === 0 ? (
           <li className="px-5 py-12 text-center">
             <p className="text-sm font-medium text-slate-700">No documents yet</p>
-            <p className="mt-1 text-sm text-slate-500">Upload titles, bills of sale, BMV forms and customer IDs.</p>
+            <p className="mt-1 text-sm text-slate-500">{emptyText}</p>
           </li>
         ) : null}
       </ul>
@@ -286,7 +314,7 @@ export function DocumentsSection({ vehicleId, documents }: Props) {
                 onChange={(event) => setCategory(event.target.value)}
                 disabled={uploading}
               >
-                {DOCUMENT_CATEGORIES.map((option) => (
+                {categories.map((option) => (
                   <option key={option.value} value={option.value}>
                     {option.label}
                   </option>
@@ -442,7 +470,7 @@ export function DocumentsSection({ vehicleId, documents }: Props) {
         title="Delete document?"
         description={
           pendingDelete
-            ? `“${pendingDelete.original_filename}” will be permanently removed from private storage and this vehicle record.`
+            ? `“${pendingDelete.original_filename}” will be permanently removed from private storage and this record.`
             : ""
         }
         confirmLabel="Delete Document"

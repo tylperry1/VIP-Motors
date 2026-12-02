@@ -53,11 +53,20 @@ export function StatusSelect({ vehicleId, status }: { vehicleId: string; status:
           onChange={(event) => change(event.target.value)}
           className={`h-10 cursor-pointer appearance-none rounded-full border py-2 pl-4 pr-9 text-sm font-semibold shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-300 disabled:opacity-70 ${TONE_CLASSES[statusTone(current)]}`}
         >
-          {TITLE_STATUSES.map((option) => (
-            <option key={option.value} value={option.value}>
-              {option.label}
-            </option>
-          ))}
+          <optgroup label="Title statuses">
+            {TITLE_STATUSES.filter((option) => !option.legacy).map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </optgroup>
+          <optgroup label="Legacy statuses">
+            {TITLE_STATUSES.filter((option) => option.legacy).map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </optgroup>
         </select>
         <svg
           viewBox="0 0 24 24"

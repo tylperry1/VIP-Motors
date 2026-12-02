@@ -31,6 +31,11 @@ export function roleLabel(role: string): string {
   return USER_ROLES.find((entry) => entry.value === role)?.label ?? role;
 }
 
+/** Managers and administrators may confirm a separate transaction for a VIN. */
+export function canOverrideDuplicate(role: string): boolean {
+  return role === "manager" || isAdminRole(role);
+}
+
 /** True when `actor` may create or change an account holding `target`. */
 export function canManageRole(actor: string, target: string): boolean {
   if (isMasterAdminRole(actor)) return true;

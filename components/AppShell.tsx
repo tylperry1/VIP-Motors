@@ -10,8 +10,12 @@ import {
   CarIcon,
   CheckCircleIcon,
   ChevronDownIcon,
+  DashboardIcon,
   FileIcon,
   LogoutIcon,
+  ReceiptIcon,
+  SendIcon,
+  UploadIcon,
   UserIcon,
   MenuIcon,
   PlusCircleIcon,
@@ -51,8 +55,14 @@ export function AppShell({ user, children }: { user: ShellUser; children: React.
   }
 
   const navigation = [
-    { href: "/vehicles", label: "Vehicles", icon: CarIcon, exact: false },
-    { href: "/vehicles/new", label: "Add Vehicle", icon: PlusCircleIcon, exact: true },
+    { href: "/dashboard", label: "Dashboard", icon: DashboardIcon, exact: true },
+    { href: "/vehicles", label: "Title Tracker", icon: CarIcon, exact: false },
+    { href: "/vehicles/new", label: "New Title", icon: PlusCircleIcon, exact: true },
+    { href: "/titles-out", label: "Titles Out", icon: SendIcon, exact: false },
+    { href: "/expenses", label: "Expenses", icon: ReceiptIcon, exact: false },
+    ...(user.role === "manager" || isAdminRole(user.role)
+      ? [{ href: "/import", label: "Excel Import", icon: UploadIcon, exact: false }]
+      : []),
     { href: "/resources", label: "Resource Center", icon: FileIcon, exact: false },
     { href: "/checklists", label: "Checklists", icon: CheckCircleIcon, exact: false },
     ...(isAdminRole(user.role)
@@ -71,17 +81,26 @@ export function AppShell({ user, children }: { user: ShellUser; children: React.
   ];
 
   function isActive(href: string) {
-    if (href === "/vehicles") return pathname === "/vehicles" || /^\/vehicles\/[^/]+$/.test(pathname);
+    if (href === "/vehicles") {
+      return (
+        pathname === "/vehicles" ||
+        (/^\/vehicles\/[^/]+(\/edit)?$/.test(pathname) && pathname !== "/vehicles/new")
+      );
+    }
     if (href === "/resources") return pathname.startsWith("/resources");
     if (href === "/admin") return pathname === "/admin";
     if (href === "/vehicles/new") return pathname === "/vehicles/new";
+    if (href === "/dashboard") return pathname === "/dashboard";
+    if (href === "/titles-out") return pathname.startsWith("/titles-out");
+    if (href === "/expenses") return pathname.startsWith("/expenses");
+    if (href === "/import") return pathname.startsWith("/import");
     return pathname === href || pathname.startsWith(`${href}/`);
   }
 
   const sidebar = (
     <div className="flex h-full flex-col bg-navy-800 pb-[env(safe-area-inset-bottom)]">
       <div className="border-b border-white/10 px-4 py-5">
-        <Link href="/vehicles" className="block">
+        <Link href="/dashboard" className="block">
           <Logo />
         </Link>
       </div>

@@ -2,16 +2,18 @@
 
 import { useState } from "react";
 
-type TabId = "documents" | "registration" | "resources" | "details";
+type TabId = "documents" | "titles-out" | "registration" | "resources" | "details";
 
 export function VehicleTabs({
   documents,
+  titlesOut,
   registration,
   resources,
   details,
   documentsCount,
 }: {
   documents: React.ReactNode;
+  titlesOut: React.ReactNode;
   registration: React.ReactNode;
   resources: React.ReactNode;
   details: React.ReactNode;
@@ -21,6 +23,7 @@ export function VehicleTabs({
 
   const tabs: { id: TabId; label: string }[] = [
     { id: "documents", label: `Documents (${documentsCount})` },
+    { id: "titles-out", label: "Titles Out" },
     { id: "registration", label: "Registration History" },
     { id: "resources", label: "Related Resources" },
     { id: "details", label: "Details / Notes" },
@@ -28,6 +31,7 @@ export function VehicleTabs({
 
   const panels: Record<TabId, React.ReactNode> = {
     documents,
+    "titles-out": titlesOut,
     registration,
     resources,
     details,

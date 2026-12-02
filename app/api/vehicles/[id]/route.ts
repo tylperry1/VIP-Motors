@@ -4,8 +4,17 @@ import { query, withTransaction } from "@/lib/db";
 import { deleteStoredDocument } from "@/lib/blob";
 import { getVehicle, type Vehicle } from "@/lib/vehicles";
 import { isUuid, validateVehicle } from "@/lib/validation";
+import { canOverrideDuplicate } from "@/lib/roles";
 
 type Params = { params: Promise<{ id: string }> };
+
+type DuplicateVehicle = {
+  id: string;
+  vin: string;
+  deal_number: string | null;
+  status: string;
+  customer_name: string | null;
+};
 
 export async function GET(_request: Request, { params }: Params) {
   return apiHandler(async () => {
@@ -25,32 +34,57 @@ export async function PATCH(request: Request, { params }: Params) {
     if (!isUuid(id)) throw new ApiError(404, "Vehicle not found.");
 
     const body = await readJson(request);
-    const result = validateVehicle(body);
+
+    if (body.markReviewed === true) {
+      await query("UPDATE vehicles SET needs_review = false, review_note = NULL WHERE id = $1", [id]);
+      const vehicle = await getVehicle(id);
+      if (!vehicle) throw new ApiError(404, "Vehicle not found.");
+      return Response.json({ vehicle });
+    }
+
+    // Existing sold records may predate the newer deal/BMV/phone/purchase
+    // fields. Those are required for a new title, not when editing an old one.
+    const result = validateVehicle(body, { requireNewTitleFields: false });
     if (!result.ok) {
       return Response.json({ error: "Please correct the highlighted fields.", fields: result.errors }, { status: 400 });
     }
     const values = result.values;
 
-    const location = await query<{ id: string }>(
-      "SELECT id FROM locations WHERE id = $1 AND active = true LIMIT 1",
-      [values.location_id],
-    );
-    if (location.length === 0) {
-      return Response.json(
-        {
-          error: "Please correct the highlighted fields.",
-          fields: { location_id: "Select an active dealership location." },
-        },
-        { status: 400 },
-      );
-    }
+    const canOverride = canOverrideDuplicate(user.role);
+    const confirmed = body.confirmDuplicate === true || body.confirmDuplicate === "true";
 
-    let vehicle: Vehicle;
-    try {
-      vehicle = await withTransaction(async (client) => {
+    const outcome = await withTransaction<{ conflict: DuplicateVehicle } | { vehicle: Vehicle }>(async (client) => {
       const existing = await client.query<Vehicle>("SELECT * FROM vehicles WHERE id = $1 FOR UPDATE", [id]);
       const current = existing.rows[0];
       if (!current) throw new ApiError(404, "Vehicle not found.");
+
+      // Keep an older record editable if its location has since been retired;
+      // a newly selected location must still be active.
+      const location = await client.query<{ active: boolean }>(
+        "SELECT active FROM locations WHERE id = $1 LIMIT 1",
+        [values.location_id],
+      );
+      if (!location.rows[0] || (!location.rows[0].active && values.location_id !== current.location_id)) {
+        throw new ApiError(400, "Please correct the highlighted fields.", {
+          location_id: "Select an active dealership location.",
+        });
+      }
+
+      await client.query("SELECT pg_advisory_xact_lock(hashtext('vehicle'), hashtext(upper($1)))", [values.vin]);
+
+      const duplicates = await client.query<DuplicateVehicle>(
+        `SELECT id, vin, deal_number, status, customer_name
+           FROM vehicles
+          WHERE upper(regexp_replace(vin, '[[:space:]-]', '', 'g')) = upper($1)
+            AND status NOT IN ('completed', 'title_issued')
+            AND id <> $2
+          LIMIT 1`,
+        [values.vin, id],
+      );
+      const duplicate = duplicates.rows[0];
+      if (duplicate && (!confirmed || !canOverride)) {
+        return { conflict: duplicate };
+      }
 
       const updated = await client.query<Vehicle>(
         `UPDATE vehicles SET
@@ -59,7 +93,8 @@ export async function PATCH(request: Request, { params }: Params) {
            customer_email = $10, state = $11, date_added = $12, purchase_date = $13,
            sale_date = $14, title_number = $15, title_source = $16, status = $17,
            date_title_received = $18, date_submitted = $19, date_issued = $20,
-           notes = $21
+           notes = $21, deal_number = $22, bmv_state = $23, paid_via = $24,
+           contact_date = $25, complete_by = $26
          WHERE id = $1
          RETURNING *`,
         [
@@ -84,6 +119,11 @@ export async function PATCH(request: Request, { params }: Params) {
           values.date_submitted,
           values.date_issued,
           values.notes,
+          values.deal_number,
+          values.bmv_state,
+          values.paid_via,
+          values.contact_date,
+          values.complete_by,
         ],
       );
 
@@ -95,22 +135,24 @@ export async function PATCH(request: Request, { params }: Params) {
         );
       }
 
-        return updated.rows[0];
-      });
-    } catch (error) {
-      if ((error as { code?: string }).code === "23505") {
-        return Response.json(
-          {
-            error: "Another vehicle already uses this VIN.",
-            fields: { vin: "This VIN is already in the database." },
-          },
-          { status: 409 },
-        );
-      }
-      throw error;
+      return { vehicle: updated.rows[0] };
+    });
+
+    if ("conflict" in outcome) {
+      const duplicate = outcome.conflict;
+      return Response.json(
+        {
+          error: "Another active title record already uses this VIN.",
+          duplicate: true,
+          canOverride,
+          existing: duplicate,
+          fields: { vin: "This VIN already has an active title record." },
+        },
+        { status: 409 },
+      );
     }
 
-    return Response.json({ vehicle });
+    return Response.json({ vehicle: outcome.vehicle });
   });
 }
 
@@ -124,7 +166,9 @@ export async function DELETE(_request: Request, { params }: Params) {
     if (!vehicle) throw new ApiError(404, "Vehicle not found.");
 
     const documents = await query<{ storage_path: string }>(
-      "SELECT storage_path FROM documents WHERE vehicle_id = $1",
+      `SELECT storage_path FROM documents
+        WHERE vehicle_id = $1
+           OR title_submission_id IN (SELECT id FROM title_submissions WHERE vehicle_id = $1)`,
       [id],
     );
 

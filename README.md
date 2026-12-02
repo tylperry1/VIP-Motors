@@ -13,17 +13,21 @@ Private internal application for tracking vehicle title records and securely man
 ## Screens
 
 1. **Sign in** (`/login`) with password reset support.
-2. **Vehicle database** (`/vehicles`) — search, status/state filters, pagination, row actions.
-3. **Add / edit vehicle** (`/vehicles/new`, `/vehicles/:id/edit`).
-4. **Vehicle details** (`/vehicles/:id`) — documents, details, notes and status history.
-5. **Users** (`/users`, administrators only) — account creation and password reset links.
-6. **First-run setup** (`/setup`) — creates the initial administrator; only available while no users exist, and only for the address in `INITIAL_ADMIN_EMAIL`.
+2. **Dashboard** (`/dashboard`) — active title counts, work needing attention, recent expenses and outstanding reimbursements.
+3. **Title Tracker** (`/vehicles`) — one searchable table with every title field, sorting, status/location/state/BMV/purchase-date filters and Excel export.
+4. **New / edit title** (`/vehicles/new`, `/vehicles/:id/edit`) — deal, customer, vehicle, BMV state, payment and deadline fields, with a manager-approved duplicate VIN override.
+5. **Title record** (`/vehicles/:id`) — customer, vehicle, deal, deadlines, notes, status history, documents and the Titles Out submission.
+6. **Titles Out** (`/titles-out`) — every submission with BMV date, receipt date, tracking, check and status.
+7. **Expenses** (`/expenses`, `/expenses/new`, `/expenses/:id`) — title and general dealership expenses, VIN links, receipts, reimbursement tracking and Excel export.
+8. **Excel Import** (`/import`, managers and administrators) — workbook upload, import history, per-sheet results, skipped/review rows and preserved reference sheets.
+9. **Users** (`/users`, administrators only) — account creation and password reset links.
+10. **First-run setup** (`/setup`) — creates the initial administrator; only available while no users exist, and only for the address in `INITIAL_ADMIN_EMAIL`.
 
 ## Title statuses
 
-`Awaiting Title` (yellow) · `Title Received`, `Needs Processing`, `Submitted to BMV` (blue) · `Issue / Rejection` (red) · `Title Issued`, `Completed` (green).
+`Ready To Process` (yellow) · `Waiting on BMV`, `Title Out` (blue) · `Waiting on Documents` (yellow) · `Issue`, `NOT COMPLETED` (red) · `Completed` (green).
 
-Every status change writes a `status_history` row with the responsible user and timestamp.
+The earlier statuses (`Awaiting Title`, `Title Received`, `Needs Processing`, `Submitted to BMV`, `Issue / Rejection`, `Title Issued`) remain selectable under **Legacy statuses** so historical records keep their value. Every status change writes a `status_history` row with the responsible user and timestamp.
 
 ## Data model
 
@@ -33,15 +37,22 @@ Every status change writes a `status_history` row with the responsible user and 
 | `vehicles` | full title record; VIN unique (case-insensitive), indexes for status, state, date added and trigram search |
 | `documents` | metadata for each stored file: vehicle_id, original filename, storage path, category, MIME type, size, uploader |
 | `status_history` | previous/new status, changed_by, changed_at |
+| `title_submissions` | Titles Out: one row per title record with BMV state/date, receipt date, party, tracking number, check, notes and status |
+| `expenses` | expense date, description, category, amount, payment method, customer, VIN text, location, reimbursement status/date, notes and source sheet |
+| `expense_vehicles` | links an expense to one or more title records (VINs) |
+| `import_batches` | each uploaded workbook, its filename, uploader and import summary |
+| `import_reference_rows` | Sheet24, zzzz, CVR and skipped/review rows preserved verbatim for later review |
 | `locations` | dealership locations: location_name (unique, case-insensitive), active |
 | `password_reset_tokens` | single-use, SHA-256 hashed tokens with expiry |
 | `schema_migrations` | applied migration names |
 
-Every vehicle belongs to a dealership location (`location_id`) and carries a `sale_status` of `in_inventory` or `sold`, independent of its title status. Customer fields are optional; a customer name is required once a vehicle is marked sold.
+Every vehicle belongs to a dealership location (`location_id`) and carries a `sale_status` of `in_inventory` or `sold`, independent of its title status. A new sold title requires a customer name, phone, deal number, BMV state and purchase date. When an older sold record is edited, the deal number, BMV state, purchase date and phone may stay blank; the customer name is still required.
 
 Three locations are seeded by migration 002 (`VIP Motors IN`, `VIP Motors OH`, `VIP Motors Cincy`); administrators can rename them on the Users screen. The unique index on `lower(location_name)` makes reseeding idempotent.
 
-Foreign keys cascade from `vehicles` to `documents` and `status_history`. Deleting a vehicle removes its stored blobs first, then the database rows.
+Foreign keys cascade from `vehicles` to `documents`, `status_history` and `title_submissions`; from `expenses` to its documents and VIN links. Deleting a vehicle or expense removes its stored blobs first, then the database rows. Documents belong to exactly one owner: a title record, a title submission (returned title) or an expense (receipt).
+
+Title records also carry the workbook fields `deal_number`, `bmv_state`, `paid_via`, `contact_date` and `complete_by`. Imported rows keep `source_sheet`, `source_row`, `import_batch_id`, `needs_review` and `review_note`.
 
 ## Environment variables
 
@@ -101,6 +112,22 @@ Files are streamed through an authenticated route; the private store has no publ
 ## Title processing checklists
 
 Six templates live under `/checklists`: Indiana Title Submission and CVR PSB Submission are built from the BMV Ready Document Order, the Indiana PSB presentation and the CVR UPS instructions, with each item citing the slide or document it came from. Out-of-state, repossession, Kentucky and Ohio are editable working templates marked **Needs Review** because the archive supplies forms but no written procedure for them. Completion state, per-item notes and template notes are shared across staff and stored in Postgres.
+
+## Workbook import and export
+
+Managers and administrators import `VIP MOTORS TITLE .xlsx` from **Excel Import**. The upload is parsed in memory; the original workbook is never modified or saved to the repository.
+
+| Sheet | Destination |
+| --- | --- |
+| `VIP IN`, `VIP OH`, `VIP Cincy` | Title records at the matching dealership location |
+| `Titles Out` | `title_submissions`, linked to the title record by VIN |
+| `Wholesale`, `MISC.`, `Charge Offs`, `Charge Off - Repos`, `Missing` | Title records flagged for review (source sheet preserved) |
+| `REIMBURSTMENTS 2026` | Expenses with VIN links and reimbursement status |
+| `CVR`, `Sheet24`, `zzzz` | Preserved verbatim in `import_reference_rows` |
+
+Header rows are detected per sheet, blank rows are ignored, and cached formula results are read instead of formula text. A VIN already on file, an already-imported expense, or a repeated VIN in Titles Out is skipped and reported. Rows without a VIN, year/make/model or a usable amount are reported as invalid and preserved as reference rows rather than imported. Each import records counts for imported, skipped, duplicates, missing VINs, invalid records and records needing review.
+
+The Title Tracker and Expenses screens export the current filtered list to `.xlsx`; exports are generated server-side and never include documents.
 
 ## Registration history
 

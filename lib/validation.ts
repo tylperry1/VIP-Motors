@@ -26,6 +26,11 @@ export type VehicleValues = {
   date_submitted: string | null;
   date_issued: string | null;
   notes: string | null;
+  deal_number: string | null;
+  bmv_state: string | null;
+  paid_via: string | null;
+  contact_date: string | null;
+  complete_by: string | null;
 };
 
 type ValidationResult =
@@ -46,10 +51,22 @@ function optionalText(value: unknown): string | null {
   return result.length > 0 ? result : null;
 }
 
-function optionalDate(value: unknown, field: string, errors: Record<string, string>): string | null {
+function validDateString(raw: string): boolean {
+  if (!DATE.test(raw) || raw < "1900-01-01") return false;
+  const parsed = new Date(`${raw}T00:00:00Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === raw;
+}
+
+/** Returns a usable YYYY-MM-DD value, or an empty string for a bad URL parameter. */
+export function validDateParam(value: unknown): string {
+  const raw = text(value);
+  return validDateString(raw) ? raw : "";
+}
+
+export function optionalDate(value: unknown, field: string, errors: Record<string, string>): string | null {
   const raw = text(value);
   if (!raw) return null;
-  if (!DATE.test(raw) || Number.isNaN(Date.parse(`${raw}T00:00:00Z`))) {
+  if (!validDateString(raw)) {
     errors[field] = "Enter a valid date (YYYY-MM-DD).";
     return null;
   }
@@ -82,8 +99,18 @@ export function validateVin(raw: string, allowNonstandard: boolean): string | nu
   return null;
 }
 
-export function validateVehicle(body: Record<string, unknown>): ValidationResult {
+type VehicleValidationOptions = {
+  /** The deal number, BMV state, purchase date and phone are required when a
+   *  new title is entered, but not when an older sold record is edited. */
+  requireNewTitleFields?: boolean;
+};
+
+export function validateVehicle(
+  body: Record<string, unknown>,
+  options: VehicleValidationOptions = {},
+): ValidationResult {
   const errors: Record<string, string> = {};
+  const requireNewTitleFields = options.requireNewTitleFields ?? true;
 
   const rawVin = text(body.vin);
   const allowNonstandard = body.nonstandardVin === true || body.nonstandardVin === "true";
@@ -112,9 +139,10 @@ export function validateVehicle(body: Record<string, unknown>): ValidationResult
   if (!SALE_STATUS_VALUES.includes(saleStatus as (typeof SALE_STATUS_VALUES)[number])) {
     errors.sale_status = "Select In Inventory or Sold.";
   }
+  const isSale = saleStatus === "sold";
 
   const customerName = text(body.customer_name);
-  if (saleStatus === "sold" && !customerName) {
+  if (isSale && !customerName) {
     errors.customer_name = "Customer name is required for a sold vehicle.";
   } else if (customerName.length > 200) {
     errors.customer_name = "Customer name must be 200 characters or fewer.";
@@ -127,18 +155,37 @@ export function validateVehicle(body: Record<string, unknown>): ValidationResult
   if (email && email.length > 200) errors.customer_email = "Email must be 200 characters or fewer.";
 
   const phone = optionalText(body.customer_phone);
-  if (phone && phone.length > 40) errors.customer_phone = "Phone must be 40 characters or fewer.";
-  if (phone && (phone.match(/\d/g) ?? []).length < 7) {
+  if (isSale && requireNewTitleFields && !phone) {
+    errors.customer_phone = "Customer phone is required for a new title.";
+  } else if (phone && phone.length > 40) {
+    errors.customer_phone = "Phone must be 40 characters or fewer.";
+  } else if (requireNewTitleFields && phone && (phone.match(/\d/g) ?? []).length < 7) {
+    // Older records may contain notes such as "N/A"; only new titles are held
+    // to the seven-digit rule.
     errors.customer_phone = "Enter a phone number with at least 7 digits.";
   }
 
   const state = text(body.state).toUpperCase();
-  if (!state) errors.state = "State is required.";
+  if (!state) errors.state = "Customer state is required.";
   else if (!STATE_CODES.includes(state as (typeof STATE_CODES)[number])) {
     errors.state = "Select a valid US state.";
   }
 
-  const status = text(body.status) || "awaiting_title";
+  const bmvState = text(body.bmv_state).toUpperCase();
+  if (isSale && requireNewTitleFields && !bmvState) {
+    errors.bmv_state = "BMV state is required for a new title.";
+  } else if (bmvState && !STATE_CODES.includes(bmvState as (typeof STATE_CODES)[number])) {
+    errors.bmv_state = "Select a valid BMV state.";
+  }
+
+  const dealNumber = optionalText(body.deal_number);
+  if (isSale && requireNewTitleFields && !dealNumber) {
+    errors.deal_number = "Deal number is required for a new title.";
+  } else if (dealNumber && dealNumber.length > 60) {
+    errors.deal_number = "Deal number must be 60 characters or fewer.";
+  }
+
+  const status = text(body.status) || "ready_to_process";
   if (!TITLE_STATUS_VALUES.includes(status as (typeof TITLE_STATUS_VALUES)[number])) {
     errors.status = "Select a valid title status.";
   }
@@ -148,15 +195,26 @@ export function validateVehicle(body: Record<string, unknown>): ValidationResult
     errors.title_source = "Select a valid title source.";
   }
 
+  const paidVia = optionalText(body.paid_via);
+  if (paidVia && paidVia.length > 80) errors.paid_via = "Paid via must be 80 characters or fewer.";
+
   const dateAdded = optionalDate(body.date_added, "date_added", errors) ?? new Date().toISOString().slice(0, 10);
   const purchaseDate = optionalDate(body.purchase_date, "purchase_date", errors);
   const saleDate = optionalDate(body.sale_date, "sale_date", errors);
   const dateTitleReceived = optionalDate(body.date_title_received, "date_title_received", errors);
   const dateSubmitted = optionalDate(body.date_submitted, "date_submitted", errors);
   const dateIssued = optionalDate(body.date_issued, "date_issued", errors);
+  const contactDate = optionalDate(body.contact_date, "contact_date", errors);
+  const completeBy = optionalDate(body.complete_by, "complete_by", errors);
 
+  if (isSale && requireNewTitleFields && !purchaseDate && !errors.purchase_date) {
+    errors.purchase_date = "Purchase date is required for a new title.";
+  }
   if (purchaseDate && saleDate && saleDate < purchaseDate) {
     errors.sale_date = "Sale date cannot be before the purchase date.";
+  }
+  if (purchaseDate && completeBy && completeBy < purchaseDate) {
+    errors.complete_by = "Completion deadline cannot be before the purchase date.";
   }
 
   const titleNumber = optionalText(body.title_number);
@@ -190,6 +248,11 @@ export function validateVehicle(body: Record<string, unknown>): ValidationResult
       date_submitted: dateSubmitted,
       date_issued: dateIssued,
       notes,
+      deal_number: dealNumber,
+      bmv_state: bmvState || null,
+      paid_via: paidVia,
+      contact_date: contactDate,
+      complete_by: completeBy,
     },
   };
 }

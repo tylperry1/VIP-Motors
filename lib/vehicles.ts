@@ -1,5 +1,6 @@
 import { query } from "./db";
 import { PAGE_SIZE_DEFAULT } from "./constants";
+import { isUuid, validDateParam } from "./validation";
 
 export type Vehicle = {
   id: string;
@@ -24,6 +25,16 @@ export type Vehicle = {
   date_submitted: string | null;
   date_issued: string | null;
   notes: string | null;
+  deal_number: string | null;
+  bmv_state: string | null;
+  paid_via: string | null;
+  contact_date: string | null;
+  complete_by: string | null;
+  source_sheet: string | null;
+  source_row: number | null;
+  import_batch_id: string | null;
+  needs_review: boolean;
+  review_note: string | null;
   created_by: string | null;
   created_at: string;
   updated_at: string;
@@ -31,7 +42,9 @@ export type Vehicle = {
 
 export type DocumentRecord = {
   id: string;
-  vehicle_id: string;
+  vehicle_id: string | null;
+  expense_id: string | null;
+  title_submission_id: string | null;
   original_filename: string;
   storage_path: string;
   document_category: string;
@@ -50,12 +63,28 @@ export type StatusHistoryEntry = {
   changed_at: string;
 };
 
+export type VehicleSort =
+  | "date_added"
+  | "deal_number"
+  | "customer_name"
+  | "purchase_date"
+  | "complete_by"
+  | "status"
+  | "vin"
+  | "year"
+  | "updated_at";
+
 export type VehicleListFilters = {
   search?: string;
   status?: string;
   state?: string;
   locationId?: string;
   saleStatus?: string;
+  bmvState?: string;
+  purchaseFrom?: string;
+  purchaseTo?: string;
+  sort?: string;
+  dir?: string;
   page?: number;
   pageSize?: number;
 };
@@ -68,32 +97,72 @@ export type VehicleListResult = {
   totalPages: number;
 };
 
+const SORT_COLUMNS: Record<VehicleSort, string> = {
+  date_added: "v.date_added",
+  deal_number: "v.deal_number",
+  customer_name: "v.customer_name",
+  purchase_date: "v.purchase_date",
+  complete_by: "v.complete_by",
+  status: "v.status",
+  vin: "v.vin",
+  year: "v.year",
+  updated_at: "v.updated_at",
+};
+
 function normalizeFilters(filters: VehicleListFilters) {
   const search = (filters.search ?? "").trim().slice(0, 100);
   const status = filters.status ?? "";
   const state = filters.state ?? "";
-  const locationId = filters.locationId ?? "";
+  const locationId = isUuid(filters.locationId ?? "") ? (filters.locationId as string) : "";
   const saleStatus = filters.saleStatus ?? "";
+  const bmvState = (filters.bmvState ?? "").trim().toUpperCase();
+  const purchaseFrom = validDateParam(filters.purchaseFrom);
+  const purchaseTo = validDateParam(filters.purchaseTo);
   const pageSize = Math.min(Math.max(filters.pageSize ?? PAGE_SIZE_DEFAULT, 1), 100);
-  const page = Math.max(filters.page ?? 1, 1);
-  return { search: search ? `%${search}%` : "", status, state, locationId, saleStatus, pageSize, page };
+  const page = Number.isFinite(filters.page ?? 1) ? Math.max(Math.floor(filters.page ?? 1), 1) : 1;
+  const sort: VehicleSort = (
+    filters.sort && Object.hasOwn(SORT_COLUMNS, filters.sort) ? filters.sort : "date_added"
+  ) as VehicleSort;
+  const dir = filters.dir === "asc" ? "ASC" : "DESC";
+  return {
+    search: search ? `%${search}%` : "",
+    status,
+    state,
+    locationId,
+    saleStatus,
+    bmvState,
+    purchaseFrom,
+    purchaseTo,
+    pageSize,
+    page,
+    sort,
+    dir,
+  };
 }
 
 const WHERE = `
   WHERE ($1 = '' OR (
-    v.vin ILIKE $1 OR COALESCE(v.customer_name, '') ILIKE $1 OR v.make ILIKE $1 OR
+    v.vin ILIKE $1 OR regexp_replace(v.vin, '[[:space:]-]', '', 'g') ILIKE $1 OR
+    COALESCE(v.customer_name, '') ILIKE $1 OR v.make ILIKE $1 OR
     v.model ILIKE $1 OR COALESCE(v.title_number, '') ILIKE $1 OR v.year::text ILIKE $1 OR
+    COALESCE(v.deal_number, '') ILIKE $1 OR COALESCE(v.customer_phone, '') ILIKE $1 OR
+    COALESCE(v.notes, '') ILIKE $1 OR
     l.location_name ILIKE $1 OR CONCAT(v.year, ' ', v.make, ' ', v.model) ILIKE $1
   ))
   AND ($2 = '' OR v.status = $2)
   AND ($3 = '' OR v.state = $3)
   AND (NULLIF($4, '') IS NULL OR v.location_id = NULLIF($4, '')::uuid)
   AND ($5 = '' OR v.sale_status = $5)
+  AND ($6 = '' OR v.bmv_state = $6)
+  AND (NULLIF($7, '') IS NULL OR v.purchase_date >= NULLIF($7, '')::date)
+  AND (NULLIF($8, '') IS NULL OR v.purchase_date <= NULLIF($8, '')::date)
 `;
 
 export async function listVehicles(filters: VehicleListFilters): Promise<VehicleListResult> {
-  const { search, status, state, locationId, saleStatus, pageSize, page } = normalizeFilters(filters);
+  const { search, status, state, locationId, saleStatus, bmvState, purchaseFrom, purchaseTo, pageSize, page, sort, dir } =
+    normalizeFilters(filters);
   const offset = (page - 1) * pageSize;
+  const params = [search, status, state, locationId, saleStatus, bmvState, purchaseFrom, purchaseTo];
 
   const [rows, countRows] = await Promise.all([
     query<Vehicle>(
@@ -101,16 +170,16 @@ export async function listVehicles(filters: VehicleListFilters): Promise<Vehicle
          FROM vehicles v
          JOIN locations l ON l.id = v.location_id
         ${WHERE}
-        ORDER BY v.date_added DESC, v.created_at DESC
-        LIMIT $6 OFFSET $7`,
-      [search, status, state, locationId, saleStatus, pageSize, offset],
+        ORDER BY ${SORT_COLUMNS[sort]} ${dir} NULLS LAST, v.created_at DESC
+        LIMIT $9 OFFSET $10`,
+      [...params, pageSize, offset],
     ),
     query<{ total: number }>(
       `SELECT COUNT(*)::int AS total
          FROM vehicles v
          JOIN locations l ON l.id = v.location_id
         ${WHERE}`,
-      [search, status, state, locationId, saleStatus],
+      params,
     ),
   ]);
 
@@ -122,6 +191,21 @@ export async function listVehicles(filters: VehicleListFilters): Promise<Vehicle
     pageSize,
     totalPages: Math.max(1, Math.ceil(total / pageSize)),
   };
+}
+
+/** Every record matching the filters, capped for a spreadsheet export. */
+export async function listVehiclesForExport(filters: VehicleListFilters): Promise<Vehicle[]> {
+  const { search, status, state, locationId, saleStatus, bmvState, purchaseFrom, purchaseTo, sort, dir } =
+    normalizeFilters(filters);
+  return query<Vehicle>(
+    `SELECT v.*, l.location_name
+       FROM vehicles v
+       JOIN locations l ON l.id = v.location_id
+      ${WHERE}
+      ORDER BY ${SORT_COLUMNS[sort]} ${dir} NULLS LAST, v.created_at DESC
+      LIMIT 50000`,
+    [search, status, state, locationId, saleStatus, bmvState, purchaseFrom, purchaseTo],
+  );
 }
 
 export async function getVehicle(id: string): Promise<Vehicle | null> {

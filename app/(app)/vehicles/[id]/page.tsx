@@ -3,14 +3,17 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { CalendarIcon, ChevronLeftIcon, MapPinIcon, PencilIcon, UserIcon } from "@/components/Icons";
 import { DocumentsSection } from "@/components/DocumentsSection";
+import { MarkReviewedButton } from "@/components/MarkReviewedButton";
 import { RegistrationHistoryPanel } from "@/components/registration/RegistrationHistoryPanel";
 import { VehicleResourcesPanel } from "@/components/resources/VehicleResourcesPanel";
 import { StatusSelect } from "@/components/StatusSelect";
 import { StatusBadge } from "@/components/StatusBadge";
+import { TitlesOutPanel } from "@/components/TitlesOutPanel";
 import { VehicleTabs } from "@/components/VehicleTabs";
 import { saleStatusLabel, statusLabel, titleSourceLabel } from "@/lib/constants";
 import { formatDate, formatDateTime } from "@/lib/format";
 import { getStatusHistory, getVehicle, getVehicleDocuments } from "@/lib/vehicles";
+import { getSubmissionDocuments, getSubmissionForVehicle } from "@/lib/titles-out";
 import { isUuid } from "@/lib/validation";
 
 export const dynamic = "force-dynamic";
@@ -62,21 +65,48 @@ export default async function VehicleDetailPage({ params }: Params) {
   const vehicle = await getVehicle(id);
   if (!vehicle) notFound();
 
-  const [documents, history] = await Promise.all([getVehicleDocuments(id), getStatusHistory(id)]);
+  const [documents, history, submission] = await Promise.all([
+    getVehicleDocuments(id),
+    getStatusHistory(id),
+    getSubmissionForVehicle(id),
+  ]);
+  const submissionDocuments = submission ? await getSubmissionDocuments(submission.id) : [];
 
   const documentsForClient = documents.map((document) => ({
+    ...document,
+    created_at: new Date(document.created_at).toISOString(),
+  }));
+  const submissionDocumentsForClient = submissionDocuments.map((document) => ({
     ...document,
     created_at: new Date(document.created_at).toISOString(),
   }));
 
   const details = (
     <div className="space-y-5">
+      {vehicle.needs_review ? (
+        <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <p className="font-semibold">This imported record needs review</p>
+              <p className="mt-0.5">{vehicle.review_note ?? "Check the imported values against the workbook."}</p>
+              {vehicle.source_sheet ? (
+                <p className="mt-1 text-xs">
+                  Source: {vehicle.source_sheet}
+                  {vehicle.source_row ? ` · row ${vehicle.source_row}` : ""}
+                </p>
+              ) : null}
+            </div>
+            <MarkReviewedButton vehicleId={vehicle.id} />
+          </div>
+        </div>
+      ) : null}
+
       <section className="card">
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
           <h2 className="text-base font-semibold text-slate-900">Vehicle Information</h2>
           <Link href={`/vehicles/${vehicle.id}/edit`} className="btn-secondary px-3 py-2 text-xs">
             <PencilIcon className="h-3.5 w-3.5" />
-            Edit Vehicle
+            Edit Record
           </Link>
         </div>
         <dl className="grid grid-cols-1 gap-5 px-5 py-5 sm:grid-cols-2 lg:grid-cols-3">
@@ -84,12 +114,32 @@ export default async function VehicleDetailPage({ params }: Params) {
           <DetailRow label="Year" value={vehicle.year} />
           <DetailRow label="Make" value={vehicle.make} />
           <DetailRow label="Model" value={vehicle.model} />
-          <DetailRow label="State" value={vehicle.state} />
+          <DetailRow label="Customer State" value={vehicle.state} />
+          <DetailRow label="BMV State" value={vehicle.bmv_state} />
           <DetailRow label="Title Number" value={vehicle.title_number} />
           <DetailRow label="Title Source" value={titleSourceLabel(vehicle.title_source)} />
           <DetailRow label="Dealership Location" value={vehicle.location_name} />
           <DetailRow label="Sale Status" value={saleStatusLabel(vehicle.sale_status)} />
           <DetailRow label="Current Status" value={<StatusBadge status={vehicle.status} />} />
+        </dl>
+      </section>
+
+      <section className="card">
+        <h2 className="border-b border-slate-200 px-5 py-4 text-base font-semibold text-slate-900">
+          Deal Information
+        </h2>
+        <dl className="grid grid-cols-1 gap-5 px-5 py-5 sm:grid-cols-3">
+          <DetailRow label="Deal Number" value={vehicle.deal_number} />
+          <DetailRow label="Paid Via" value={vehicle.paid_via} />
+          <DetailRow label="Purchase Date" value={formatDate(vehicle.purchase_date)} />
+          <DetailRow label="Completion Deadline" value={formatDate(vehicle.complete_by)} />
+          <DetailRow label="Contact Date" value={formatDate(vehicle.contact_date)} />
+          {vehicle.source_sheet ? (
+            <DetailRow
+              label="Workbook Source"
+              value={`${vehicle.source_sheet}${vehicle.source_row ? ` · row ${vehicle.source_row}` : ""}`}
+            />
+          ) : null}
         </dl>
       </section>
 
@@ -155,7 +205,7 @@ export default async function VehicleDetailPage({ params }: Params) {
     <div className="mx-auto max-w-6xl">
       <Link href="/vehicles" className="inline-flex items-center gap-1 text-sm font-medium text-slate-500 hover:text-slate-700">
         <ChevronLeftIcon className="h-4 w-4" />
-        Back to Vehicles
+        Back to Title Tracker
       </Link>
 
       <div className="mt-3 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
@@ -182,17 +232,25 @@ export default async function VehicleDetailPage({ params }: Params) {
       <div className="mt-5 grid grid-cols-1 divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white shadow-card sm:grid-cols-2 sm:divide-y-0 lg:grid-cols-4 lg:divide-x">
         <InfoCell icon={<UserIcon className="h-4 w-4" />} label="Customer" value={vehicle.customer_name ?? "—"} />
         <InfoCell icon={<MapPinIcon className="h-4 w-4" />} label="Location" value={vehicle.location_name} />
-        <InfoCell icon={<MapPinIcon className="h-4 w-4" />} label="State" value={vehicle.state} />
+        <InfoCell icon={<MapPinIcon className="h-4 w-4" />} label="BMV State" value={vehicle.bmv_state ?? "—"} />
         <InfoCell
           icon={<CalendarIcon className="h-4 w-4" />}
-          label="Date Added"
-          value={formatDate(vehicle.date_added)}
+          label="Complete By"
+          value={formatDate(vehicle.complete_by)}
         />
       </div>
 
       <VehicleTabs
         documentsCount={documents.length}
         documents={<DocumentsSection vehicleId={vehicle.id} documents={documentsForClient} />}
+        titlesOut={
+          <TitlesOutPanel
+            vehicleId={vehicle.id}
+            vin={vehicle.vin}
+            submission={submission}
+            documents={submissionDocumentsForClient}
+          />
+        }
         registration={
           <RegistrationHistoryPanel vehicleId={vehicle.id} vin={vehicle.vin} vehicleState={vehicle.state} />
         }

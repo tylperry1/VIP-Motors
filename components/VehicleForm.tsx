@@ -32,6 +32,11 @@ export type VehicleFormValues = {
   date_submitted: string;
   date_issued: string;
   notes: string;
+  deal_number: string;
+  bmv_state: string;
+  paid_via: string;
+  contact_date: string;
+  complete_by: string;
 };
 
 export type LocationOption = { id: string; location_name: string; active: boolean };
@@ -52,7 +57,7 @@ export const EMPTY_VEHICLE: VehicleFormValues = {
   make: "",
   model: "",
   location_id: "",
-  sale_status: "in_inventory",
+  sale_status: "sold",
   customer_name: "",
   customer_phone: "",
   customer_email: "",
@@ -62,11 +67,16 @@ export const EMPTY_VEHICLE: VehicleFormValues = {
   sale_date: "",
   title_number: "",
   title_source: "",
-  status: "awaiting_title",
+  status: "ready_to_process",
   date_title_received: "",
   date_submitted: "",
   date_issued: "",
   notes: "",
+  deal_number: "",
+  bmv_state: "",
+  paid_via: "",
+  contact_date: "",
+  complete_by: "",
 };
 
 type DecodeState = "idle" | "loading" | "success" | "error";
@@ -78,6 +88,8 @@ export function VehicleForm({ mode, vehicleId, locations, initialValues }: Props
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [duplicate, setDuplicate] = useState<{ canOverride: boolean; message: string } | null>(null);
+  const [confirmDuplicate, setConfirmDuplicate] = useState(false);
 
   const [decodeState, setDecodeState] = useState<DecodeState>("idle");
   const [decodeMessage, setDecodeMessage] = useState<string | null>(null);
@@ -180,6 +192,8 @@ export function VehicleForm({ mode, vehicleId, locations, initialValues }: Props
   }
 
   function updateVin(raw: string) {
+    setDuplicate(null);
+    setConfirmDuplicate(false);
     const next = raw.toUpperCase();
     if (next.replace(/[\s-]/g, "") !== decodedVinRef.current) {
       setDecodeState("idle");
@@ -200,6 +214,7 @@ export function VehicleForm({ mode, vehicleId, locations, initialValues }: Props
     : "17 characters. Letters I, O and Q are not used.";
 
   const isSold = values.sale_status === "sold";
+  const requiresNewTitleFields = isSold && mode === "create";
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -211,17 +226,22 @@ export function VehicleForm({ mode, vehicleId, locations, initialValues }: Props
       const response = await fetch(mode === "create" ? "/api/vehicles" : `/api/vehicles/${vehicleId}`, {
         method: mode === "create" ? "POST" : "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...values, nonstandardVin }),
+        body: JSON.stringify({ ...values, nonstandardVin, confirmDuplicate }),
       });
       const payload = (await response.json().catch(() => ({}))) as {
         error?: string;
         fields?: Record<string, string>;
         vehicle?: { id: string };
+        duplicate?: boolean;
+        canOverride?: boolean;
       };
 
       if (!response.ok) {
         setErrors(payload.fields ?? {});
         setFormError(payload.error ?? "Unable to save the vehicle.");
+        if (payload.duplicate) {
+          setDuplicate({ canOverride: Boolean(payload.canOverride), message: payload.error ?? "" });
+        }
         return;
       }
 
@@ -250,6 +270,28 @@ export function VehicleForm({ mode, vehicleId, locations, initialValues }: Props
         >
           <AlertIcon className="mt-0.5 h-4 w-4 shrink-0" />
           <span>{formError}</span>
+        </div>
+      ) : null}
+
+      {duplicate ? (
+        <div className="mb-5 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          <p className="font-semibold">Duplicate VIN detected</p>
+          <p className="mt-1">{duplicate.message}</p>
+          {duplicate.canOverride ? (
+            <label className="mt-3 flex items-start gap-2 font-medium">
+              <input
+                type="checkbox"
+                checked={confirmDuplicate}
+                onChange={(event) => setConfirmDuplicate(event.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-amber-400 text-brand-600 focus:ring-brand-500"
+              />
+              This is a separate transaction. Create the title record anyway.
+            </label>
+          ) : (
+            <p className="mt-2 text-xs font-medium">
+              Ask a manager or administrator to confirm a separate transaction if one is needed.
+            </p>
+          )}
         </div>
       ) : null}
 
@@ -409,7 +451,9 @@ export function VehicleForm({ mode, vehicleId, locations, initialValues }: Props
             {fieldError("sale_status")}
             <p className="mt-1 text-xs text-slate-500">
               {isSold
-                ? "Customer details are required for sold vehicles."
+                ? mode === "create"
+                  ? "Customer, deal, BMV, purchase and phone details are required for a new title."
+                  : "Customer name is required. Older records can be saved without a deal number, BMV state, purchase date or phone."
                 : "Inventory vehicles do not need customer details."}
             </p>
           </div>
@@ -431,7 +475,12 @@ export function VehicleForm({ mode, vehicleId, locations, initialValues }: Props
 
           <div>
             <label htmlFor="customer_phone" className="label">
-              Customer Phone <span className="text-slate-400">(optional)</span>
+              Customer Phone{" "}
+              {requiresNewTitleFields ? (
+                <span className="text-red-500">*</span>
+              ) : (
+                <span className="text-slate-400">(optional)</span>
+              )}
             </label>
             <input
               id="customer_phone"
@@ -492,6 +541,106 @@ export function VehicleForm({ mode, vehicleId, locations, initialValues }: Props
           </div>
 
           <div>
+            <label htmlFor="deal_number" className="label">
+              Deal Number{" "}
+              {requiresNewTitleFields ? (
+                <span className="text-red-500">*</span>
+              ) : (
+                <span className="text-slate-400">(optional)</span>
+              )}
+            </label>
+            <input
+              id="deal_number"
+              name="deal_number"
+              className={inputClass("deal_number")}
+              value={values.deal_number}
+              onChange={(event) => update("deal_number", event.target.value)}
+              placeholder="Deal #"
+            />
+            {fieldError("deal_number")}
+          </div>
+
+          <div>
+            <label htmlFor="bmv_state" className="label">
+              BMV State{" "}
+              {requiresNewTitleFields ? (
+                <span className="text-red-500">*</span>
+              ) : (
+                <span className="text-slate-400">(optional)</span>
+              )}
+            </label>
+            <select
+              id="bmv_state"
+              name="bmv_state"
+              className={inputClass("bmv_state")}
+              value={values.bmv_state}
+              onChange={(event) => update("bmv_state", event.target.value)}
+            >
+              <option value="">Select BMV State</option>
+              <optgroup label="Frequent">
+                {stateOptions.priority.map((state) => (
+                  <option key={state.code} value={state.code}>
+                    {state.name}
+                  </option>
+                ))}
+              </optgroup>
+              <optgroup label="All states">
+                {stateOptions.rest.map((state) => (
+                  <option key={state.code} value={state.code}>
+                    {state.name}
+                  </option>
+                ))}
+              </optgroup>
+            </select>
+            {fieldError("bmv_state")}
+          </div>
+
+          <div>
+            <label htmlFor="paid_via" className="label">
+              Paid Via <span className="text-slate-400">(optional)</span>
+            </label>
+            <input
+              id="paid_via"
+              name="paid_via"
+              className={inputClass("paid_via")}
+              value={values.paid_via}
+              onChange={(event) => update("paid_via", event.target.value)}
+              placeholder="Cash, check, card…"
+            />
+            {fieldError("paid_via")}
+          </div>
+
+          <div>
+            <label htmlFor="contact_date" className="label">
+              Contact Date <span className="text-slate-400">(optional)</span>
+            </label>
+            <input
+              id="contact_date"
+              name="contact_date"
+              type="date"
+              className={inputClass("contact_date")}
+              value={values.contact_date}
+              onChange={(event) => update("contact_date", event.target.value)}
+            />
+            {fieldError("contact_date")}
+          </div>
+
+          <div>
+            <label htmlFor="complete_by" className="label">
+              Complete By <span className="text-slate-400">(optional)</span>
+            </label>
+            <input
+              id="complete_by"
+              name="complete_by"
+              type="date"
+              className={inputClass("complete_by")}
+              value={values.complete_by}
+              onChange={(event) => update("complete_by", event.target.value)}
+            />
+            {fieldError("complete_by")}
+          </div>
+
+          <div>
             <label htmlFor="date_added" className="label">
               Date Added <span className="text-red-500">*</span>
             </label>
@@ -517,11 +666,20 @@ export function VehicleForm({ mode, vehicleId, locations, initialValues }: Props
               value={values.status}
               onChange={(event) => update("status", event.target.value)}
             >
-              {TITLE_STATUSES.map((status) => (
-                <option key={status.value} value={status.value}>
-                  {status.label}
-                </option>
-              ))}
+              <optgroup label="Title statuses">
+                {TITLE_STATUSES.filter((status) => !status.legacy).map((status) => (
+                  <option key={status.value} value={status.value}>
+                    {status.label}
+                  </option>
+                ))}
+              </optgroup>
+              <optgroup label="Legacy statuses">
+                {TITLE_STATUSES.filter((status) => status.legacy).map((status) => (
+                  <option key={status.value} value={status.value}>
+                    {status.label}
+                  </option>
+                ))}
+              </optgroup>
             </select>
             {fieldError("status")}
           </div>
@@ -549,7 +707,8 @@ export function VehicleForm({ mode, vehicleId, locations, initialValues }: Props
 
           <div>
             <label htmlFor="purchase_date" className="label">
-              Purchase Date
+              Purchase Date{" "}
+              {requiresNewTitleFields ? <span className="text-red-500">*</span> : <span className="text-slate-400">(optional)</span>}
             </label>
             <input
               id="purchase_date"
@@ -664,8 +823,12 @@ export function VehicleForm({ mode, vehicleId, locations, initialValues }: Props
         >
           Cancel
         </button>
-        <button type="submit" className="btn-primary" disabled={saving}>
-          {saving ? "Saving…" : "Save Vehicle"}
+        <button
+          type="submit"
+          className="btn-primary"
+          disabled={saving || (Boolean(duplicate) && (!duplicate?.canOverride || !confirmDuplicate))}
+        >
+          {saving ? "Saving…" : mode === "create" ? "Save Title Record" : "Save Changes"}
         </button>
       </div>
     </form>

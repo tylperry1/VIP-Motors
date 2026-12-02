@@ -2,9 +2,16 @@ import { handleUpload, type HandleUploadBody } from "@vercel/blob/client";
 import { ApiError } from "@/lib/api";
 import { requireUser } from "@/lib/auth";
 import { ALLOWED_DOCUMENT_TYPES, DOCUMENT_CATEGORY_VALUES, MAX_DOCUMENT_BYTES } from "@/lib/constants";
-import { isVehicleDocumentPath } from "@/lib/document-paths";
+import { isDocumentPath, type DocumentOwnerType } from "@/lib/document-paths";
 import { getVehicle } from "@/lib/vehicles";
+import { getExpense } from "@/lib/expenses";
+import { getSubmission } from "@/lib/titles-out";
 import { isUuid, validateCategory } from "@/lib/validation";
+
+function resolveOwnerType(value: unknown): DocumentOwnerType {
+  if (value === "expense" || value === "submission") return value;
+  return "vehicle";
+}
 
 /**
  * Issues short-lived client tokens so browsers can upload straight to the
@@ -21,20 +28,44 @@ export async function POST(request: Request): Promise<Response> {
       onBeforeGenerateToken: async (pathname, clientPayload) => {
         const user = await requireUser();
 
-        let payload: { vehicleId?: string; category?: string };
+        let payload: {
+          ownerType?: string;
+          ownerId?: string;
+          vehicleId?: string;
+          expenseId?: string;
+          submissionId?: string;
+          category?: string;
+        };
         try {
           payload = JSON.parse(clientPayload ?? "{}");
         } catch {
           throw new ApiError(400, "Invalid upload request.");
         }
 
-        const vehicleId = typeof payload.vehicleId === "string" ? payload.vehicleId : "";
-        if (!isUuid(vehicleId)) throw new ApiError(400, "Select a vehicle before uploading.");
+        const type = resolveOwnerType(payload.ownerType);
+        const ownerId =
+          type === "expense"
+            ? payload.ownerId ?? payload.expenseId ?? ""
+            : type === "submission"
+              ? payload.ownerId ?? payload.submissionId ?? ""
+              : payload.ownerId ?? payload.vehicleId ?? "";
 
-        const vehicle = await getVehicle(vehicleId);
-        if (!vehicle) throw new ApiError(404, "Vehicle not found.");
+        if (!isUuid(ownerId)) {
+          throw new ApiError(400, "Select a record before uploading.");
+        }
 
-        if (!isVehicleDocumentPath(vehicleId, pathname)) {
+        if (type === "vehicle") {
+          const vehicle = await getVehicle(ownerId);
+          if (!vehicle) throw new ApiError(404, "Vehicle not found.");
+        } else if (type === "expense") {
+          const expense = await getExpense(ownerId);
+          if (!expense) throw new ApiError(404, "Expense not found.");
+        } else {
+          const submission = await getSubmission(ownerId);
+          if (!submission) throw new ApiError(404, "Title submission not found.");
+        }
+
+        if (!isDocumentPath(type, ownerId, pathname)) {
           throw new ApiError(400, "Invalid upload destination.");
         }
 
@@ -46,7 +77,7 @@ export async function POST(request: Request): Promise<Response> {
           maximumSizeInBytes: MAX_DOCUMENT_BYTES,
           access: "private",
           addRandomSuffix: true,
-          tokenPayload: JSON.stringify({ vehicleId, category, userId: user.id }),
+          tokenPayload: JSON.stringify({ ownerType: type, ownerId, category, userId: user.id }),
         };
       },
       // Metadata is recorded by /api/documents/confirm under the user's session.

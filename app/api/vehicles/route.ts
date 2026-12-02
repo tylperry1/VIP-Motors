@@ -1,9 +1,17 @@
 import { apiHandler, readJson } from "@/lib/api";
 import { requireUser } from "@/lib/auth";
-import { withTransaction } from "@/lib/db";
-import { query } from "@/lib/db";
+import { query, withTransaction } from "@/lib/db";
+import { canOverrideDuplicate } from "@/lib/roles";
 import { listVehicles, type Vehicle } from "@/lib/vehicles";
 import { validateVehicle } from "@/lib/validation";
+
+type DuplicateVehicle = {
+  id: string;
+  vin: string;
+  deal_number: string | null;
+  status: string;
+  customer_name: string | null;
+};
 
 export async function GET(request: Request) {
   return apiHandler(async () => {
@@ -15,7 +23,13 @@ export async function GET(request: Request) {
       state: url.searchParams.get("state") ?? "",
       locationId: url.searchParams.get("location") ?? "",
       saleStatus: url.searchParams.get("saleStatus") ?? "",
+      bmvState: url.searchParams.get("bmvState") ?? "",
+      purchaseFrom: url.searchParams.get("purchaseFrom") ?? "",
+      purchaseTo: url.searchParams.get("purchaseTo") ?? "",
+      sort: url.searchParams.get("sort") ?? "",
+      dir: url.searchParams.get("dir") ?? "",
       page: Number(url.searchParams.get("page") ?? "1") || 1,
+      pageSize: Number(url.searchParams.get("pageSize") ?? "") || undefined,
     });
     return Response.json(result);
   });
@@ -45,16 +59,35 @@ export async function POST(request: Request) {
       );
     }
 
-    let vehicle: Vehicle;
-    try {
-      vehicle = await withTransaction(async (client) => {
+    const canOverride = canOverrideDuplicate(user.role);
+    const confirmed = body.confirmDuplicate === true || body.confirmDuplicate === "true";
+
+    // Lock this VIN while checking and inserting so two simultaneous saves
+    // cannot both create an active title record for it.
+    const outcome = await withTransaction<{ conflict: DuplicateVehicle } | { vehicle: Vehicle }>(async (client) => {
+      await client.query("SELECT pg_advisory_xact_lock(hashtext('vehicle'), hashtext(upper($1)))", [values.vin]);
+
+      const duplicates = await client.query<DuplicateVehicle>(
+        `SELECT id, vin, deal_number, status, customer_name
+           FROM vehicles
+          WHERE upper(regexp_replace(vin, '[[:space:]-]', '', 'g')) = upper($1)
+            AND status NOT IN ('completed', 'title_issued')
+          LIMIT 1`,
+        [values.vin],
+      );
+      const duplicate = duplicates.rows[0];
+      if (duplicate && (!confirmed || !canOverride)) {
+        return { conflict: duplicate };
+      }
+
       const inserted = await client.query<Vehicle>(
         `INSERT INTO vehicles (
            vin, year, make, model, location_id, sale_status, customer_name,
            customer_phone, customer_email, state, date_added, purchase_date, sale_date,
            title_number, title_source, status, date_title_received, date_submitted,
-           date_issued, notes, created_by
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)
+           date_issued, notes, created_by, deal_number, bmv_state, paid_via,
+           contact_date, complete_by
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)
          RETURNING *`,
         [
           values.vin,
@@ -78,29 +111,38 @@ export async function POST(request: Request) {
           values.date_issued,
           values.notes,
           user.id,
+          values.deal_number,
+          values.bmv_state,
+          values.paid_via,
+          values.contact_date,
+          values.complete_by,
         ],
       );
-        const created = inserted.rows[0];
-        await client.query(
-          `INSERT INTO status_history (vehicle_id, previous_status, new_status, changed_by)
-           VALUES ($1, NULL, $2, $3)`,
-          [created.id, created.status, user.id],
-        );
-        return created;
-      });
-    } catch (error) {
-      if ((error as { code?: string }).code === "23505") {
-        return Response.json(
-          {
-            error: "A vehicle with this VIN already exists.",
-            fields: { vin: "This VIN is already in the database." },
-          },
-          { status: 409 },
-        );
-      }
-      throw error;
+      const created = inserted.rows[0];
+      await client.query(
+        `INSERT INTO status_history (vehicle_id, previous_status, new_status, changed_by)
+         VALUES ($1, NULL, $2, $3)`,
+        [created.id, created.status, user.id],
+      );
+      return { vehicle: created };
+    });
+
+    if ("conflict" in outcome) {
+      const duplicate = outcome.conflict;
+      return Response.json(
+        {
+          error: `An active title record already exists for this VIN${
+            duplicate.deal_number ? ` (deal ${duplicate.deal_number})` : ""
+          }.`,
+          duplicate: true,
+          canOverride,
+          existing: duplicate,
+          fields: { vin: "This VIN already has an active title record." },
+        },
+        { status: 409 },
+      );
     }
 
-    return Response.json({ vehicle }, { status: 201 });
+    return Response.json({ vehicle: outcome.vehicle }, { status: 201 });
   });
 }

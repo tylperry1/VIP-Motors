@@ -3,19 +3,31 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ConfirmDialog } from "./ConfirmDialog";
-import { ChevronLeftIcon, ChevronRightIcon, PencilIcon, SearchIcon, TrashIcon, EyeIcon } from "./Icons";
+import {
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  DownloadIcon,
+  PencilIcon,
+  SearchIcon,
+  TrashIcon,
+  EyeIcon,
+} from "./Icons";
 import { StatusBadge } from "./StatusBadge";
-import { SALE_STATUSES, STATE_CODES, TITLE_STATUSES, saleStatusLabel } from "@/lib/constants";
+import { STATE_CODES, TITLE_STATUSES } from "@/lib/constants";
 import { formatDate } from "@/lib/format";
 import type { LocationOption } from "./VehicleForm";
-import type { Vehicle, VehicleListResult } from "@/lib/vehicles";
+import type { Vehicle, VehicleListResult, VehicleSort } from "@/lib/vehicles";
 
 type Filters = {
   search: string;
   status: string;
   state: string;
   location: string;
-  saleStatus: string;
+  bmvState: string;
+  purchaseFrom: string;
+  purchaseTo: string;
+  sort: string;
+  dir: string;
 };
 
 type Props = {
@@ -39,21 +51,6 @@ function pageWindow(current: number, total: number): (number | "gap")[] {
   return result;
 }
 
-function SaleStatusBadge({ value }: { value: string }) {
-  const sold = value === "sold";
-  return (
-    <span
-      className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${
-        sold
-          ? "bg-emerald-50 text-emerald-700 ring-emerald-200"
-          : "bg-slate-100 text-slate-600 ring-slate-200"
-      }`}
-    >
-      {saleStatusLabel(value)}
-    </span>
-  );
-}
-
 export function VehicleTable({ initialData, initialFilters, locations }: Props) {
   const [data, setData] = useState<VehicleListResult>(initialData);
   const [search, setSearch] = useState(initialFilters.search);
@@ -61,7 +58,11 @@ export function VehicleTable({ initialData, initialFilters, locations }: Props) 
   const [status, setStatus] = useState(initialFilters.status);
   const [state, setState] = useState(initialFilters.state);
   const [location, setLocation] = useState(initialFilters.location);
-  const [saleStatus, setSaleStatus] = useState(initialFilters.saleStatus);
+  const [bmvState, setBmvState] = useState(initialFilters.bmvState);
+  const [purchaseFrom, setPurchaseFrom] = useState(initialFilters.purchaseFrom);
+  const [purchaseTo, setPurchaseTo] = useState(initialFilters.purchaseTo);
+  const [sort, setSort] = useState(initialFilters.sort || "date_added");
+  const [dir, setDir] = useState(initialFilters.dir || "desc");
   const [page, setPage] = useState(initialData.page);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -76,7 +77,7 @@ export function VehicleTable({ initialData, initialFilters, locations }: Props) 
 
   useEffect(() => {
     setPage(1);
-  }, [debouncedSearch, status, state, location, saleStatus]);
+  }, [debouncedSearch, status, state, location, bmvState, purchaseFrom, purchaseTo, sort, dir]);
 
   const buildParams = useCallback(
     (targetPage: number) => {
@@ -85,11 +86,15 @@ export function VehicleTable({ initialData, initialFilters, locations }: Props) 
       if (status) params.set("status", status);
       if (state) params.set("state", state);
       if (location) params.set("location", location);
-      if (saleStatus) params.set("saleStatus", saleStatus);
+      if (bmvState) params.set("bmvState", bmvState);
+      if (purchaseFrom) params.set("purchaseFrom", purchaseFrom);
+      if (purchaseTo) params.set("purchaseTo", purchaseTo);
+      if (sort && sort !== "date_added") params.set("sort", sort);
+      if (dir === "asc") params.set("dir", dir);
       if (targetPage > 1) params.set("page", String(targetPage));
       return params;
     },
-    [debouncedSearch, status, state, location, saleStatus],
+    [debouncedSearch, status, state, location, bmvState, purchaseFrom, purchaseTo, sort, dir],
   );
 
   const load = useCallback(
@@ -109,7 +114,7 @@ export function VehicleTable({ initialData, initialFilters, locations }: Props) 
         }
         const payload = (await response.json()) as VehicleListResult & { error?: string };
         if (!response.ok) {
-          setError(payload.error ?? "Unable to load vehicles.");
+          setError(payload.error ?? "Unable to load titles.");
           return;
         }
         setData(payload);
@@ -144,7 +149,7 @@ export function VehicleTable({ initialData, initialFilters, locations }: Props) 
       const response = await fetch(`/api/vehicles/${pendingDelete.id}`, { method: "DELETE" });
       if (!response.ok) {
         const payload = (await response.json().catch(() => ({}))) as { error?: string };
-        setError(payload.error ?? "Unable to delete the vehicle.");
+        setError(payload.error ?? "Unable to delete the title record.");
         return;
       }
       setPendingDelete(null);
@@ -162,25 +167,75 @@ export function VehicleTable({ initialData, initialFilters, locations }: Props) 
     }
   }
 
+  function toggleSort(column: VehicleSort) {
+    if (sort === column) {
+      setDir((current) => (current === "asc" ? "desc" : "asc"));
+    } else {
+      setSort(column);
+      setDir("asc");
+    }
+  }
+
+  function clearFilters() {
+    setSearch("");
+    setStatus("");
+    setState("");
+    setLocation("");
+    setBmvState("");
+    setPurchaseFrom("");
+    setPurchaseTo("");
+  }
+
   const start = data.total === 0 ? 0 : (data.page - 1) * data.pageSize + 1;
   const end = Math.min(data.page * data.pageSize, data.total);
-  const hasFilters = Boolean(debouncedSearch || status || state || location || saleStatus);
+  const hasFilters = Boolean(
+    debouncedSearch || status || state || location || bmvState || purchaseFrom || purchaseTo,
+  );
+
+  function SortHeader({ column, label, className = "" }: { column: VehicleSort; label: string; className?: string }) {
+    const active = sort === column;
+    return (
+      <th scope="col" className={`px-3 py-3 font-semibold ${className}`}>
+        <button
+          type="button"
+          onClick={() => toggleSort(column)}
+          className={`inline-flex items-center gap-1 hover:text-slate-900 ${active ? "text-slate-900" : ""}`}
+          title={`Sort by ${label}`}
+        >
+          {label}
+          <span aria-hidden="true" className={active ? "" : "text-slate-300"}>
+            {active ? (dir === "asc" ? "▲" : "▼") : "↕"}
+          </span>
+        </button>
+      </th>
+    );
+  }
 
   return (
     <div className="mt-6 card overflow-hidden">
       <div className="flex flex-col gap-3 border-b border-slate-200 p-4">
-        <div className="relative">
-          <SearchIcon className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-400" />
-          <input
-            type="search"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            placeholder="Search by VIN, customer, vehicle, title number or location…"
-            aria-label="Search vehicles"
-            className="input pl-9"
-          />
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <div className="relative flex-1">
+            <SearchIcon className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-400" />
+            <input
+              type="search"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Search VIN, deal #, customer, phone, vehicle, BMV state or notes…"
+              aria-label="Search title records"
+              className="input pl-9"
+            />
+          </div>
+          <a
+            href={`/api/export/vehicles?${buildParams(1).toString()}`}
+            className="btn-secondary shrink-0"
+            title="Export these title records to Excel"
+          >
+            <DownloadIcon className="h-4 w-4" />
+            Export Excel
+          </a>
         </div>
-        <div className="grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-6">
           <select
             value={location}
             onChange={(event) => setLocation(event.target.value)}
@@ -195,15 +250,28 @@ export function VehicleTable({ initialData, initialFilters, locations }: Props) 
             ))}
           </select>
           <select
-            value={saleStatus}
-            onChange={(event) => setSaleStatus(event.target.value)}
-            aria-label="Filter by sale status"
+            value={state}
+            onChange={(event) => setState(event.target.value)}
+            aria-label="Filter by customer state"
             className="input"
           >
-            <option value="">All sale statuses</option>
-            {SALE_STATUSES.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
+            <option value="">All customer states</option>
+            {STATE_CODES.map((code) => (
+              <option key={code} value={code}>
+                {code}
+              </option>
+            ))}
+          </select>
+          <select
+            value={bmvState}
+            onChange={(event) => setBmvState(event.target.value)}
+            aria-label="Filter by BMV state"
+            className="input"
+          >
+            <option value="">All BMV states</option>
+            {STATE_CODES.map((code) => (
+              <option key={code} value={code}>
+                {code}
               </option>
             ))}
           </select>
@@ -214,26 +282,58 @@ export function VehicleTable({ initialData, initialFilters, locations }: Props) 
             className="input"
           >
             <option value="">All title statuses</option>
-            {TITLE_STATUSES.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
+            <optgroup label="Title statuses">
+              {TITLE_STATUSES.filter((option) => !option.legacy).map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </optgroup>
+            <optgroup label="Legacy statuses">
+              {TITLE_STATUSES.filter((option) => option.legacy).map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </optgroup>
           </select>
-          <select
-            value={state}
-            onChange={(event) => setState(event.target.value)}
-            aria-label="Filter by state"
-            className="input"
-          >
-            <option value="">All states</option>
-            {STATE_CODES.map((code) => (
-              <option key={code} value={code}>
-                {code}
-              </option>
-            ))}
-          </select>
+          <div>
+            <label htmlFor="purchase-from" className="mb-1 block text-[11px] font-semibold text-slate-500">
+              Purchase from
+            </label>
+            <input
+              id="purchase-from"
+              type="date"
+              value={purchaseFrom}
+              onChange={(event) => setPurchaseFrom(event.target.value)}
+              className="input"
+              title="Purchase date from"
+            />
+          </div>
+          <div>
+            <label htmlFor="purchase-to" className="mb-1 block text-[11px] font-semibold text-slate-500">
+              Purchase to
+            </label>
+            <input
+              id="purchase-to"
+              type="date"
+              value={purchaseTo}
+              onChange={(event) => setPurchaseTo(event.target.value)}
+              className="input"
+              title="Purchase date to"
+            />
+          </div>
         </div>
+        {hasFilters ? (
+          <div className="flex items-center justify-between">
+            <p className="text-xs text-slate-500">
+              Filters: purchase date range {purchaseFrom || "any"} – {purchaseTo || "any"}
+            </p>
+            <button type="button" onClick={clearFilters} className="text-xs font-semibold text-brand-700 hover:text-brand-800">
+              Clear filters
+            </button>
+          </div>
+        ) : null}
       </div>
 
       {error ? (
@@ -243,7 +343,6 @@ export function VehicleTable({ initialData, initialFilters, locations }: Props) 
       ) : null}
 
       <div className={`transition-opacity ${loading ? "opacity-60" : "opacity-100"}`}>
-        {/* Phones get one card per vehicle; the 11-column table only fits with horizontal scrolling. */}
         <div className="divide-y divide-slate-100 md:hidden">
           {data.vehicles.map((vehicle) => (
             <div key={vehicle.id} className="px-4 py-4">
@@ -256,6 +355,9 @@ export function VehicleTable({ initialData, initialFilters, locations }: Props) 
                     {vehicle.year} {vehicle.make} {vehicle.model}
                   </Link>
                   <p className="mt-0.5 truncate font-mono text-[11px] text-slate-500">{vehicle.vin}</p>
+                  <p className="mt-0.5 truncate text-xs text-slate-600">
+                    {vehicle.customer_name ?? "No customer"} · Deal {vehicle.deal_number ?? "—"}
+                  </p>
                 </div>
                 <div className="flex shrink-0 items-center gap-0.5">
                   <Link
@@ -288,26 +390,38 @@ export function VehicleTable({ initialData, initialFilters, locations }: Props) 
 
               <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 text-xs">
                 <div className="min-w-0">
-                  <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Customer</dt>
-                  <dd className="truncate text-slate-700">{vehicle.customer_name ?? "—"}</dd>
+                  <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Phone</dt>
+                  <dd className="truncate text-slate-700">{vehicle.customer_phone ?? "—"}</dd>
                 </div>
                 <div className="min-w-0">
                   <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Location</dt>
                   <dd className="truncate text-slate-700">{vehicle.location_name}</dd>
                 </div>
                 <div>
-                  <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Added</dt>
-                  <dd className="text-slate-700">{formatDate(vehicle.date_added)}</dd>
+                  <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Customer state</dt>
+                  <dd className="text-slate-700">{vehicle.state}</dd>
                 </div>
                 <div>
-                  <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">State</dt>
-                  <dd className="text-slate-700">{vehicle.state}</dd>
+                  <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">BMV state</dt>
+                  <dd className="text-slate-700">{vehicle.bmv_state ?? "—"}</dd>
+                </div>
+                <div>
+                  <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Purchased</dt>
+                  <dd className="text-slate-700">{formatDate(vehicle.purchase_date)}</dd>
+                </div>
+                <div>
+                  <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Complete by</dt>
+                  <dd className="text-slate-700">{formatDate(vehicle.complete_by)}</dd>
                 </div>
               </dl>
 
               <div className="mt-3 flex flex-wrap items-center gap-1.5">
                 <StatusBadge status={vehicle.status} />
-                <SaleStatusBadge value={vehicle.sale_status} />
+                {vehicle.needs_review ? (
+                  <span className="rounded-full bg-amber-50 px-2 py-1 text-[10px] font-semibold text-amber-800 ring-1 ring-inset ring-amber-200">
+                    Needs review
+                  </span>
+                ) : null}
               </div>
             </div>
           ))}
@@ -316,117 +430,121 @@ export function VehicleTable({ initialData, initialFilters, locations }: Props) 
         {data.vehicles.length === 0 ? (
           <div className="px-4 py-16 text-center">
             <p className="text-sm font-medium text-slate-700">
-              {hasFilters ? "No vehicles match your filters." : "No vehicles yet."}
+              {hasFilters ? "No titles match your filters." : "No title records yet."}
             </p>
             <p className="mt-1 text-sm text-slate-500">
-              {hasFilters
-                ? "Try a different search or clear the filters."
-                : "Add your first title record to get started."}
+              {hasFilters ? "Try a different search or clear the filters." : "Add a newly sold vehicle to get started."}
             </p>
             {!hasFilters ? (
               <Link href="/vehicles/new" className="btn-primary mt-4">
-                Add Vehicle
+                New Title
               </Link>
             ) : null}
           </div>
         ) : (
-        <div className="hidden overflow-x-auto md:block">
-        <table className="w-full min-w-[1080px] table-fixed border-collapse text-left text-[13px]">
-          <colgroup>
-            <col className="w-[14%]" />
-            <col className="w-[5%]" />
-            <col className="w-[9%]" />
-            <col className="w-[10%]" />
-            <col className="w-[10%]" />
-            <col className="w-[12%]" />
-            <col className="w-[5%]" />
-            <col className="w-[8%]" />
-            <col className="w-[8%]" />
-            <col className="w-[10%]" />
-            <col className="w-[9%]" />
-          </colgroup>
-          <thead>
-            <tr className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
-              <th scope="col" className="px-3 py-3 font-semibold">VIN</th>
-              <th scope="col" className="px-3 py-3 font-semibold">Year</th>
-              <th scope="col" className="px-3 py-3 font-semibold">Make</th>
-              <th scope="col" className="px-3 py-3 font-semibold">Model</th>
-              <th scope="col" className="px-3 py-3 font-semibold">Customer</th>
-              <th scope="col" className="px-3 py-3 font-semibold">Location</th>
-              <th scope="col" className="px-3 py-3 font-semibold">State</th>
-              <th scope="col" className="px-3 py-3 font-semibold">Date Added</th>
-              <th scope="col" className="px-3 py-3 font-semibold">Sale</th>
-              <th scope="col" className="px-3 py-3 font-semibold">Status</th>
-              <th scope="col" className="px-3 py-3 text-right font-semibold">Actions</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100">
-            {data.vehicles.map((vehicle) => (
-              <tr key={vehicle.id} className="bg-white transition-colors hover:bg-slate-50/80">
-                <td className="px-3 py-3">
-                  <Link
-                    href={`/vehicles/${vehicle.id}`}
-                    title={vehicle.vin}
-                    className="block truncate font-mono text-[11px] font-medium text-slate-700 hover:text-brand-600"
-                  >
-                    {vehicle.vin}
-                  </Link>
-                </td>
-                <td className="px-3 py-3 text-slate-600">{vehicle.year}</td>
-                <td className="truncate px-3 py-3 text-slate-700" title={vehicle.make}>
-                  {vehicle.make}
-                </td>
-                <td className="truncate px-3 py-3 text-slate-700" title={vehicle.model}>
-                  {vehicle.model}
-                </td>
-                <td className="truncate px-3 py-3 text-slate-700" title={vehicle.customer_name ?? ""}>
-                  {vehicle.customer_name ?? ""}
-                </td>
-                <td className="truncate px-3 py-3 text-slate-700" title={vehicle.location_name}>
-                  {vehicle.location_name}
-                </td>
-                <td className="px-3 py-3 text-slate-600">{vehicle.state}</td>
-                <td className="whitespace-nowrap px-3 py-3 text-[12px] text-slate-600">{formatDate(vehicle.date_added)}</td>
-                <td className="px-3 py-3">
-                  <SaleStatusBadge value={vehicle.sale_status} />
-                </td>
-                <td className="px-3 py-3">
-                  <StatusBadge status={vehicle.status} />
-                </td>
-                <td className="px-3 py-3">
-                  <div className="flex items-center justify-end gap-0.5">
-                    <Link
-                      href={`/vehicles/${vehicle.id}`}
-                      className="icon-button h-7 w-7"
-                      aria-label="View vehicle"
-                      title="View"
-                    >
-                      <EyeIcon className="h-3.5 w-3.5" />
-                    </Link>
-                    <Link
-                      href={`/vehicles/${vehicle.id}/edit`}
-                      className="icon-button h-7 w-7"
-                      aria-label="Edit vehicle"
-                      title="Edit"
-                    >
-                      <PencilIcon className="h-3.5 w-3.5" />
-                    </Link>
-                    <button
-                      type="button"
-                      onClick={() => setPendingDelete(vehicle)}
-                      className="icon-button h-7 w-7 hover:bg-red-50 hover:text-red-600"
-                      aria-label="Delete vehicle"
-                      title="Delete"
-                    >
-                      <TrashIcon className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        </div>
+          <div className="hidden overflow-x-auto md:block">
+            <table className="w-full min-w-[1680px] border-collapse text-left text-[13px]">
+              <thead>
+                <tr className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
+                  <SortHeader column="deal_number" label="Deal #" />
+                  <SortHeader column="customer_name" label="Customer" />
+                  <th scope="col" className="px-3 py-3 font-semibold">Phone</th>
+                  <SortHeader column="year" label="Vehicle" />
+                  <SortHeader column="vin" label="VIN" />
+                  <th scope="col" className="px-3 py-3 font-semibold">Cust. State</th>
+                  <th scope="col" className="px-3 py-3 font-semibold">Location</th>
+                  <th scope="col" className="px-3 py-3 font-semibold">BMV</th>
+                  <SortHeader column="status" label="Status" />
+                  <SortHeader column="purchase_date" label="Purchase" />
+                  <SortHeader column="complete_by" label="Complete By" />
+                  <th scope="col" className="px-3 py-3 font-semibold">Contact</th>
+                  <th scope="col" className="px-3 py-3 font-semibold">Paid Via</th>
+                  <th scope="col" className="px-3 py-3 font-semibold">Notes</th>
+                  <th scope="col" className="px-3 py-3 text-right font-semibold">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {data.vehicles.map((vehicle) => (
+                  <tr key={vehicle.id} className="bg-white transition-colors hover:bg-slate-50/80">
+                    <td className="whitespace-nowrap px-3 py-3 text-slate-700">{vehicle.deal_number ?? "—"}</td>
+                    <td className="max-w-[180px] truncate px-3 py-3 font-medium text-slate-800" title={vehicle.customer_name ?? ""}>
+                      <Link href={`/vehicles/${vehicle.id}`} className="hover:text-brand-600">
+                        {vehicle.customer_name ?? "—"}
+                      </Link>
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-3 text-slate-600">{vehicle.customer_phone ?? "—"}</td>
+                    <td className="max-w-[170px] truncate px-3 py-3 text-slate-700" title={`${vehicle.year} ${vehicle.make} ${vehicle.model}`}>
+                      {vehicle.year} {vehicle.make} {vehicle.model}
+                    </td>
+                    <td className="px-3 py-3">
+                      <Link
+                        href={`/vehicles/${vehicle.id}`}
+                        title={vehicle.vin}
+                        className="block max-w-[150px] truncate font-mono text-[11px] font-medium text-slate-700 hover:text-brand-600"
+                      >
+                        {vehicle.vin}
+                      </Link>
+                    </td>
+                    <td className="px-3 py-3 text-slate-600">{vehicle.state}</td>
+                    <td className="max-w-[150px] truncate px-3 py-3 text-slate-700" title={vehicle.location_name}>
+                      {vehicle.location_name}
+                    </td>
+                    <td className="px-3 py-3 text-slate-600">{vehicle.bmv_state ?? "—"}</td>
+                    <td className="px-3 py-3">
+                      <StatusBadge status={vehicle.status} />
+                      {vehicle.needs_review ? (
+                        <p className="mt-1 text-[10px] font-semibold text-amber-700">Needs review</p>
+                      ) : null}
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-3 text-[12px] text-slate-600">
+                      {formatDate(vehicle.purchase_date)}
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-3 text-[12px] text-slate-600">
+                      {formatDate(vehicle.complete_by)}
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-3 text-[12px] text-slate-600">
+                      {formatDate(vehicle.contact_date)}
+                    </td>
+                    <td className="max-w-[110px] truncate px-3 py-3 text-slate-600" title={vehicle.paid_via ?? ""}>
+                      {vehicle.paid_via ?? "—"}
+                    </td>
+                    <td className="max-w-[180px] truncate px-3 py-3 text-slate-500" title={vehicle.notes ?? ""}>
+                      {vehicle.notes ?? "—"}
+                    </td>
+                    <td className="px-3 py-3">
+                      <div className="flex items-center justify-end gap-0.5">
+                        <Link
+                          href={`/vehicles/${vehicle.id}`}
+                          className="icon-button h-7 w-7"
+                          aria-label="View title record"
+                          title="View"
+                        >
+                          <EyeIcon className="h-3.5 w-3.5" />
+                        </Link>
+                        <Link
+                          href={`/vehicles/${vehicle.id}/edit`}
+                          className="icon-button h-7 w-7"
+                          aria-label="Edit title record"
+                          title="Edit"
+                        >
+                          <PencilIcon className="h-3.5 w-3.5" />
+                        </Link>
+                        <button
+                          type="button"
+                          onClick={() => setPendingDelete(vehicle)}
+                          className="icon-button h-7 w-7 hover:bg-red-50 hover:text-red-600"
+                          aria-label="Delete title record"
+                          title="Delete"
+                        >
+                          <TrashIcon className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </div>
 
@@ -457,9 +575,7 @@ export function VehicleTable({ initialData, initialFilters, locations }: Props) 
                 disabled={loading}
                 aria-current={entry === data.page ? "page" : undefined}
                 className={`inline-flex h-8 min-w-8 items-center justify-center rounded-md px-2 text-sm font-medium transition-colors ${
-                  entry === data.page
-                    ? "bg-brand-600 text-white"
-                    : "text-slate-600 hover:bg-slate-100"
+                  entry === data.page ? "bg-brand-600 text-white" : "text-slate-600 hover:bg-slate-100"
                 }`}
               >
                 {entry}
@@ -480,13 +596,13 @@ export function VehicleTable({ initialData, initialFilters, locations }: Props) 
 
       <ConfirmDialog
         open={pendingDelete !== null}
-        title="Delete vehicle?"
+        title="Delete title record?"
         description={
           pendingDelete
-            ? `This permanently deletes the ${pendingDelete.year} ${pendingDelete.make} ${pendingDelete.model} (VIN ${pendingDelete.vin}), its documents and its status history. This cannot be undone.`
+            ? `This permanently deletes the ${pendingDelete.year} ${pendingDelete.make} ${pendingDelete.model} (VIN ${pendingDelete.vin}), its documents, Titles Out information and status history. This cannot be undone.`
             : ""
         }
-        confirmLabel="Delete Vehicle"
+        confirmLabel="Delete Title Record"
         busy={deleting}
         onCancel={() => setPendingDelete(null)}
         onConfirm={confirmDelete}
