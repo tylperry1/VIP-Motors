@@ -5,15 +5,23 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { ChevronLeftIcon, ChevronRightIcon, PencilIcon, SearchIcon, TrashIcon, EyeIcon } from "./Icons";
 import { StatusBadge } from "./StatusBadge";
-import { STATE_CODES, TITLE_STATUSES } from "@/lib/constants";
+import { SALE_STATUSES, STATE_CODES, TITLE_STATUSES, saleStatusLabel } from "@/lib/constants";
 import { formatDate } from "@/lib/format";
+import type { LocationOption } from "./VehicleForm";
 import type { Vehicle, VehicleListResult } from "@/lib/vehicles";
 
-type Filters = { search: string; status: string; state: string };
+type Filters = {
+  search: string;
+  status: string;
+  state: string;
+  location: string;
+  saleStatus: string;
+};
 
 type Props = {
   initialData: VehicleListResult;
   initialFilters: Filters;
+  locations: LocationOption[];
 };
 
 function pageWindow(current: number, total: number): (number | "gap")[] {
@@ -31,12 +39,29 @@ function pageWindow(current: number, total: number): (number | "gap")[] {
   return result;
 }
 
-export function VehicleTable({ initialData, initialFilters }: Props) {
+function SaleStatusBadge({ value }: { value: string }) {
+  const sold = value === "sold";
+  return (
+    <span
+      className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${
+        sold
+          ? "bg-emerald-50 text-emerald-700 ring-emerald-200"
+          : "bg-slate-100 text-slate-600 ring-slate-200"
+      }`}
+    >
+      {saleStatusLabel(value)}
+    </span>
+  );
+}
+
+export function VehicleTable({ initialData, initialFilters, locations }: Props) {
   const [data, setData] = useState<VehicleListResult>(initialData);
   const [search, setSearch] = useState(initialFilters.search);
   const [debouncedSearch, setDebouncedSearch] = useState(initialFilters.search);
   const [status, setStatus] = useState(initialFilters.status);
   const [state, setState] = useState(initialFilters.state);
+  const [location, setLocation] = useState(initialFilters.location);
+  const [saleStatus, setSaleStatus] = useState(initialFilters.saleStatus);
   const [page, setPage] = useState(initialData.page);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -51,17 +76,27 @@ export function VehicleTable({ initialData, initialFilters }: Props) {
 
   useEffect(() => {
     setPage(1);
-  }, [debouncedSearch, status, state]);
+  }, [debouncedSearch, status, state, location, saleStatus]);
+
+  const buildParams = useCallback(
+    (targetPage: number) => {
+      const params = new URLSearchParams();
+      if (debouncedSearch) params.set("search", debouncedSearch);
+      if (status) params.set("status", status);
+      if (state) params.set("state", state);
+      if (location) params.set("location", location);
+      if (saleStatus) params.set("saleStatus", saleStatus);
+      if (targetPage > 1) params.set("page", String(targetPage));
+      return params;
+    },
+    [debouncedSearch, status, state, location, saleStatus],
+  );
 
   const load = useCallback(
     async (targetPage: number) => {
       setLoading(true);
       setError(null);
-      const params = new URLSearchParams();
-      if (debouncedSearch) params.set("search", debouncedSearch);
-      if (status) params.set("status", status);
-      if (state) params.set("state", state);
-      if (targetPage > 1) params.set("page", String(targetPage));
+      const params = buildParams(targetPage);
       const queryString = params.toString();
 
       window.history.replaceState(null, "", queryString ? `/vehicles?${queryString}` : "/vehicles");
@@ -85,7 +120,7 @@ export function VehicleTable({ initialData, initialFilters }: Props) {
         setLoading(false);
       }
     },
-    [debouncedSearch, status, state],
+    [buildParams],
   );
 
   useEffect(() => {
@@ -114,12 +149,7 @@ export function VehicleTable({ initialData, initialFilters }: Props) {
       }
       setPendingDelete(null);
       const nextPage = data.vehicles.length === 1 && page > 1 ? page - 1 : page;
-      const params = new URLSearchParams();
-      if (debouncedSearch) params.set("search", debouncedSearch);
-      if (status) params.set("status", status);
-      if (state) params.set("state", state);
-      if (nextPage > 1) params.set("page", String(nextPage));
-      const responseList = await fetch(`/api/vehicles?${params.toString()}`, { cache: "no-store" });
+      const responseList = await fetch(`/api/vehicles?${buildParams(nextPage).toString()}`, { cache: "no-store" });
       if (responseList.ok) {
         const payload = (await responseList.json()) as VehicleListResult;
         setData(payload);
@@ -134,29 +164,56 @@ export function VehicleTable({ initialData, initialFilters }: Props) {
 
   const start = data.total === 0 ? 0 : (data.page - 1) * data.pageSize + 1;
   const end = Math.min(data.page * data.pageSize, data.total);
+  const hasFilters = Boolean(debouncedSearch || status || state || location || saleStatus);
 
   return (
     <div className="mt-6 card overflow-hidden">
-      <div className="flex flex-col gap-3 border-b border-slate-200 p-4 lg:flex-row lg:items-center">
-        <div className="relative flex-1">
+      <div className="flex flex-col gap-3 border-b border-slate-200 p-4">
+        <div className="relative">
           <SearchIcon className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-400" />
           <input
             type="search"
             value={search}
             onChange={(event) => setSearch(event.target.value)}
-            placeholder="Search by VIN, customer, or vehicle…"
+            placeholder="Search by VIN, customer, vehicle, title number or location…"
             aria-label="Search vehicles"
             className="input pl-9"
           />
         </div>
-        <div className="flex flex-col gap-3 sm:flex-row">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <select
+            value={location}
+            onChange={(event) => setLocation(event.target.value)}
+            aria-label="Filter by dealership location"
+            className="input"
+          >
+            <option value="">All locations</option>
+            {locations.map((option) => (
+              <option key={option.id} value={option.id}>
+                {option.location_name}
+              </option>
+            ))}
+          </select>
+          <select
+            value={saleStatus}
+            onChange={(event) => setSaleStatus(event.target.value)}
+            aria-label="Filter by sale status"
+            className="input"
+          >
+            <option value="">All sale statuses</option>
+            {SALE_STATUSES.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
           <select
             value={status}
             onChange={(event) => setStatus(event.target.value)}
-            aria-label="Filter by status"
-            className="input sm:w-[190px]"
+            aria-label="Filter by title status"
+            className="input"
           >
-            <option value="">All statuses</option>
+            <option value="">All title statuses</option>
             {TITLE_STATUSES.map((option) => (
               <option key={option.value} value={option.value}>
                 {option.label}
@@ -167,7 +224,7 @@ export function VehicleTable({ initialData, initialFilters }: Props) {
             value={state}
             onChange={(event) => setState(event.target.value)}
             aria-label="Filter by state"
-            className="input sm:w-[150px]"
+            className="input"
           >
             <option value="">All states</option>
             {STATE_CODES.map((code) => (
@@ -186,17 +243,19 @@ export function VehicleTable({ initialData, initialFilters }: Props) {
       ) : null}
 
       <div className={`overflow-x-auto transition-opacity ${loading ? "opacity-60" : "opacity-100"}`}>
-        <table className="w-full min-w-[860px] table-fixed border-collapse text-left text-[13px]">
+        <table className="w-full min-w-[1080px] table-fixed border-collapse text-left text-[13px]">
           <colgroup>
-            <col className="w-[17%]" />
-            <col className="w-[6%]" />
-            <col className="w-[11%]" />
+            <col className="w-[14%]" />
+            <col className="w-[5%]" />
+            <col className="w-[9%]" />
+            <col className="w-[10%]" />
+            <col className="w-[10%]" />
             <col className="w-[12%]" />
-            <col className="w-[14%]" />
-            <col className="w-[6%]" />
+            <col className="w-[5%]" />
+            <col className="w-[8%]" />
+            <col className="w-[8%]" />
             <col className="w-[10%]" />
-            <col className="w-[14%]" />
-            <col className="w-[10%]" />
+            <col className="w-[9%]" />
           </colgroup>
           <thead>
             <tr className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
@@ -205,8 +264,10 @@ export function VehicleTable({ initialData, initialFilters }: Props) {
               <th scope="col" className="px-3 py-3 font-semibold">Make</th>
               <th scope="col" className="px-3 py-3 font-semibold">Model</th>
               <th scope="col" className="px-3 py-3 font-semibold">Customer</th>
+              <th scope="col" className="px-3 py-3 font-semibold">Location</th>
               <th scope="col" className="px-3 py-3 font-semibold">State</th>
               <th scope="col" className="px-3 py-3 font-semibold">Date Added</th>
+              <th scope="col" className="px-3 py-3 font-semibold">Sale</th>
               <th scope="col" className="px-3 py-3 font-semibold">Status</th>
               <th scope="col" className="px-3 py-3 text-right font-semibold">Actions</th>
             </tr>
@@ -230,11 +291,17 @@ export function VehicleTable({ initialData, initialFilters }: Props) {
                 <td className="truncate px-3 py-3 text-slate-700" title={vehicle.model}>
                   {vehicle.model}
                 </td>
-                <td className="truncate px-3 py-3 text-slate-700" title={vehicle.customer_name}>
-                  {vehicle.customer_name}
+                <td className="truncate px-3 py-3 text-slate-700" title={vehicle.customer_name ?? ""}>
+                  {vehicle.customer_name ?? ""}
+                </td>
+                <td className="truncate px-3 py-3 text-slate-700" title={vehicle.location_name}>
+                  {vehicle.location_name}
                 </td>
                 <td className="px-3 py-3 text-slate-600">{vehicle.state}</td>
                 <td className="whitespace-nowrap px-3 py-3 text-[12px] text-slate-600">{formatDate(vehicle.date_added)}</td>
+                <td className="px-3 py-3">
+                  <SaleStatusBadge value={vehicle.sale_status} />
+                </td>
                 <td className="px-3 py-3">
                   <StatusBadge status={vehicle.status} />
                 </td>
@@ -271,16 +338,16 @@ export function VehicleTable({ initialData, initialFilters }: Props) {
             ))}
             {data.vehicles.length === 0 ? (
               <tr>
-                <td colSpan={9} className="px-4 py-16 text-center">
+                <td colSpan={11} className="px-4 py-16 text-center">
                   <p className="text-sm font-medium text-slate-700">
-                    {debouncedSearch || status || state ? "No vehicles match your filters." : "No vehicles yet."}
+                    {hasFilters ? "No vehicles match your filters." : "No vehicles yet."}
                   </p>
                   <p className="mt-1 text-sm text-slate-500">
-                    {debouncedSearch || status || state
+                    {hasFilters
                       ? "Try a different search or clear the filters."
                       : "Add your first title record to get started."}
                   </p>
-                  {!debouncedSearch && !status && !state ? (
+                  {!hasFilters ? (
                     <Link href="/vehicles/new" className="btn-primary mt-4">
                       Add Vehicle
                     </Link>

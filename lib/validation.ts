@@ -1,11 +1,18 @@
-import { STATE_CODES, TITLE_SOURCE_VALUES, TITLE_STATUS_VALUES } from "./constants";
+import {
+  SALE_STATUS_VALUES,
+  STATE_CODES,
+  TITLE_SOURCE_VALUES,
+  TITLE_STATUS_VALUES,
+} from "./constants";
 
 export type VehicleValues = {
   vin: string;
   year: string;
   make: string;
   model: string;
-  customer_name: string;
+  location_id: string;
+  sale_status: string;
+  customer_name: string | null;
   customer_phone: string | null;
   customer_email: string | null;
   state: string;
@@ -28,6 +35,7 @@ type ValidationResult =
 const VIN_STANDARD = /^[A-HJ-NPR-Z0-9]{17}$/;
 const VIN_LOOSE = /^[A-Z0-9]{4,17}$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function text(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
@@ -96,9 +104,21 @@ export function validateVehicle(body: Record<string, unknown>): ValidationResult
   if (!model) errors.model = "Model is required.";
   else if (model.length > 80) errors.model = "Model must be 80 characters or fewer.";
 
+  const locationId = text(body.location_id);
+  if (!locationId) errors.location_id = "Select a dealership location.";
+  else if (!UUID.test(locationId)) errors.location_id = "Select a valid dealership location.";
+
+  const saleStatus = text(body.sale_status) || "in_inventory";
+  if (!SALE_STATUS_VALUES.includes(saleStatus as (typeof SALE_STATUS_VALUES)[number])) {
+    errors.sale_status = "Select In Inventory or Sold.";
+  }
+
   const customerName = text(body.customer_name);
-  if (!customerName) errors.customer_name = "Customer name is required.";
-  else if (customerName.length > 200) errors.customer_name = "Customer name must be 200 characters or fewer.";
+  if (saleStatus === "sold" && !customerName) {
+    errors.customer_name = "Customer name is required for a sold vehicle.";
+  } else if (customerName.length > 200) {
+    errors.customer_name = "Customer name must be 200 characters or fewer.";
+  }
 
   const email = optionalText(body.customer_email);
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
@@ -154,7 +174,9 @@ export function validateVehicle(body: Record<string, unknown>): ValidationResult
       year: String(yearNumber),
       make,
       model,
-      customer_name: customerName,
+      location_id: locationId,
+      sale_status: saleStatus,
+      customer_name: customerName || null,
       customer_phone: phone,
       customer_email: email,
       state,
@@ -178,5 +200,5 @@ export function validateCategory(value: unknown, allowed: readonly string[]): st
 }
 
 export function isUuid(value: string): boolean {
-  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+  return UUID.test(value);
 }

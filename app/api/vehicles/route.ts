@@ -1,6 +1,7 @@
 import { apiHandler, readJson } from "@/lib/api";
 import { requireUser } from "@/lib/auth";
 import { withTransaction } from "@/lib/db";
+import { query } from "@/lib/db";
 import { listVehicles, type Vehicle } from "@/lib/vehicles";
 import { validateVehicle } from "@/lib/validation";
 
@@ -12,6 +13,8 @@ export async function GET(request: Request) {
       search: url.searchParams.get("search") ?? "",
       status: url.searchParams.get("status") ?? "",
       state: url.searchParams.get("state") ?? "",
+      locationId: url.searchParams.get("location") ?? "",
+      saleStatus: url.searchParams.get("saleStatus") ?? "",
       page: Number(url.searchParams.get("page") ?? "1") || 1,
     });
     return Response.json(result);
@@ -28,21 +31,38 @@ export async function POST(request: Request) {
     }
     const values = result.values;
 
+    const location = await query<{ id: string }>(
+      "SELECT id FROM locations WHERE id = $1 AND active = true LIMIT 1",
+      [values.location_id],
+    );
+    if (location.length === 0) {
+      return Response.json(
+        {
+          error: "Please correct the highlighted fields.",
+          fields: { location_id: "Select an active dealership location." },
+        },
+        { status: 400 },
+      );
+    }
+
     let vehicle: Vehicle;
     try {
       vehicle = await withTransaction(async (client) => {
       const inserted = await client.query<Vehicle>(
         `INSERT INTO vehicles (
-           vin, year, make, model, customer_name, customer_phone, customer_email,
-           state, date_added, purchase_date, sale_date, title_number, title_source,
-           status, date_title_received, date_submitted, date_issued, notes, created_by
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
+           vin, year, make, model, location_id, sale_status, customer_name,
+           customer_phone, customer_email, state, date_added, purchase_date, sale_date,
+           title_number, title_source, status, date_title_received, date_submitted,
+           date_issued, notes, created_by
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)
          RETURNING *`,
         [
           values.vin,
           Number(values.year),
           values.make,
           values.model,
+          values.location_id,
+          values.sale_status,
           values.customer_name,
           values.customer_phone,
           values.customer_email,

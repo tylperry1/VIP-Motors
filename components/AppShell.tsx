@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import { InstallApp } from "./InstallApp";
 import { Logo } from "./Logo";
 import {
   CarIcon,
@@ -164,6 +165,7 @@ export function AppShell({ user, children }: { user: ShellUser; children: React.
                       {user.role === "admin" ? "Administrator" : "Staff"}
                     </p>
                   </div>
+                  <InstallApp />
                   <button
                     type="button"
                     onClick={signOut}

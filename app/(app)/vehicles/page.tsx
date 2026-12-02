@@ -2,13 +2,21 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { PlusIcon } from "@/components/Icons";
 import { VehicleTable } from "@/components/VehicleTable";
+import { listLocations } from "@/lib/locations";
 import { listVehicles } from "@/lib/vehicles";
 
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = { title: "Vehicles" };
 
-type SearchParams = Promise<{ search?: string; status?: string; state?: string; page?: string }>;
+type SearchParams = Promise<{
+  search?: string;
+  status?: string;
+  state?: string;
+  location?: string;
+  saleStatus?: string;
+  page?: string;
+}>;
 
 export default async function VehiclesPage({ searchParams }: { searchParams: SearchParams }) {
   const params = await searchParams;
@@ -16,9 +24,11 @@ export default async function VehiclesPage({ searchParams }: { searchParams: Sea
     search: params.search ?? "",
     status: params.status ?? "",
     state: params.state ?? "",
+    locationId: params.location ?? "",
+    saleStatus: params.saleStatus ?? "",
     page: Number(params.page ?? "1") || 1,
   };
-  const initialData = await listVehicles(filters);
+  const [initialData, locations] = await Promise.all([listVehicles(filters), listLocations()]);
 
   return (
     <div>
@@ -35,7 +45,18 @@ export default async function VehiclesPage({ searchParams }: { searchParams: Sea
 
       <VehicleTable
         initialData={initialData}
-        initialFilters={{ search: filters.search, status: filters.status, state: filters.state }}
+        initialFilters={{
+          search: filters.search,
+          status: filters.status,
+          state: filters.state,
+          location: filters.locationId,
+          saleStatus: filters.saleStatus,
+        }}
+        locations={locations.map((location) => ({
+          id: location.id,
+          location_name: location.location_name,
+          active: location.active,
+        }))}
       />
     </div>
   );

@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ChevronLeftIcon } from "@/components/Icons";
 import { VehicleForm } from "@/components/VehicleForm";
+import { listLocations } from "@/lib/locations";
 import { getVehicle } from "@/lib/vehicles";
 import { isUuid } from "@/lib/validation";
 
@@ -16,7 +17,7 @@ export default async function EditVehiclePage({ params }: Params) {
   const { id } = await params;
   if (!isUuid(id)) notFound();
 
-  const vehicle = await getVehicle(id);
+  const [vehicle, locations] = await Promise.all([getVehicle(id), listLocations()]);
   if (!vehicle) notFound();
 
   return (
@@ -36,12 +37,19 @@ export default async function EditVehiclePage({ params }: Params) {
       <VehicleForm
         mode="edit"
         vehicleId={vehicle.id}
+        locations={locations.map((location) => ({
+          id: location.id,
+          location_name: location.location_name,
+          active: location.active,
+        }))}
         initialValues={{
           vin: vehicle.vin,
           year: String(vehicle.year),
           make: vehicle.make,
           model: vehicle.model,
-          customer_name: vehicle.customer_name,
+          location_id: vehicle.location_id,
+          sale_status: vehicle.sale_status,
+          customer_name: vehicle.customer_name ?? "",
           customer_phone: vehicle.customer_phone ?? "",
           customer_email: vehicle.customer_email ?? "",
           state: vehicle.state,

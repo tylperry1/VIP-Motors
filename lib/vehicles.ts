@@ -7,7 +7,10 @@ export type Vehicle = {
   year: number;
   make: string;
   model: string;
-  customer_name: string;
+  location_id: string;
+  location_name: string;
+  sale_status: string;
+  customer_name: string | null;
   customer_phone: string | null;
   customer_email: string | null;
   state: string;
@@ -51,6 +54,8 @@ export type VehicleListFilters = {
   search?: string;
   status?: string;
   state?: string;
+  locationId?: string;
+  saleStatus?: string;
   page?: number;
   pageSize?: number;
 };
@@ -67,33 +72,46 @@ function normalizeFilters(filters: VehicleListFilters) {
   const search = (filters.search ?? "").trim().slice(0, 100);
   const status = filters.status ?? "";
   const state = filters.state ?? "";
+  const locationId = filters.locationId ?? "";
+  const saleStatus = filters.saleStatus ?? "";
   const pageSize = Math.min(Math.max(filters.pageSize ?? PAGE_SIZE_DEFAULT, 1), 100);
   const page = Math.max(filters.page ?? 1, 1);
-  return { search: search ? `%${search}%` : "", status, state, pageSize, page };
+  return { search: search ? `%${search}%` : "", status, state, locationId, saleStatus, pageSize, page };
 }
 
-export async function listVehicles(filters: VehicleListFilters): Promise<VehicleListResult> {
-  const { search, status, state, pageSize, page } = normalizeFilters(filters);
-  const offset = (page - 1) * pageSize;
+const WHERE = `
+  WHERE ($1 = '' OR (
+    v.vin ILIKE $1 OR COALESCE(v.customer_name, '') ILIKE $1 OR v.make ILIKE $1 OR
+    v.model ILIKE $1 OR COALESCE(v.title_number, '') ILIKE $1 OR v.year::text ILIKE $1 OR
+    l.location_name ILIKE $1 OR CONCAT(v.year, ' ', v.make, ' ', v.model) ILIKE $1
+  ))
+  AND ($2 = '' OR v.status = $2)
+  AND ($3 = '' OR v.state = $3)
+  AND (NULLIF($4, '') IS NULL OR v.location_id = NULLIF($4, '')::uuid)
+  AND ($5 = '' OR v.sale_status = $5)
+`;
 
-  const where = `
-    WHERE ($1 = '' OR (
-      v.vin ILIKE $1 OR v.customer_name ILIKE $1 OR v.make ILIKE $1 OR
-      v.model ILIKE $1 OR v.title_number ILIKE $1 OR v.year::text ILIKE $1 OR
-      CONCAT(v.year, ' ', v.make, ' ', v.model) ILIKE $1
-    ))
-    AND ($2 = '' OR v.status = $2)
-    AND ($3 = '' OR v.state = $3)
-  `;
+export async function listVehicles(filters: VehicleListFilters): Promise<VehicleListResult> {
+  const { search, status, state, locationId, saleStatus, pageSize, page } = normalizeFilters(filters);
+  const offset = (page - 1) * pageSize;
 
   const [rows, countRows] = await Promise.all([
     query<Vehicle>(
-      `SELECT v.* FROM vehicles v ${where}
-       ORDER BY v.date_added DESC, v.created_at DESC
-       LIMIT $4 OFFSET $5`,
-      [search, status, state, pageSize, offset],
+      `SELECT v.*, l.location_name
+         FROM vehicles v
+         JOIN locations l ON l.id = v.location_id
+        ${WHERE}
+        ORDER BY v.date_added DESC, v.created_at DESC
+        LIMIT $6 OFFSET $7`,
+      [search, status, state, locationId, saleStatus, pageSize, offset],
     ),
-    query<{ total: number }>(`SELECT COUNT(*)::int AS total FROM vehicles v ${where}`, [search, status, state]),
+    query<{ total: number }>(
+      `SELECT COUNT(*)::int AS total
+         FROM vehicles v
+         JOIN locations l ON l.id = v.location_id
+        ${WHERE}`,
+      [search, status, state, locationId, saleStatus],
+    ),
   ]);
 
   const total = countRows[0]?.total ?? 0;
@@ -107,7 +125,14 @@ export async function listVehicles(filters: VehicleListFilters): Promise<Vehicle
 }
 
 export async function getVehicle(id: string): Promise<Vehicle | null> {
-  const rows = await query<Vehicle>("SELECT * FROM vehicles WHERE id = $1 LIMIT 1", [id]);
+  const rows = await query<Vehicle>(
+    `SELECT v.*, l.location_name
+       FROM vehicles v
+       JOIN locations l ON l.id = v.location_id
+      WHERE v.id = $1
+      LIMIT 1`,
+    [id],
+  );
   return rows[0] ?? null;
 }
 

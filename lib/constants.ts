@@ -35,6 +35,19 @@ export function statusTone(value: string): StatusDefinition["tone"] {
   return TITLE_STATUSES.find((status) => status.value === value)?.tone ?? "blue";
 }
 
+export type SaleStatus = "in_inventory" | "sold";
+
+export const SALE_STATUSES: { value: SaleStatus; label: string }[] = [
+  { value: "in_inventory", label: "In Inventory" },
+  { value: "sold", label: "Sold" },
+];
+
+export const SALE_STATUS_VALUES = SALE_STATUSES.map((status) => status.value);
+
+export function saleStatusLabel(value: string): string {
+  return SALE_STATUSES.find((status) => status.value === value)?.label ?? value;
+}
+
 export const TITLE_SOURCES = [
   { value: "auction", label: "Auction" },
   { value: "trade_in", label: "Trade-in" },

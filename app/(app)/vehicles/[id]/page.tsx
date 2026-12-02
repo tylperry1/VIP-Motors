@@ -1,12 +1,12 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { CarIcon, CalendarIcon, ChevronLeftIcon, MapPinIcon, PencilIcon, UserIcon } from "@/components/Icons";
+import { CalendarIcon, ChevronLeftIcon, MapPinIcon, PencilIcon, UserIcon } from "@/components/Icons";
 import { DocumentsSection } from "@/components/DocumentsSection";
 import { StatusSelect } from "@/components/StatusSelect";
 import { StatusBadge } from "@/components/StatusBadge";
 import { VehicleTabs } from "@/components/VehicleTabs";
-import { statusLabel, titleSourceLabel } from "@/lib/constants";
+import { saleStatusLabel, statusLabel, titleSourceLabel } from "@/lib/constants";
 import { formatDate, formatDateTime } from "@/lib/format";
 import { getStatusHistory, getVehicle, getVehicleDocuments } from "@/lib/vehicles";
 import { isUuid } from "@/lib/validation";
@@ -85,6 +85,8 @@ export default async function VehicleDetailPage({ params }: Params) {
           <DetailRow label="State" value={vehicle.state} />
           <DetailRow label="Title Number" value={vehicle.title_number} />
           <DetailRow label="Title Source" value={titleSourceLabel(vehicle.title_source)} />
+          <DetailRow label="Dealership Location" value={vehicle.location_name} />
+          <DetailRow label="Sale Status" value={saleStatusLabel(vehicle.sale_status)} />
           <DetailRow label="Current Status" value={<StatusBadge status={vehicle.status} />} />
         </dl>
       </section>
@@ -94,7 +96,7 @@ export default async function VehicleDetailPage({ params }: Params) {
           Customer Information
         </h2>
         <dl className="grid grid-cols-1 gap-5 px-5 py-5 sm:grid-cols-3">
-          <DetailRow label="Customer Name" value={vehicle.customer_name} />
+          <DetailRow label="Customer Name" value={vehicle.customer_name ?? "Not sold — no customer on file"} />
           <DetailRow label="Phone" value={vehicle.customer_phone} />
           <DetailRow label="Email" value={vehicle.customer_email} />
         </dl>
@@ -161,21 +163,28 @@ export default async function VehicleDetailPage({ params }: Params) {
           </h1>
           <p className="mt-1 font-mono text-xs text-slate-500">VIN: {vehicle.vin}</p>
         </div>
-        <StatusSelect vehicleId={vehicle.id} status={vehicle.status} />
+        <div className="flex flex-wrap items-center gap-2">
+          <span
+            className={`inline-flex items-center rounded-full px-3 py-1.5 text-xs font-semibold ring-1 ring-inset ${
+              vehicle.sale_status === "sold"
+                ? "bg-emerald-50 text-emerald-700 ring-emerald-200"
+                : "bg-slate-100 text-slate-600 ring-slate-200"
+            }`}
+          >
+            {saleStatusLabel(vehicle.sale_status)}
+          </span>
+          <StatusSelect vehicleId={vehicle.id} status={vehicle.status} />
+        </div>
       </div>
 
       <div className="mt-5 grid grid-cols-1 divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white shadow-card sm:grid-cols-2 sm:divide-y-0 lg:grid-cols-4 lg:divide-x">
-        <InfoCell icon={<UserIcon className="h-4 w-4" />} label="Customer" value={vehicle.customer_name} />
+        <InfoCell icon={<UserIcon className="h-4 w-4" />} label="Customer" value={vehicle.customer_name ?? "—"} />
+        <InfoCell icon={<MapPinIcon className="h-4 w-4" />} label="Location" value={vehicle.location_name} />
         <InfoCell icon={<MapPinIcon className="h-4 w-4" />} label="State" value={vehicle.state} />
         <InfoCell
           icon={<CalendarIcon className="h-4 w-4" />}
           label="Date Added"
           value={formatDate(vehicle.date_added)}
-        />
-        <InfoCell
-          icon={<CarIcon className="h-4 w-4" />}
-          label="Vehicle"
-          value={`${vehicle.year} ${vehicle.make} ${vehicle.model}`}
         />
       </div>
 

@@ -1,8 +1,14 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
-import { PRIORITY_STATE_CODES, TITLE_SOURCES, TITLE_STATUSES, US_STATES } from "@/lib/constants";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  PRIORITY_STATE_CODES,
+  SALE_STATUSES,
+  TITLE_SOURCES,
+  TITLE_STATUSES,
+  US_STATES,
+} from "@/lib/constants";
 import { AlertIcon } from "./Icons";
 
 export type VehicleFormValues = {
@@ -10,6 +16,8 @@ export type VehicleFormValues = {
   year: string;
   make: string;
   model: string;
+  location_id: string;
+  sale_status: string;
   customer_name: string;
   customer_phone: string;
   customer_email: string;
@@ -26,19 +34,25 @@ export type VehicleFormValues = {
   notes: string;
 };
 
+export type LocationOption = { id: string; location_name: string; active: boolean };
+
 type Props = {
   mode: "create" | "edit";
   vehicleId?: string;
+  locations: LocationOption[];
   initialValues?: Partial<VehicleFormValues>;
 };
 
 const today = () => new Date().toISOString().slice(0, 10);
+const STANDARD_VIN = /^[A-HJ-NPR-Z0-9]{17}$/;
 
 export const EMPTY_VEHICLE: VehicleFormValues = {
   vin: "",
   year: "",
   make: "",
   model: "",
+  location_id: "",
+  sale_status: "in_inventory",
   customer_name: "",
   customer_phone: "",
   customer_email: "",
@@ -55,7 +69,9 @@ export const EMPTY_VEHICLE: VehicleFormValues = {
   notes: "",
 };
 
-export function VehicleForm({ mode, vehicleId, initialValues }: Props) {
+type DecodeState = "idle" | "loading" | "success" | "error";
+
+export function VehicleForm({ mode, vehicleId, locations, initialValues }: Props) {
   const router = useRouter();
   const [values, setValues] = useState<VehicleFormValues>({ ...EMPTY_VEHICLE, ...initialValues });
   const [nonstandardVin, setNonstandardVin] = useState(false);
@@ -63,11 +79,95 @@ export function VehicleForm({ mode, vehicleId, initialValues }: Props) {
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
+  const [decodeState, setDecodeState] = useState<DecodeState>("idle");
+  const [decodeMessage, setDecodeMessage] = useState<string | null>(null);
+  const [decodeNonce, setDecodeNonce] = useState(0);
+  const valuesRef = useRef(values);
+  const decodedVinRef = useRef<string | null>(initialValues?.vin ? initialValues.vin.toUpperCase() : null);
+  const autoFilledRef = useRef<{ year?: string; make?: string; model?: string }>({});
+  const abortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    valuesRef.current = values;
+  }, [values]);
+
+  const normalizedVin = values.vin.replace(/[\s-]/g, "").toUpperCase();
+  const isStandardVin = STANDARD_VIN.test(normalizedVin);
+
+  // Decode once per distinct VIN. Manual edits are preserved because decoded
+  // values only replace fields that are empty or still hold the decoded value.
+  useEffect(() => {
+    if (!isStandardVin) return;
+    if (decodedVinRef.current === normalizedVin) return;
+
+    const timer = setTimeout(async () => {
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
+      setDecodeState("loading");
+      setDecodeMessage("Decoding VIN with NHTSA…");
+
+      try {
+        const response = await fetch("/api/vin/decode", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ vin: normalizedVin }),
+          signal: controller.signal,
+        });
+        const payload = (await response.json().catch(() => ({}))) as {
+          result?: { year: string; make: string; model: string; decoded: boolean; message: string };
+          error?: string;
+        };
+
+        decodedVinRef.current = normalizedVin;
+
+        if (!response.ok || !payload.result) {
+          setDecodeState("error");
+          setDecodeMessage(payload.error ?? "This VIN could not be decoded. Enter the details manually.");
+          return;
+        }
+
+        const { result } = payload;
+        setValues((previous) => {
+          const next = { ...previous };
+          const apply = (key: "year" | "make" | "model", decoded: string) => {
+            if (!decoded) return;
+            const autoValue = autoFilledRef.current[key];
+            if (!previous[key] || previous[key] === autoValue) {
+              next[key] = decoded;
+              autoFilledRef.current[key] = decoded;
+            }
+          };
+          apply("year", result.year);
+          apply("make", result.make);
+          apply("model", result.model);
+          return next;
+        });
+
+        setDecodeState(result.decoded ? "success" : "error");
+        setDecodeMessage(result.message);
+      } catch (error) {
+        if ((error as Error).name === "AbortError") return;
+        decodedVinRef.current = normalizedVin;
+        setDecodeState("error");
+        setDecodeMessage("Could not reach the VIN decoder. Enter the details manually.");
+      }
+    }, 500);
+
+    return () => clearTimeout(timer);
+  }, [normalizedVin, isStandardVin, decodeNonce]);
+
   const stateOptions = useMemo(() => {
     const priority = US_STATES.filter((state) => (PRIORITY_STATE_CODES as readonly string[]).includes(state.code));
     const rest = US_STATES.filter((state) => !(PRIORITY_STATE_CODES as readonly string[]).includes(state.code));
     return { priority, rest };
   }, []);
+
+  const locationOptions = useMemo(() => {
+    const selected = values.location_id;
+    const active = locations.filter((location) => location.active || location.id === selected);
+    return active;
+  }, [locations, values.location_id]);
 
   function update<K extends keyof VehicleFormValues>(key: K, value: VehicleFormValues[K]) {
     setValues((current) => ({ ...current, [key]: value }));
@@ -79,11 +179,27 @@ export function VehicleForm({ mode, vehicleId, initialValues }: Props) {
     });
   }
 
+  function updateVin(raw: string) {
+    const next = raw.toUpperCase();
+    if (next.replace(/[\s-]/g, "") !== decodedVinRef.current) {
+      setDecodeState("idle");
+      setDecodeMessage(null);
+    }
+    update("vin", next);
+  }
+
+  function retryDecode() {
+    decodedVinRef.current = null;
+    setDecodeNonce((value) => value + 1);
+  }
+
   const vinHint = values.vin.trim()
     ? values.vin.replace(/[\s-]/g, "").length === 17
       ? "Standard 17-character VIN."
       : "Not 17 characters — confirm below if this is a historical or unusual record."
     : "17 characters. Letters I, O and Q are not used.";
+
+  const isSold = values.sale_status === "sold";
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -143,19 +259,49 @@ export function VehicleForm({ mode, vehicleId, initialValues }: Props) {
             <label htmlFor="vin" className="label">
               VIN <span className="text-red-500">*</span>
             </label>
-            <input
-              id="vin"
-              name="vin"
-              className={`${inputClass("vin")} font-mono uppercase`}
-              value={values.vin}
-              onChange={(event) => update("vin", event.target.value.toUpperCase())}
-              placeholder="Enter 17-digit VIN"
-              maxLength={40}
-              autoComplete="off"
-              aria-invalid={Boolean(errors.vin)}
-            />
+            <div className="relative">
+              <input
+                id="vin"
+                name="vin"
+                className={`${inputClass("vin")} font-mono uppercase ${decodeState === "loading" ? "pr-10" : ""}`}
+                value={values.vin}
+                onChange={(event) => updateVin(event.target.value)}
+                placeholder="Enter 17-digit VIN"
+                maxLength={40}
+                autoComplete="off"
+                aria-invalid={Boolean(errors.vin)}
+                aria-describedby="vin-status"
+              />
+              {decodeState === "loading" ? (
+                <span className="pointer-events-none absolute right-3 top-3 flex h-4 w-4">
+                  <span className="h-4 w-4 animate-spin rounded-full border-2 border-brand-200 border-t-brand-600" />
+                </span>
+              ) : null}
+            </div>
             {fieldError("vin")}
             <p className="mt-1 text-xs text-slate-500">{vinHint}</p>
+
+            <p
+              id="vin-status"
+              role="status"
+              aria-live="polite"
+              className={`mt-1 flex items-center gap-1.5 text-xs font-medium ${
+                decodeState === "success"
+                  ? "text-emerald-600"
+                  : decodeState === "error"
+                    ? "text-amber-700"
+                    : "text-slate-500"
+              }`}
+            >
+              {decodeState === "success" ? "✓ " : null}
+              {decodeMessage ?? ""}
+              {decodeState === "error" && isStandardVin ? (
+                <button type="button" onClick={retryDecode} className="font-semibold text-brand-600 hover:text-brand-700">
+                  Try again
+                </button>
+              ) : null}
+            </p>
+
             {values.vin.replace(/[\s-]/g, "").length !== 17 ? (
               <label className="mt-2 inline-flex items-start gap-2 text-xs font-medium text-slate-600">
                 <input
@@ -216,8 +362,58 @@ export function VehicleForm({ mode, vehicleId, initialValues }: Props) {
           </div>
 
           <div>
+            <label htmlFor="location_id" className="label">
+              Dealership Location <span className="text-red-500">*</span>
+            </label>
+            <select
+              id="location_id"
+              name="location_id"
+              className={inputClass("location_id")}
+              value={values.location_id}
+              onChange={(event) => update("location_id", event.target.value)}
+            >
+              <option value="">Select Location</option>
+              {locationOptions.map((location) => (
+                <option key={location.id} value={location.id}>
+                  {location.location_name}
+                  {location.active ? "" : " (inactive)"}
+                </option>
+              ))}
+            </select>
+            {fieldError("location_id")}
+          </div>
+
+          <div className="sm:col-span-2">
+            <span className="label">Sale Status</span>
+            <div className="inline-flex rounded-lg border border-slate-300 bg-slate-50 p-1" role="group" aria-label="Sale status">
+              {SALE_STATUSES.map((option) => {
+                const active = values.sale_status === option.value;
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => update("sale_status", option.value)}
+                    className={`rounded-md px-3.5 py-1.5 text-sm font-semibold transition-colors ${
+                      active ? "bg-white text-brand-700 shadow-sm" : "text-slate-500 hover:text-slate-700"
+                    }`}
+                  >
+                    {option.label}
+                  </button>
+                );
+              })}
+            </div>
+            {fieldError("sale_status")}
+            <p className="mt-1 text-xs text-slate-500">
+              {isSold
+                ? "Customer details are required for sold vehicles."
+                : "Inventory vehicles do not need customer details."}
+            </p>
+          </div>
+
+          <div>
             <label htmlFor="customer_name" className="label">
-              Customer Name <span className="text-red-500">*</span>
+              Customer Name {isSold ? <span className="text-red-500">*</span> : <span className="text-slate-400">(optional)</span>}
             </label>
             <input
               id="customer_name"
@@ -225,14 +421,14 @@ export function VehicleForm({ mode, vehicleId, initialValues }: Props) {
               className={inputClass("customer_name")}
               value={values.customer_name}
               onChange={(event) => update("customer_name", event.target.value)}
-              placeholder="Customer Name"
+              placeholder={isSold ? "Customer Name" : "Optional until sold"}
             />
             {fieldError("customer_name")}
           </div>
 
           <div>
             <label htmlFor="customer_phone" className="label">
-              Customer Phone
+              Customer Phone <span className="text-slate-400">(optional)</span>
             </label>
             <input
               id="customer_phone"
@@ -248,7 +444,7 @@ export function VehicleForm({ mode, vehicleId, initialValues }: Props) {
 
           <div>
             <label htmlFor="customer_email" className="label">
-              Customer Email
+              Customer Email <span className="text-slate-400">(optional)</span>
             </label>
             <input
               id="customer_email"
@@ -309,7 +505,7 @@ export function VehicleForm({ mode, vehicleId, initialValues }: Props) {
 
           <div>
             <label htmlFor="status" className="label">
-              Status <span className="text-red-500">*</span>
+              Title Status <span className="text-red-500">*</span>
             </label>
             <select
               id="status"
@@ -365,7 +561,7 @@ export function VehicleForm({ mode, vehicleId, initialValues }: Props) {
 
           <div>
             <label htmlFor="sale_date" className="label">
-              Sale Date
+              Sale Date <span className="text-slate-400">(optional)</span>
             </label>
             <input
               id="sale_date"

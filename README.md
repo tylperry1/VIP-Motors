@@ -6,7 +6,9 @@ Private internal application for tracking vehicle title records and securely man
 - **Database:** PostgreSQL (Neon, provisioned through the Vercel Marketplace)
 - **Documents:** Vercel Blob **private** storage, streamed only through authenticated server routes
 - **Auth:** email + password with bcrypt hashing and signed, HTTP-only session cookies
+- **VIN decoding:** NHTSA vPIC API, called server-side only (free, no API key)
 - **Hosting:** Vercel, deployed from `main`
+- **Installable:** PWA manifest + service worker, installable from any modern browser
 
 ## Screens
 
@@ -31,8 +33,13 @@ Every status change writes a `status_history` row with the responsible user and 
 | `vehicles` | full title record; VIN unique (case-insensitive), indexes for status, state, date added and trigram search |
 | `documents` | metadata for each stored file: vehicle_id, original filename, storage path, category, MIME type, size, uploader |
 | `status_history` | previous/new status, changed_by, changed_at |
+| `locations` | dealership locations: location_name (unique, case-insensitive), active |
 | `password_reset_tokens` | single-use, SHA-256 hashed tokens with expiry |
 | `schema_migrations` | applied migration names |
+
+Every vehicle belongs to a dealership location (`location_id`) and carries a `sale_status` of `in_inventory` or `sold`, independent of its title status. Customer fields are optional; a customer name is required once a vehicle is marked sold.
+
+Three locations are seeded by migration 002 (`VIP Motors IN`, `VIP Motors OH`, `VIP Motors Cincy`); administrators can rename them on the Users screen. The unique index on `lower(location_name)` makes reseeding idempotent.
 
 Foreign keys cascade from `vehicles` to `documents` and `status_history`. Deleting a vehicle removes its stored blobs first, then the database rows.
 
@@ -70,6 +77,18 @@ npm run db:migrate            # local or against DATABASE_URL
 ```
 
 The `vercel-build` script runs `db:migrate` before `next build`, so every deployment applies pending migrations once. Migrations are additive and idempotent; they never drop or overwrite records.
+
+## VIN decoder
+
+When a complete 17-character VIN is entered, the form calls `POST /api/vin/decode`. That route requires a session, asks NHTSA (`vpic.nhtsa.dot.gov`) for the model year, make and model, and caches the answer per server instance. The client debounces typing and never requests the same VIN twice.
+
+Decoded values only fill fields that are empty or still hold the previous decoded value, so manual corrections are never overwritten. If NHTSA is unavailable or does not recognise the VIN, the form shows a notice and every field stays editable.
+
+## Installable app (PWA)
+
+`/manifest.webmanifest` declares the app name, short name, icons, standalone display, black theme (`#0a0a0a`) and the `/` start URL. `public/sw.js` caches only the offline fallback, the manifest and the app icons; navigations fall back to `/offline.html` when the network is unavailable. API responses, authenticated pages, session cookies and title documents are never cached.
+
+Users install it from the browser: Android/Windows/macOS use the browser install prompt (the **Install app** item in the account menu), and iPhone/iPad use Share → Add to Home Screen. The installed app opens to `/`, which redirects to the sign-in screen or the vehicle database.
 
 ## Security model
 

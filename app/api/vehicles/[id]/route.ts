@@ -31,6 +31,20 @@ export async function PATCH(request: Request, { params }: Params) {
     }
     const values = result.values;
 
+    const location = await query<{ id: string }>(
+      "SELECT id FROM locations WHERE id = $1 AND active = true LIMIT 1",
+      [values.location_id],
+    );
+    if (location.length === 0) {
+      return Response.json(
+        {
+          error: "Please correct the highlighted fields.",
+          fields: { location_id: "Select an active dealership location." },
+        },
+        { status: 400 },
+      );
+    }
+
     let vehicle: Vehicle;
     try {
       vehicle = await withTransaction(async (client) => {
@@ -40,11 +54,12 @@ export async function PATCH(request: Request, { params }: Params) {
 
       const updated = await client.query<Vehicle>(
         `UPDATE vehicles SET
-           vin = $2, year = $3, make = $4, model = $5, customer_name = $6,
-           customer_phone = $7, customer_email = $8, state = $9, date_added = $10,
-           purchase_date = $11, sale_date = $12, title_number = $13, title_source = $14,
-           status = $15, date_title_received = $16, date_submitted = $17, date_issued = $18,
-           notes = $19
+           vin = $2, year = $3, make = $4, model = $5, location_id = $6,
+           sale_status = $7, customer_name = $8, customer_phone = $9,
+           customer_email = $10, state = $11, date_added = $12, purchase_date = $13,
+           sale_date = $14, title_number = $15, title_source = $16, status = $17,
+           date_title_received = $18, date_submitted = $19, date_issued = $20,
+           notes = $21
          WHERE id = $1
          RETURNING *`,
         [
@@ -53,6 +68,8 @@ export async function PATCH(request: Request, { params }: Params) {
           Number(values.year),
           values.make,
           values.model,
+          values.location_id,
+          values.sale_status,
           values.customer_name,
           values.customer_phone,
           values.customer_email,
