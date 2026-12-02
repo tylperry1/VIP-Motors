@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { ChevronLeftIcon, DownloadIcon, EyeIcon, FileIcon, PencilIcon } from "@/components/Icons";
+import { isAdminRole, type UserRole } from "@/lib/roles";
 import { formatBytes, formatDate, formatDateTime } from "@/lib/format";
 import { fetchResource } from "./api";
 import { AlertIcon } from "./icons";
@@ -17,7 +18,7 @@ import {
   type ResourceVersion,
 } from "./types";
 
-export function ResourceDetail({ id, role }: { id: string; role: "admin" | "user" }) {
+export function ResourceDetail({ id, role }: { id: string; role: UserRole }) {
   const [resource, setResource] = useState<ResourceRecord | null>(null);
   const [versions, setVersions] = useState<ResourceVersion[]>([]);
   const [loading, setLoading] = useState(true);
@@ -123,7 +124,7 @@ export function ResourceDetail({ id, role }: { id: string; role: "admin" | "user
             <DownloadIcon className="h-4 w-4" />
             Download
           </a>
-          {role === "admin" ? (
+          {isAdminRole(role) ? (
             <button type="button" className="btn-secondary" onClick={() => setEditing((open) => !open)}>
               <PencilIcon className="h-4 w-4" />
               Edit
@@ -206,7 +207,7 @@ export function ResourceDetail({ id, role }: { id: string; role: "admin" | "user
         </section>
       </div>
 
-      {editing && role === "admin" ? (
+      {editing && isAdminRole(role) ? (
         <section className="card mt-5 p-5">
           <h2 className="mb-4 text-sm font-semibold text-slate-900">Edit resource</h2>
           <ResourceEditForm
@@ -220,7 +221,7 @@ export function ResourceDetail({ id, role }: { id: string; role: "admin" | "user
         </section>
       ) : null}
 
-      {role === "admin" && versions.length > 0 ? (
+      {isAdminRole(role) && versions.length > 0 ? (
         <section className="card mt-5">
           <h2 className="border-b border-slate-200 px-5 py-3.5 text-sm font-semibold text-slate-900">Version history</h2>
           <ul className="divide-y divide-slate-100">

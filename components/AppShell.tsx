@@ -12,18 +12,20 @@ import {
   ChevronDownIcon,
   FileIcon,
   LogoutIcon,
+  UserIcon,
   MenuIcon,
   PlusCircleIcon,
   UsersIcon,
   XIcon,
 } from "./Icons";
 import { initials } from "@/lib/format";
+import { isAdminRole, isMasterAdminRole, roleLabel, type UserRole } from "@/lib/roles";
 
 type ShellUser = {
   id: string;
   name: string;
   email: string;
-  role: "admin" | "user";
+  role: UserRole;
 };
 
 export function AppShell({ user, children }: { user: ShellUser; children: React.ReactNode }) {
@@ -53,17 +55,25 @@ export function AppShell({ user, children }: { user: ShellUser; children: React.
     { href: "/vehicles/new", label: "Add Vehicle", icon: PlusCircleIcon, exact: true },
     { href: "/resources", label: "Resource Center", icon: FileIcon, exact: false },
     { href: "/checklists", label: "Checklists", icon: CheckCircleIcon, exact: false },
-    ...(user.role === "admin"
+    ...(isAdminRole(user.role)
       ? [
           { href: "/users", label: "Users", icon: UsersIcon, exact: false },
           { href: "/admin/registration", label: "Registration Access", icon: AlertIcon, exact: false },
         ]
       : []),
+    ...(isMasterAdminRole(user.role)
+      ? [
+          { href: "/admin", label: "Master Admin", icon: FileIcon, exact: true },
+          { href: "/admin/security", label: "Security", icon: AlertIcon, exact: false },
+        ]
+      : []),
+    { href: "/account/security", label: "Account Security", icon: UserIcon, exact: false },
   ];
 
   function isActive(href: string) {
     if (href === "/vehicles") return pathname === "/vehicles" || /^\/vehicles\/[^/]+$/.test(pathname);
     if (href === "/resources") return pathname.startsWith("/resources");
+    if (href === "/admin") return pathname === "/admin";
     if (href === "/vehicles/new") return pathname === "/vehicles/new";
     return pathname === href || pathname.startsWith(`${href}/`);
   }
@@ -171,7 +181,7 @@ export function AppShell({ user, children }: { user: ShellUser; children: React.
                     <p className="truncate text-sm font-semibold text-slate-900">{user.name}</p>
                     <p className="truncate text-xs text-slate-500">{user.email}</p>
                     <p className="mt-1 text-[11px] font-medium uppercase tracking-wide text-slate-400">
-                      {user.role === "admin" ? "Administrator" : "Staff"}
+                      {roleLabel(user.role)}
                     </p>
                   </div>
                   <InstallApp />

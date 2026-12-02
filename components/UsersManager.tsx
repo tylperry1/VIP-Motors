@@ -3,14 +3,30 @@
 import { useState } from "react";
 import { AlertIcon, PlusIcon, XIcon } from "./Icons";
 import { formatDateTime } from "@/lib/format";
+import { USER_ROLES, canManageRole, roleLabel, type UserRole } from "@/lib/roles";
 import type { ManagedUser } from "@/lib/users";
 
-export function UsersManager({ users, currentUserId }: { users: ManagedUser[]; currentUserId: string }) {
+const ROLE_BADGE: Record<UserRole, string> = {
+  master_admin: "bg-brand-50 text-brand-700 ring-brand-200",
+  admin: "bg-brand-50 text-brand-700 ring-brand-200",
+  manager: "bg-amber-50 text-amber-800 ring-amber-200",
+  user: "bg-slate-100 text-slate-600 ring-slate-200",
+};
+
+export function UsersManager({
+  users,
+  currentUserId,
+  actorRole,
+}: {
+  users: ManagedUser[];
+  currentUserId: string;
+  actorRole: UserRole;
+}) {
   const [addOpen, setAddOpen] = useState(false);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [role, setRole] = useState<"user" | "admin">("user");
+  const [role, setRole] = useState<UserRole>("user");
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [resetLink, setResetLink] = useState<{ userId: string; url: string } | null>(null);
@@ -139,12 +155,10 @@ export function UsersManager({ users, currentUserId }: { users: ManagedUser[]; c
                   <td className="px-5 py-3.5">
                     <span
                       className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ring-inset ${
-                        user.role === "admin"
-                          ? "bg-brand-50 text-brand-700 ring-brand-200"
-                          : "bg-slate-100 text-slate-600 ring-slate-200"
+                        ROLE_BADGE[user.role] ?? ROLE_BADGE.user
                       }`}
                     >
-                      {user.role === "admin" ? "Administrator" : "Staff"}
+                      {roleLabel(user.role)}
                     </span>
                   </td>
                   <td className="px-5 py-3.5 text-slate-600">{formatDateTime(user.created_at)}</td>
@@ -245,11 +259,19 @@ export function UsersManager({ users, currentUserId }: { users: ManagedUser[]; c
                   id="new-role"
                   className="input"
                   value={role}
-                  onChange={(event) => setRole(event.target.value as "user" | "admin")}
+                  onChange={(event) => setRole(event.target.value as UserRole)}
                 >
-                  <option value="user">Staff</option>
-                  <option value="admin">Administrator</option>
+                  {USER_ROLES.filter(
+                    (entry) => entry.value !== "master_admin" && canManageRole(actorRole, entry.value),
+                  ).map((entry) => (
+                    <option key={entry.value} value={entry.value}>
+                      {entry.label}
+                    </option>
+                  ))}
                 </select>
+                <p className="mt-1 text-xs text-slate-500">
+                  {USER_ROLES.find((entry) => entry.value === role)?.description}
+                </p>
               </div>
               <div className="flex justify-end gap-3 pt-2">
                 <button type="button" className="btn-secondary" onClick={() => setAddOpen(false)} disabled={saving}>

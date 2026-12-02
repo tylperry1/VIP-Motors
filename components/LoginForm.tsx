@@ -5,15 +5,27 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { AlertIcon, EyeIcon } from "./Icons";
 
+type Step = "credentials" | "code";
+
 export function LoginForm() {
   const router = useRouter();
+  const [step, setStep] = useState<Step>("credentials");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const [challenge, setChallenge] = useState("");
+  const [code, setCode] = useState("");
+  const [useRecoveryCode, setUseRecoveryCode] = useState(false);
+  const [recoveryCode, setRecoveryCode] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+  function goTo(target: string | undefined) {
+    router.replace(target && target.startsWith("/") ? target : "/vehicles");
+    router.refresh();
+  }
+
+  async function handleCredentials(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
     setSubmitting(true);
@@ -23,13 +35,25 @@ export function LoginForm() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email, password }),
       });
-      const data = (await response.json().catch(() => ({}))) as { error?: string };
+      const data = (await response.json().catch(() => ({}))) as {
+        error?: string;
+        mfaRequired?: boolean;
+        challenge?: string;
+        redirectTo?: string;
+      };
       if (!response.ok) {
         setError(data.error ?? "Unable to sign in.");
         return;
       }
-      router.replace("/vehicles");
-      router.refresh();
+      if (data.mfaRequired && data.challenge) {
+        setChallenge(data.challenge);
+        setCode("");
+        setRecoveryCode("");
+        setUseRecoveryCode(false);
+        setStep("code");
+        return;
+      }
+      goTo(data.redirectTo);
     } catch {
       setError("Network error. Please try again.");
     } finally {
@@ -37,22 +61,136 @@ export function LoginForm() {
     }
   }
 
+  async function handleCode(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError(null);
+    setSubmitting(true);
+    try {
+      const response = await fetch("/api/auth/login/mfa", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(
+          useRecoveryCode ? { challenge, recoveryCode } : { challenge, code },
+        ),
+      });
+      const data = (await response.json().catch(() => ({}))) as { error?: string; redirectTo?: string };
+      if (!response.ok) {
+        setError(data.error ?? "Unable to verify that code.");
+        return;
+      }
+      goTo(data.redirectTo);
+    } catch {
+      setError("Network error. Please try again.");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  function restart() {
+    setStep("credentials");
+    setChallenge("");
+    setCode("");
+    setRecoveryCode("");
+    setError(null);
+  }
+
+  const errorBanner = error ? (
+    <div
+      role="alert"
+      className="mt-6 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-sm text-red-700"
+    >
+      <AlertIcon className="mt-0.5 h-4 w-4 shrink-0" />
+      <span>{error}</span>
+    </div>
+  ) : null;
+
+  if (step === "code") {
+    return (
+      <div>
+        <h1 className="text-[28px] font-bold tracking-tight text-slate-900">Two-factor verification</h1>
+        <p className="mt-1 text-sm text-slate-500">
+          {useRecoveryCode
+            ? "Enter one of the recovery codes you saved when you enabled two-factor."
+            : "Enter the 6-digit code from your authenticator app."}
+        </p>
+
+        {errorBanner}
+
+        <form onSubmit={handleCode} className="mt-6 space-y-4" noValidate>
+          {useRecoveryCode ? (
+            <div>
+              <label htmlFor="recoveryCode" className="sr-only">
+                Recovery code
+              </label>
+              <input
+                id="recoveryCode"
+                name="recoveryCode"
+                autoComplete="one-time-code"
+                autoFocus
+                required
+                placeholder="XXXXX-XXXXX"
+                value={recoveryCode}
+                onChange={(event) => setRecoveryCode(event.target.value)}
+                className="input h-12 text-center font-mono tracking-[0.2em] uppercase"
+              />
+            </div>
+          ) : (
+            <div>
+              <label htmlFor="code" className="sr-only">
+                Authentication code
+              </label>
+              <input
+                id="code"
+                name="code"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                autoFocus
+                required
+                maxLength={6}
+                placeholder="123456"
+                value={code}
+                onChange={(event) => setCode(event.target.value.replace(/\D/g, ""))}
+                className="input h-12 text-center font-mono text-lg tracking-[0.4em]"
+              />
+            </div>
+          )}
+
+          <button
+            type="submit"
+            disabled={submitting || (useRecoveryCode ? recoveryCode.trim().length < 6 : code.length !== 6)}
+            className="inline-flex h-12 w-full items-center justify-center rounded-lg bg-navy-800 px-4 text-sm font-semibold text-white transition-colors hover:bg-navy-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-navy-700 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {submitting ? "Verifying…" : "Verify and sign in"}
+          </button>
+        </form>
+
+        <div className="mt-4 flex flex-col items-center gap-2 text-sm">
+          <button
+            type="button"
+            onClick={() => {
+              setUseRecoveryCode((current) => !current);
+              setError(null);
+            }}
+            className="font-medium text-brand-600 hover:text-brand-700"
+          >
+            {useRecoveryCode ? "Use an authenticator code instead" : "Use a recovery code"}
+          </button>
+          <button type="button" onClick={restart} className="text-slate-500 hover:text-slate-700">
+            Start over
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div>
       <h1 className="text-[28px] font-bold tracking-tight text-slate-900">Sign In</h1>
       <p className="mt-1 text-sm text-slate-500">Access the VIP Motors Title Tracker</p>
 
-      {error ? (
-        <div
-          role="alert"
-          className="mt-6 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-sm text-red-700"
-        >
-          <AlertIcon className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>{error}</span>
-        </div>
-      ) : null}
+      {errorBanner}
 
-      <form onSubmit={handleSubmit} className="mt-6 space-y-4" noValidate>
+      <form onSubmit={handleCredentials} className="mt-6 space-y-4" noValidate>
         <div>
           <label htmlFor="email" className="sr-only">
             Email

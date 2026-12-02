@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { isAdminRole, type UserRole } from "@/lib/roles";
 import { AlertIcon, ArrowUpRightIcon } from "./icons";
 import { fetchChecklistSummaries, fetchResources, type ChecklistSummary } from "./api";
 import { ResourceCard } from "./ResourceCard";
@@ -22,7 +23,7 @@ function usageScore(resource: ResourceRecord): number {
   return (resource.download_count ?? 0) * 2 + (resource.view_count ?? 0);
 }
 
-export function ResourceCenter({ role }: { role: "admin" | "user" }) {
+export function ResourceCenter({ role }: { role: UserRole }) {
   const [filters, setFilters] = useState<ResourceFiltersState>(EMPTY_FILTERS);
   const [resources, setResources] = useState<ResourceRecord[]>([]);
   const [everything, setEverything] = useState<ResourceRecord[]>([]);
@@ -107,14 +108,14 @@ export function ResourceCenter({ role }: { role: "admin" | "user" }) {
             Dealership forms, state paperwork and CVR procedures, stored privately.
           </p>
         </div>
-        {role === "admin" ? (
+        {isAdminRole(role) ? (
           <Link href="/resources/manage" className="btn-secondary shrink-0 self-start">
             Manage resources
           </Link>
         ) : null}
       </div>
 
-      <ResourceFilters value={filters} onChange={handleFilterChange} showStatus={role === "admin"} resultCount={resources.length} />
+      <ResourceFilters value={filters} onChange={handleFilterChange} showStatus={isAdminRole(role)} resultCount={resources.length} />
 
       {error ? (
         <div role="alert" className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">

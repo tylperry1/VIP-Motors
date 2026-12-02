@@ -108,6 +108,24 @@ Each vehicle has a Registration History tab backed by a provider registry. Adapt
 
 Provider environment variables: `IN_BMV_API_URL`, `IN_BMV_DEALER_ID`, `IN_BMV_API_KEY`, `OH_BMV_API_URL`, `OH_BMV_API_KEY`, `KY_TC_API_URL`, `KY_TC_API_KEY`, `NMVTIS_API_URL`, `NMVTIS_API_KEY`, `NMVTIS_PROVIDER_NAME`, `VEHICLE_HISTORY_API_URL`, `VEHICLE_HISTORY_API_KEY`, `VEHICLE_HISTORY_PROVIDER_NAME`. Set them in Vercel project settings; they are never exposed to the browser.
 
+## Roles and the Master Admin dashboard
+
+There are four roles: Master Admin, Administrator, Dealership Manager and Staff. Only a Master Admin can change security policy, view the audit trail or reset another user's two-factor enrolment. Existing administrators were promoted to Master Admin by migration 005.
+
+`/admin` is the operational dashboard: a **Refresh Platform** menu (dashboard data, application cache, connected services, system status, or a confirmed full refresh), live health probes for the database, document storage, NHTSA, the registration providers, cache generation and background jobs, plus KPI tiles and refresh history. A full refresh revalidates pages, bumps the cache generation, re-probes every service and records the run — it never touches customer, vehicle, user, resource or audit rows. Concurrent refreshes are refused through a Postgres advisory lock, and background jobs are reported as not configured because this deployment has no queue.
+
+## Two-factor authentication
+
+`/account/security` lets any user enrol a TOTP authenticator (Google/Microsoft/Authy-compatible) using a server-rendered QR code or a manual setup key, and issues ten single-use recovery codes. `lib/two-factor.ts` implements RFC 6238 with a 30-second step and one step of drift, stores secrets AES-256-GCM encrypted under an HKDF key derived from `AUTH_SECRET`, and refuses a TOTP step that has already been used so codes cannot be replayed. Recovery codes are stored as keyed hashes and marked used on first success.
+
+Sign-in becomes two-step: a correct password returns a single-use, ten-minute challenge instead of a session, and the second factor (code or recovery code) completes it. Challenges are marked used on success, and eight failed second-factor attempts in fifteen minutes lock the account for fifteen minutes.
+
+`/admin/security` holds the policy: platform-wide enforcement, per-role requirements, and a grace period (default 14 days) before enrolment is required. While an account owes enrolment, a middleware flag redirects application pages to Account Security. A role that is required to use 2FA cannot disable its own factor, and `require_master_admin` cannot be switched off until the acting Master Admin has enrolled.
+
+## Audit trail
+
+`audit_log` records sign-ins, failed sign-ins, recovery-code use, enrolment changes, policy changes, administrative resets, user creation and every platform refresh. The table is append-only at the database level: a trigger rejects direct updates and deletes, while still allowing foreign keys to null out a deleted user's references.
+
 ## Security model
 
 - Passwords hashed with bcrypt (cost 12); minimum 10 characters with a letter and a number.

@@ -46,7 +46,7 @@ export async function POST(request: Request) {
 
     const inserted = await query<{ id: string }>(
       `INSERT INTO users (name, email, password_hash, role)
-       VALUES ($1, $2, $3, 'admin')
+       VALUES ($1, $2, $3, 'master_admin')
        ON CONFLICT DO NOTHING
        RETURNING id`,
       [name, email, passwordHash],

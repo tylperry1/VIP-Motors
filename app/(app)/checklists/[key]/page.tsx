@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { ChecklistRunner } from "@/components/checklists/ChecklistRunner";
 import { requirePageUser } from "@/lib/auth";
 import { getChecklist } from "@/lib/checklists";
+import { isAdminRole } from "@/lib/roles";
 
 export const dynamic = "force-dynamic";
 
@@ -20,5 +21,5 @@ export default async function ChecklistDetailPage({ params }: Params) {
   const checklist = await getChecklist(key);
   if (!checklist) notFound();
 
-  return <ChecklistRunner checklist={checklist} isAdmin={user.role === "admin"} />;
+  return <ChecklistRunner checklist={checklist} isAdmin={isAdminRole(user.role)} />;
 }

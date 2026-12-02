@@ -24,6 +24,7 @@ export default async function UsersPage() {
       <UsersManager
         users={users.map((user) => ({ ...user, created_at: new Date(user.created_at).toISOString() }))}
         currentUserId={currentUser.id}
+        actorRole={currentUser.role}
       />
       <LocationsManager locations={locations} />
     </div>

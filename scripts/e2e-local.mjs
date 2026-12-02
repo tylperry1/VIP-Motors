@@ -544,6 +544,189 @@ ok("deleted vehicle is gone", res.status === 404, `status ${res.status}`);
 res = await req("/api/vehicles");
 ok("remaining records intact after delete", res.status === 200 && res.json.total === 13, `total ${res.json?.total}`);
 
+// ---------------------------------------------------------------- master admin: key management
+async function totpCode(secret, offset = 0) {
+  const { createHmac } = await import("node:crypto");
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  let bits = 0;
+  let value = 0;
+  const bytes = [];
+  for (const char of secret.replace(/=+$/, "").toUpperCase()) {
+    const index = alphabet.indexOf(char);
+    if (index < 0) continue;
+    value = (value << 5) | index;
+    bits += 5;
+    if (bits >= 8) {
+      bytes.push((value >>> (bits - 8)) & 0xff);
+      bits -= 8;
+    }
+  }
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000) + offset));
+  const digest = createHmac("sha1", Buffer.from(bytes)).update(counter).digest();
+  const slice = digest[digest.length - 1] & 0x0f;
+  const binary =
+    ((digest[slice] & 0x7f) << 24) |
+    ((digest[slice + 1] & 0xff) << 16) |
+    ((digest[slice + 2] & 0xff) << 8) |
+    (digest[slice + 3] & 0xff);
+  return String(binary % 1000000).padStart(6, "0");
+}
+
+res = await req("/api/admin/platform/status", { useCookie: false });
+ok("platform status requires authentication", res.status === 401, `status ${res.status}`);
+res = await req("/api/admin/security/overview", { useCookie: false });
+ok("security console requires authentication", res.status === 401, `status ${res.status}`);
+res = await req("/api/account/2fa", { useCookie: false });
+ok("two-factor status requires authentication", res.status === 401, `status ${res.status}`);
+
+const beforeRefresh = await req("/api/vehicles");
+const vehiclesBefore = beforeRefresh.json?.total;
+res = await req("/api/admin/platform/status");
+ok("master admin reads platform health", res.status === 200, `status ${res.status}`);
+
+res = await req("/api/admin/platform/refresh", { method: "POST", body: { kind: "full" } });
+const refreshId = res.json?.id ?? res.json?.refresh?.id ?? res.json?.run?.id ?? null;
+let refreshSucceeded = res.status === 200 || res.status === 202;
+if (refreshSucceeded && refreshId) {
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    const progress = await req(`/api/admin/platform/refresh/${refreshId}`);
+    const status = progress.json?.status ?? progress.json?.refresh?.status ?? progress.json?.run?.status;
+    if (status === "succeeded" || status === "failed") {
+      refreshSucceeded = status === "succeeded";
+      break;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+}
+ok("full platform refresh completes", refreshSucceeded, `status ${res.status} ${res.json?.error ?? ""}`);
+const afterRefresh = await req("/api/vehicles");
+ok("refresh leaves vehicle records untouched", afterRefresh.json?.total === vehiclesBefore, `${vehiclesBefore} -> ${afterRefresh.json?.total}`);
+res = await req("/api/admin/platform/refresh", { method: "POST", body: { kind: "bogus" } });
+ok("unknown refresh type rejected", res.status === 400, `status ${res.status}`);
+
+// ---------------------------------------------------------------- role restrictions
+cookie = "";
+await req("/api/auth/login", { method: "POST", body: { email: "staff@vipmotors.test", password: "NewStaffPass456" } });
+res = await req("/api/admin/platform/status");
+ok("staff cannot read platform health", res.status === 403, `status ${res.status}`);
+res = await req("/api/admin/security/overview");
+ok("staff cannot open the security console API", res.status === 403, `status ${res.status}`);
+res = await req("/admin", {});
+ok("staff cannot open the Master Admin dashboard", res.status === 307, `status ${res.status}`);
+
+cookie = adminCookie;
+res = await req("/api/admin/security/settings", {
+  method: "PATCH",
+  body: { enforce_platform: true, require_user: true, grace_period_days: 0 },
+});
+ok("master admin can enable two-factor enforcement", res.status === 200, `status ${res.status} ${res.json?.error ?? ""}`);
+
+const enforceLogin = await fetch(`${BASE}/api/auth/login`, {
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({ email: "staff@vipmotors.test", password: "NewStaffPass456" }),
+});
+const enforceCookies = enforceLogin.headers.getSetCookie?.() ?? [];
+const enrollmentFlag = enforceCookies.find((entry) => entry.startsWith("vip_mfa_enrollment=required"));
+const staffSessionCookie = enforceCookies.map((entry) => entry.split(";")[0]).find((pair) => pair.startsWith("vip_session="));
+ok("un-enrolled staff are flagged for enrolment", Boolean(enrollmentFlag), enforceCookies.join(" | ").slice(0, 120));
+if (enrollmentFlag && staffSessionCookie) {
+  const gated = await fetch(`${BASE}/vehicles`, {
+    headers: { Cookie: `${staffSessionCookie}; ${enrollmentFlag.split(";")[0]}` },
+    redirect: "manual",
+  });
+  ok(
+    "enrolment gate redirects app pages",
+    gated.status === 307 && (gated.headers.get("location") ?? "").includes("/account/security"),
+    `${gated.status} ${gated.headers.get("location")}`,
+  );
+}
+
+cookie = adminCookie;
+res = await req("/api/admin/security/settings", {
+  method: "PATCH",
+  body: { enforce_platform: false, require_user: false, grace_period_days: 14 },
+});
+ok("enforcement can be switched back off", res.status === 200, `status ${res.status}`);
+
+// ---------------------------------------------------------------- two-factor enrolment and sign-in
+cookie = "";
+await req("/api/auth/login", { method: "POST", body: { email: "staff@vipmotors.test", password: "NewStaffPass456" } });
+res = await req("/api/account/2fa/start", { method: "POST", body: { password: "NewStaffPass456" } });
+const totpSecret = res.json?.secret;
+ok(
+  "enrolment returns a QR code and setup key",
+  res.status === 200 && Boolean(totpSecret) && typeof res.json?.qrSvg === "string",
+  `status ${res.status}`,
+);
+res = await req("/api/account/2fa/confirm", { method: "POST", body: { code: "000000" } });
+ok("a wrong code does not activate two-factor", res.status === 400 || res.status === 401, `status ${res.status}`);
+res = await req("/api/account/2fa/confirm", { method: "POST", body: { code: await totpCode(totpSecret) } });
+const recoveryCodes = res.json?.recoveryCodes ?? [];
+ok(
+  "the first valid code activates two-factor and issues recovery codes",
+  res.status === 200 && recoveryCodes.length === 10,
+  `status ${res.status} codes ${recoveryCodes.length}`,
+);
+res = await req("/api/account/2fa");
+ok("two-factor status reports enabled", res.json?.enabled === true, `enabled ${res.json?.enabled}`);
+ok("the status endpoint never returns the secret", !JSON.stringify(res.json ?? {}).includes(totpSecret ?? "__none__"));
+
+cookie = "";
+res = await req("/api/auth/login", { method: "POST", body: { email: "staff@vipmotors.test", password: "NewStaffPass456" } });
+const challenge = res.json?.challenge;
+ok("password alone no longer signs in", res.status === 200 && res.json?.mfaRequired === true && Boolean(challenge), `status ${res.status}`);
+res = await req("/api/auth/login/mfa", { method: "POST", body: { challenge, code: "000000" } });
+ok("a wrong authenticator code is rejected", res.status === 401, `status ${res.status}`);
+res = await req("/api/auth/login/mfa", { method: "POST", body: { challenge, code: await totpCode(totpSecret) } });
+ok("a valid authenticator code completes sign-in", res.status === 200, `status ${res.status} ${res.json?.error ?? ""}`);
+const staffSession = cookie;
+res = await req("/api/auth/login/mfa", { method: "POST", body: { challenge, code: await totpCode(totpSecret) } });
+ok("a used challenge cannot be replayed", res.status === 400, `status ${res.status}`);
+
+cookie = "";
+let recoveryLogin = await req("/api/auth/login", { method: "POST", body: { email: "staff@vipmotors.test", password: "NewStaffPass456" } });
+res = await req("/api/auth/login/mfa", {
+  method: "POST",
+  body: { challenge: recoveryLogin.json?.challenge, recoveryCode: recoveryCodes[0] },
+});
+ok("a recovery code signs in", res.status === 200, `status ${res.status} ${res.json?.error ?? ""}`);
+cookie = "";
+recoveryLogin = await req("/api/auth/login", { method: "POST", body: { email: "staff@vipmotors.test", password: "NewStaffPass456" } });
+res = await req("/api/auth/login/mfa", {
+  method: "POST",
+  body: { challenge: recoveryLogin.json?.challenge, recoveryCode: recoveryCodes[0] },
+});
+ok("a recovery code cannot be reused", res.status === 401, `status ${res.status}`);
+
+cookie = staffSession;
+res = await req("/api/account/2fa/disable", {
+  method: "POST",
+  body: { password: "NewStaffPass456", code: await totpCode(totpSecret, 1) },
+});
+ok("a user may disable their own two-factor when policy allows", res.status === 200, `status ${res.status}`);
+cookie = adminCookie;
+
+// ---------------------------------------------------------------- administrative recovery
+cookie = "";
+await req("/api/auth/login", { method: "POST", body: { email: "staff@vipmotors.test", password: "NewStaffPass456" } });
+await req("/api/account/2fa/start", { method: "POST", body: { password: "NewStaffPass456" } });
+cookie = adminCookie;
+const staffIdRow = await req("/api/admin/security/overview");
+const staffRecord = (staffIdRow.json?.users ?? []).find((entry) => entry.email === "staff@vipmotors.test");
+const staffUserId = staffRecord?.id;
+ok("staff account is visible to the master admin", Boolean(staffUserId));
+res = await req(`/api/admin/security/users/${staffUserId}/reset`, {
+  method: "POST",
+  body: { password: "VipMotors2026", reason: "routine test reset" },
+});
+ok("an administrator can reset a user's two-factor enrolment", res.status === 200, `status ${res.status} ${res.json?.error ?? ""}`);
+cookie = "";
+res = await req("/api/auth/login", { method: "POST", body: { email: "staff@vipmotors.test", password: "NewStaffPass456" } });
+ok("a reset account signs in with its password again", res.status === 200 && res.json?.mfaRequired !== true, `status ${res.status}`);
+cookie = adminCookie;
+
 console.log(`\nSUMMARY: ${pass} passed, ${fail} failed`);
 if (fail > 0) {
   console.log("FAILURES:\n" + failures.map((f) => ` - ${f}`).join("\n"));

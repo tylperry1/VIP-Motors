@@ -7,19 +7,26 @@ import { ApiError } from "./api";
 const COOKIE_NAME = "vip_session";
 const SESSION_TTL_SECONDS = 60 * 60 * 8;
 
+import { isAdminRole, isMasterAdminRole, type UserRole } from "./roles";
+
+export type { UserRole };
+export { isAdminRole, isMasterAdminRole };
+
 export type SessionUser = {
   id: string;
   name: string;
   email: string;
-  role: "admin" | "user";
+  role: UserRole;
+  twoFactorEnabled: boolean;
 };
 
 type UserRow = {
   id: string;
   name: string;
   email: string;
-  role: "admin" | "user";
+  role: UserRole;
   is_active: boolean;
+  two_factor_enabled_at: string | null;
 };
 
 function signingKey(): Uint8Array {
@@ -74,13 +81,19 @@ export async function getCurrentUser(): Promise<SessionUser | null> {
   if (!userId) return null;
 
   const rows = await query<UserRow>(
-    "SELECT id, name, email, role, is_active FROM users WHERE id = $1 LIMIT 1",
+    "SELECT id, name, email, role, is_active, two_factor_enabled_at FROM users WHERE id = $1 LIMIT 1",
     [userId],
   );
   const user = rows[0];
   if (!user || !user.is_active) return null;
 
-  return { id: user.id, name: user.name, email: user.email, role: user.role };
+  return {
+    id: user.id,
+    name: user.name,
+    email: user.email,
+    role: user.role,
+    twoFactorEnabled: Boolean(user.two_factor_enabled_at),
+  };
 }
 
 export async function requireUser(): Promise<SessionUser> {
@@ -91,7 +104,13 @@ export async function requireUser(): Promise<SessionUser> {
 
 export async function requireAdmin(): Promise<SessionUser> {
   const user = await requireUser();
-  if (user.role !== "admin") throw new ApiError(403, "Administrator access is required.");
+  if (!isAdminRole(user.role)) throw new ApiError(403, "Administrator access is required.");
+  return user;
+}
+
+export async function requireMasterAdmin(): Promise<SessionUser> {
+  const user = await requireUser();
+  if (!isMasterAdminRole(user.role)) throw new ApiError(403, "Master Admin access is required.");
   return user;
 }
 
@@ -104,6 +123,12 @@ export async function requirePageUser(): Promise<SessionUser> {
 
 export async function requirePageAdmin(): Promise<SessionUser> {
   const user = await requirePageUser();
-  if (user.role !== "admin") redirect("/vehicles");
+  if (!isAdminRole(user.role)) redirect("/vehicles");
+  return user;
+}
+
+export async function requirePageMasterAdmin(): Promise<SessionUser> {
+  const user = await requirePageUser();
+  if (!isMasterAdminRole(user.role)) redirect("/vehicles");
   return user;
 }
