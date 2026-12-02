@@ -15,7 +15,7 @@ Private internal application for tracking vehicle title records and securely man
 3. **Add / edit vehicle** (`/vehicles/new`, `/vehicles/:id/edit`).
 4. **Vehicle details** (`/vehicles/:id`) — documents, details, notes and status history.
 5. **Users** (`/users`, administrators only) — account creation and password reset links.
-6. **First-run setup** (`/setup`) — creates the initial administrator; only available while no users exist.
+6. **First-run setup** (`/setup`) — creates the initial administrator; only available while no users exist, and only for the address in `INITIAL_ADMIN_EMAIL`.
 
 ## Title statuses
 
@@ -46,6 +46,7 @@ See `.env.example`. Values are provisioned automatically for the Vercel project:
 | `DATABASE_URL_UNPOOLED` | Direct connection string used by migrations |
 | `AUTH_SECRET` | 32+ byte secret signing session cookies and reset tokens |
 | `BLOB_READ_WRITE_TOKEN` | Token for the private document store |
+| `INITIAL_ADMIN_EMAIL` | The only email address permitted to create the first administrator |
 
 `AUTH_SECRET` must be at least 32 characters. Generate one with `openssl rand -hex 32`.
 
@@ -75,7 +76,7 @@ The `vercel-build` script runs `db:migrate` before `next build`, so every deploy
 - Passwords hashed with bcrypt (cost 12); minimum 10 characters with a letter and a number.
 - Sessions are HS256 JWTs in `HttpOnly`, `SameSite=Lax`, `Secure` (production) cookies; the user is re-read from the database on every request so role and active-state changes apply immediately.
 - Every page under `/vehicles` and `/users` requires a session; every API route re-checks authentication, and administrator routes check the role server-side.
-- Login and setup attempts are rate-limited in memory per IP/email.
+- Login and setup attempts are rate-limited in memory per IP/email. Setup additionally refuses every address except `INITIAL_ADMIN_EMAIL` and fails closed when that variable is unset, so a public deployment URL cannot be claimed by an unknown visitor.
 - All SQL uses parameterised queries.
 - Documents are stored in a **private** Blob store. The browser never receives a storage URL: uploads use short-lived client tokens scoped to one vehicle folder, and previews/downloads stream through `/api/documents/:id/file` after an authorization check.
 - File type and size are re-validated server-side against the stored blob (PDF, JPG, PNG, HEIC; 25 MB max).
@@ -109,6 +110,6 @@ Take a dump before any structural change and keep at least 30 daily copies off-V
 
 ## Operations
 
-- First deployment: open the production URL, which redirects to `/setup`, and create the administrator account.
+- First deployment: set `INITIAL_ADMIN_EMAIL` to the owner's address, open the production URL (it redirects to `/setup`), and create the administrator with that exact email.
 - Administrators add staff from **Users** and issue 60-minute, single-use password reset links.
 - Deploys happen automatically from `main`; preview deployments use the same Neon database and Blob store, so treat preview data as real data.
