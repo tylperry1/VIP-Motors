@@ -2,25 +2,40 @@
 
 import { useState } from "react";
 
+type TabId = "documents" | "registration" | "resources" | "details";
+
 export function VehicleTabs({
   documents,
+  registration,
+  resources,
   details,
   documentsCount,
 }: {
   documents: React.ReactNode;
+  registration: React.ReactNode;
+  resources: React.ReactNode;
   details: React.ReactNode;
   documentsCount: number;
 }) {
-  const [tab, setTab] = useState<"documents" | "details">("documents");
+  const [tab, setTab] = useState<TabId>("documents");
 
-  const tabs = [
-    { id: "documents" as const, label: `Documents (${documentsCount})` },
-    { id: "details" as const, label: "Details / Notes" },
+  const tabs: { id: TabId; label: string }[] = [
+    { id: "documents", label: `Documents (${documentsCount})` },
+    { id: "registration", label: "Registration History" },
+    { id: "resources", label: "Related Resources" },
+    { id: "details", label: "Details / Notes" },
   ];
+
+  const panels: Record<TabId, React.ReactNode> = {
+    documents,
+    registration,
+    resources,
+    details,
+  };
 
   return (
     <div className="mt-6">
-      <div className="flex gap-6 border-b border-slate-200">
+      <div className="-mx-1 flex gap-5 overflow-x-auto border-b border-slate-200 px-1 sm:gap-6">
         {tabs.map((item) => (
           <button
             key={item.id}
@@ -28,7 +43,7 @@ export function VehicleTabs({
             onClick={() => setTab(item.id)}
             aria-selected={tab === item.id}
             role="tab"
-            className={`-mb-px border-b-2 pb-3 text-sm font-semibold transition-colors ${
+            className={`-mb-px shrink-0 whitespace-nowrap border-b-2 pb-3 text-sm font-semibold transition-colors ${
               tab === item.id
                 ? "border-brand-600 text-slate-900"
                 : "border-transparent text-slate-500 hover:text-slate-700"
@@ -38,7 +53,7 @@ export function VehicleTabs({
           </button>
         ))}
       </div>
-      <div className="pt-5">{tab === "documents" ? documents : details}</div>
+      <div className="pt-5">{panels[tab]}</div>
     </div>
   );
 }

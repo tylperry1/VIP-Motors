@@ -382,6 +382,161 @@ ok("private document stream requires authentication", res.status === 401, `statu
 res = await req("/api/documents/confirm", { method: "POST", body: { vehicleId, pathname: "../etc/passwd", category: "other" } });
 ok("invalid document path rejected", res.status === 400, `status ${res.status}`);
 
+// ---------------------------------------------------------------- resources
+res = await req("/api/resources", { useCookie: false });
+ok("resource list requires authentication", res.status === 401, `status ${res.status}`);
+
+res = await req("/api/resources?status=all");
+const allResources = res.json?.resources ?? [];
+ok("every archive file is imported", res.status === 200 && allResources.length === 22, `count ${allResources.length}`);
+ok(
+  "fillable forms detected",
+  allResources.filter((item) => item.is_fillable).length === 15,
+  `fillable ${allResources.filter((item) => item.is_fillable).length}`,
+);
+ok(
+  "both TC 96-182 versions retained",
+  allResources.filter((item) => item.original_filename.startsWith("TC 96-182")).length === 2,
+);
+ok(
+  "unverified state form kept in review section",
+  allResources.some((item) => item.category === "review" && item.review_status === "needs_review"),
+);
+
+res = await req("/api/resources?state=OH");
+ok("state filter narrows the list", (res.json?.resources ?? []).length === 3, `count ${(res.json?.resources ?? []).length}`);
+res = await req("/api/resources?fillable=fillable");
+ok("fillable filter narrows the list", (res.json?.resources ?? []).length === 15, `count ${(res.json?.resources ?? []).length}`);
+res = await req("/api/resources?q=TC%2096-182");
+ok("search finds the Kentucky forms", (res.json?.resources ?? []).length === 2, `count ${(res.json?.resources ?? []).length}`);
+
+const reassignment = allResources.find((item) => item.original_filename === "20070 fill-in.pdf");
+const { createHash } = await import("node:crypto");
+const fileResponse = await fetch(`${BASE}/api/resources/${reassignment.id}/file`, { headers: { Cookie: cookie } });
+const fileBytes = Buffer.from(await fileResponse.arrayBuffer());
+ok(
+  "preview streams the original file bytes",
+  fileResponse.status === 200 && createHash("sha256").update(fileBytes).digest("hex").startsWith("1a0d7208"),
+  `status ${fileResponse.status} bytes ${fileBytes.length}`,
+);
+const downloadResponse = await fetch(`${BASE}/api/resources/${reassignment.id}/file?download=1`, { headers: { Cookie: cookie } });
+ok(
+  "download is an attachment",
+  downloadResponse.status === 200 && (downloadResponse.headers.get("content-disposition") ?? "").startsWith("attachment"),
+  downloadResponse.headers.get("content-disposition") ?? "",
+);
+
+const adminResourceCookie = cookie;
+cookie = "";
+await req("/api/auth/login", { method: "POST", body: { email: "staff@vipmotors.test", password: "NewStaffPass456" } });
+res = await req(`/api/resources/${reassignment.id}`, { method: "PATCH", body: { title: "Renamed by staff" } });
+ok("staff cannot edit resources", res.status === 403, `status ${res.status}`);
+cookie = adminResourceCookie;
+
+res = await req(`/api/resources/${reassignment.id}`, { method: "PATCH", body: { status: "archived" } });
+ok("administrator can archive a resource", res.status === 200 && res.json?.resource?.status === "archived", `status ${res.status}`);
+res = await req("/api/resources");
+ok("archived resources are excluded from the active list",
+  (res.json?.resources ?? []).filter((item) => item.id === reassignment.id).length === 0,
+  `count ${(res.json?.resources ?? []).length}`);
+res = await req(`/api/resources/${reassignment.id}`, { method: "PATCH", body: { status: "active" } });
+ok("resource restored to active", res.status === 200 && res.json?.resource?.status === "active", `status ${res.status}`);
+
+for (const [path, needle] of [
+  ["/resources", "Resource Center"],
+  [`/resources/${reassignment.id}`, "resource"],
+  ["/checklists", "Indiana Title Submission"],
+  ["/checklists/cvr_psb_submission", "PSB E-Auditing Batch Cover Sheet"],
+  ["/admin/registration", "not configured"],
+]) {
+  res = await req(path);
+  ok(`page ${path} renders`, res.status === 200 && res.text.toLowerCase().includes(needle.toLowerCase()), `status ${res.status}`);
+}
+
+const vehiclePage = await req(`/vehicles/${vehicleId}`);
+ok(
+  "vehicle record exposes registration and resource tabs",
+  vehiclePage.status === 200 &&
+    vehiclePage.text.includes("Registration History") &&
+    vehiclePage.text.includes("Related Resources"),
+  `status ${vehiclePage.status}`,
+);
+
+// ---------------------------------------------------------------- checklists
+res = await req("/api/checklists");
+const checklists = res.json?.checklists ?? res.json ?? [];
+ok("six checklist templates exist", Array.isArray(checklists) && checklists.length === 6, `count ${checklists?.length}`);
+ok(
+  "unverified templates are flagged for review",
+  Array.isArray(checklists) && checklists.filter((item) => item.review_status === "needs_review").length === 4,
+);
+
+res = await req("/api/checklists/indiana_title_submission");
+const indianaItems = res.json?.items ?? res.json?.checklist?.items ?? [];
+ok("Indiana checklist carries its sourced items", indianaItems.length === 15, `items ${indianaItems.length}`);
+const firstItem = indianaItems[0];
+
+res = await req(`/api/checklists/indiana_title_submission/items/${firstItem.id}`, { method: "PATCH", body: { is_complete: true } });
+ok("checklist item can be checked", res.status === 200, `status ${res.status}`);
+res = await req("/api/checklists/indiana_title_submission");
+const persistedItem = (res.json?.items ?? res.json?.checklist?.items ?? []).find((item) => item.id === firstItem.id);
+ok("completion state persists", persistedItem?.is_complete === true, `is_complete ${persistedItem?.is_complete}`);
+res = await req(`/api/checklists/indiana_title_submission/items/${firstItem.id}`, { method: "PATCH", body: { is_complete: false } });
+ok("checklist item can be unchecked", res.status === 200, `status ${res.status}`);
+
+const adminChecklistCookie = cookie;
+cookie = "";
+await req("/api/auth/login", { method: "POST", body: { email: "staff@vipmotors.test", password: "NewStaffPass456" } });
+res = await req("/api/checklists/ohio_title_processing", { method: "PATCH", body: { title: "Changed by staff" } });
+ok("staff cannot edit checklist templates", res.status === 403, `status ${res.status}`);
+res = await req("/admin/registration");
+ok("staff cannot open registration administration", res.status === 307, `status ${res.status}`);
+cookie = adminChecklistCookie;
+
+// ---------------------------------------------------------------- vehicle resources
+res = await req(`/api/vehicles/${vehicleId}/resources`);
+const suggestions = res.json?.suggestions ?? [];
+ok("vehicle resource suggestions are produced", res.status === 200 && suggestions.length > 0, `count ${suggestions.length}`);
+const suggestionId = suggestions[0]?.resource?.id ?? suggestions[0]?.id;
+res = await req(`/api/vehicles/${vehicleId}/resources`, { method: "POST", body: { resourceId: suggestionId } });
+ok("resource can be attached to a vehicle", res.status === 200 || res.status === 201, `status ${res.status}`);
+res = await req(`/api/vehicles/${vehicleId}/resources`);
+ok("attached resource appears on the vehicle", (res.json?.pinned ?? []).length === 1, `pinned ${(res.json?.pinned ?? []).length}`);
+res = await req(`/api/vehicles/${vehicleId}/resources?resourceId=${suggestionId}`, { method: "DELETE" });
+ok("resource can be detached", res.status === 200, `status ${res.status}`);
+
+// ---------------------------------------------------------------- registration history
+res = await req(`/api/vehicles/${vehicleId}/registration`);
+ok("registration history endpoint responds", res.status === 200, `status ${res.status}`);
+ok(
+  "providers report their real configuration state",
+  Array.isArray(res.json?.providers) && res.json.providers.length === 5 && res.json.providers.every((provider) => provider.configured === false || provider.status === "not_configured"),
+  JSON.stringify(res.json?.providers?.map((provider) => provider.status)),
+);
+ok("no fabricated registration records", Array.isArray(res.json?.events) && res.json.events.length === 0, `events ${res.json?.events?.length}`);
+
+res = await req(`/api/vehicles/${vehicleId}/registration/lookup`, { method: "POST" });
+ok("refresh reports unconfigured providers honestly",
+  res.status === 200 && (res.json?.results ?? res.json?.providers ?? []).every((entry) => entry.outcome === "not_configured" || entry.outcome === "error"),
+  `status ${res.status}`);
+res = await req(`/api/vehicles/${vehicleId}/registration`);
+ok("a failed lookup stores no registration records", (res.json?.events ?? []).length === 0, `events ${(res.json?.events ?? []).length}`);
+
+res = await req(`/api/vehicles/${vehicleId}/registration/events`, {
+  method: "POST",
+  body: { state_code: "IN", registration_date: "2024-03-01", plate_number: "ABC123", registration_type: "Passenger", record_status: "expired" },
+});
+const manualEventId = res.json?.event?.id ?? res.json?.id;
+ok("manual registration record can be added", res.status === 201 && Boolean(manualEventId), `status ${res.status}`);
+res = await req(`/api/vehicles/${vehicleId}/registration`);
+const manualEvent = (res.json?.events ?? []).find((event) => event.id === manualEventId);
+ok("manual record is labelled unverified", manualEvent?.source_type === "manual" && manualEvent?.verification_status === "unverified", `${manualEvent?.source_type} ${manualEvent?.verification_status}`);
+res = await req(`/api/registration/events/${manualEventId}`, { method: "DELETE" });
+ok("manual registration record can be removed", res.status === 200, `status ${res.status}`);
+
+res = await req("/api/vehicles/00000000-0000-4000-8000-000000000000/registration", { useCookie: false });
+ok("registration history requires authentication", res.status === 401, `status ${res.status}`);
+
 res = await req(`/api/vehicles/${vehicleId}`, { method: "DELETE" });
 ok("vehicle delete succeeds", res.status === 200, `status ${res.status}`);
 res = await req(`/api/vehicles/${vehicleId}`);

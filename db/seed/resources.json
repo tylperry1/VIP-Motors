@@ -1,0 +1,222 @@
+[
+  {
+    "source_path": "BMV Forms/20070 fill-in.pdf",
+    "title": "State Form 20070 — Dealer Reassignment",
+    "description": "Indiana dealer reassignment of title. Fillable copy supplied by the dealership.",
+    "category": "indiana",
+    "state_code": "IN",
+    "document_type": "reassignment",
+    "review_status": "verified",
+    "provenance_note": "Form number and purpose as supplied in the dealership's BMV Forms archive."
+  },
+  {
+    "source_path": "BMV Forms/Cert Of Repo.pdf",
+    "title": "State Form 39738 — Certificate of Repossession",
+    "description": "Indiana certificate of repossession form.",
+    "category": "indiana",
+    "state_code": "IN",
+    "document_type": "repossession",
+    "review_status": "verified",
+    "provenance_note": "Form number and purpose as supplied in the dealership's BMV Forms archive."
+  },
+  {
+    "source_path": "BMV Forms/IN ODO STM.pdf",
+    "title": "State Form 43230 — Odometer Disclosure",
+    "description": "Indiana odometer disclosure statement.",
+    "category": "indiana",
+    "state_code": "IN",
+    "document_type": "odometer_disclosure",
+    "review_status": "verified",
+    "provenance_note": "Indiana odometer statement from the dealership's BMV Forms archive."
+  },
+  {
+    "source_path": "BMV Forms/IN OOS Inspection.pdf",
+    "title": "State Form 39530 — Out-of-State VIN Inspection",
+    "description": "Indiana VIN inspection used when titling an out-of-state vehicle.",
+    "category": "indiana",
+    "state_code": "IN",
+    "document_type": "vin_inspection",
+    "review_status": "verified",
+    "provenance_note": "Indiana out-of-state inspection form from the dealership's BMV Forms archive."
+  },
+  {
+    "source_path": "BMV Forms/ST-108.pdf",
+    "title": "ST-108 — Indiana Sales Tax Form",
+    "description": "Indiana sales tax return / application used with title work.",
+    "category": "indiana",
+    "state_code": "IN",
+    "document_type": "tax_form",
+    "review_status": "verified",
+    "provenance_note": "Referenced as ST-108 in the CVR PSB document requirements."
+  },
+  {
+    "source_path": "BMV Forms/ST-108E (5-23) Fillable.pdf",
+    "title": "ST-108E — Indiana Sales Tax Exemption (5-23)",
+    "description": "Fillable Indiana sales tax exemption form, revision 5-23.",
+    "category": "indiana",
+    "state_code": "IN",
+    "document_type": "tax_form",
+    "review_status": "verified",
+    "provenance_note": "Referenced as ST-108E for lease and executive transactions in the CVR PSB presentation."
+  },
+  {
+    "source_path": "BMV Forms/CDF-56075 pdf fill-in.pdf",
+    "title": "State Form 56075 — Convenience Fee Disclosure",
+    "description": "Fillable convenience fee disclosure. Requires a wet signature and cannot be signed by power of attorney.",
+    "category": "indiana",
+    "state_code": "IN",
+    "document_type": "disclosure",
+    "review_status": "verified",
+    "provenance_note": "CVR PSB presentation: check the title-only box, enter the fee amount and nearest BMV branch, signed by buyer or co-buyer."
+  },
+  {
+    "source_path": "BMV Forms/CVR Documents/CDF-56075 pdf fill-in.pdf",
+    "title": "State Form 56075 — Convenience Fee Disclosure (CVR copy)",
+    "description": "Second supplied copy of the convenience fee disclosure, filed with the CVR documents. Not byte-identical to the other copy.",
+    "category": "cvr",
+    "state_code": "IN",
+    "document_type": "disclosure",
+    "review_status": "verified",
+    "provenance_note": "Alternate version retained; differs from the root copy, so both are kept."
+  },
+  {
+    "source_path": "BMV Forms/Assumed Name.pdf",
+    "title": "Assumed Name (Doing Business As)",
+    "description": "Assumed business name filing supplied with the BMV forms.",
+    "category": "indiana",
+    "state_code": "IN",
+    "document_type": "other",
+    "review_status": "verified",
+    "provenance_note": "Supplied in the dealership's Indiana BMV forms set."
+  },
+  {
+    "source_path": "BMV Forms/OH ODO Statement.pdf",
+    "title": "Ohio Odometer Statement",
+    "description": "Ohio odometer disclosure statement (non-fillable).",
+    "category": "ohio",
+    "state_code": "OH",
+    "document_type": "odometer_disclosure",
+    "review_status": "verified",
+    "provenance_note": "Ohio odometer statement from the dealership's forms archive."
+  },
+  {
+    "source_path": "BMV Forms/OH OOS.pdf",
+    "title": "Ohio Out-of-State Title Paperwork",
+    "description": "Ohio out-of-state title packet as supplied (non-fillable scan).",
+    "category": "ohio",
+    "state_code": "OH",
+    "document_type": "bmv_form",
+    "review_status": "verified",
+    "provenance_note": "Supplied as the Ohio out-of-state title paperwork."
+  },
+  {
+    "source_path": "BMV Forms/OH_OOS_Fillable.pdf",
+    "title": "Ohio Out-of-State Title Paperwork (fillable)",
+    "description": "Fillable version of the Ohio out-of-state title packet.",
+    "category": "ohio",
+    "state_code": "OH",
+    "document_type": "bmv_form",
+    "review_status": "verified",
+    "provenance_note": "Alternate fillable version of the Ohio out-of-state paperwork; both versions retained."
+  },
+  {
+    "source_path": "BMV Forms/TC 96-182.pdf",
+    "title": "TC 96-182 — Application for Kentucky Title or Registration",
+    "description": "Kentucky title and registration application.",
+    "category": "kentucky",
+    "state_code": "KY",
+    "document_type": "title_application",
+    "review_status": "verified",
+    "provenance_note": "Form number and purpose as supplied in the dealership's forms archive."
+  },
+  {
+    "source_path": "BMV Forms/TC 96-182 (2).pdf",
+    "title": "TC 96-182 — Application for Kentucky Title or Registration (alternate)",
+    "description": "Second supplied version of the Kentucky TC 96-182. Retained alongside the first; the two files are not identical.",
+    "category": "kentucky",
+    "state_code": "KY",
+    "document_type": "title_application",
+    "review_status": "verified",
+    "provenance_note": "Duplicate form number, different file contents. Both versions are kept rather than discarding one."
+  },
+  {
+    "source_path": "BMV Forms/TC 96-192.pdf",
+    "title": "TC 96-192 — Repossession Affidavit",
+    "description": "Kentucky repossession affidavit (non-fillable).",
+    "category": "kentucky",
+    "state_code": "KY",
+    "document_type": "affidavit",
+    "review_status": "verified",
+    "provenance_note": "Form number and purpose as supplied in the dealership's forms archive."
+  },
+  {
+    "source_path": "BMV Forms/TC_96-192_Fillable.pdf",
+    "title": "TC 96-192 — Repossession Affidavit (fillable)",
+    "description": "Fillable version of the Kentucky repossession affidavit.",
+    "category": "kentucky",
+    "state_code": "KY",
+    "document_type": "affidavit",
+    "review_status": "verified",
+    "provenance_note": "Alternate fillable version; both versions retained."
+  },
+  {
+    "source_path": "BMV Forms/bmv_p-076a_repo_form.pdf",
+    "title": "BMV P-076A (state association unverified)",
+    "description": "Repository form supplied with the BMV forms. The issuing state has not been verified, so it stays in the review section.",
+    "category": "review",
+    "state_code": null,
+    "document_type": "repossession",
+    "review_status": "needs_review",
+    "provenance_note": "Filename suggests a repository form, but the state is not established by the document itself."
+  },
+  {
+    "source_path": "BMV Forms/CVR Documents/BMV Ready Document Order.docx",
+    "title": "BMV Ready Document Order",
+    "description": "CVR checklist of documents to assemble before a title packet is submitted.",
+    "category": "cvr",
+    "state_code": null,
+    "document_type": "procedure",
+    "review_status": "verified",
+    "provenance_note": "CVR procedure document; also used as the source for the Indiana title submission checklist."
+  },
+  {
+    "source_path": "BMV Forms/CVR Documents/Indiana  In State PSB Only 1.pptx",
+    "title": "Indiana In-State PSB Only — CVR presentation",
+    "description": "CVR presentation covering Indiana partial service branch (PSB) title processing: fees, required documents, cover sheet, delivery and receipts.",
+    "category": "cvr",
+    "state_code": "IN",
+    "document_type": "presentation",
+    "review_status": "verified",
+    "provenance_note": "CVR training presentation; source for the Indiana and CVR checklists."
+  },
+  {
+    "source_path": "BMV Forms/CVR Documents/PSB E-Auditing Batch Cover Sheet.pdf",
+    "title": "PSB E-Auditing Batch Cover Sheet",
+    "description": "Blank cover sheet that must accompany each PSB transaction.",
+    "category": "cvr",
+    "state_code": "IN",
+    "document_type": "cover_sheet",
+    "review_status": "verified",
+    "provenance_note": "CVR requires a cover sheet for every transaction submitted to the PSB."
+  },
+  {
+    "source_path": "BMV Forms/CVR Documents/PSB E-Auditing Batch Cover Sheet filled.pdf",
+    "title": "PSB E-Auditing Batch Cover Sheet (completed example)",
+    "description": "Completed example of the PSB cover sheet, kept for reference.",
+    "category": "cvr",
+    "state_code": "IN",
+    "document_type": "cover_sheet",
+    "review_status": "verified",
+    "provenance_note": "Completed sample; retained alongside the blank form."
+  },
+  {
+    "source_path": "BMV Forms/CVR Documents/UPS Instructions on submitting a package to the CVR PSB.docx",
+    "title": "UPS Instructions — Submitting a Package to the CVR PSB",
+    "description": "CVR instructions for UPS account setup, billing, shipping method and packaging title work.",
+    "category": "cvr",
+    "state_code": null,
+    "document_type": "shipping",
+    "review_status": "verified",
+    "provenance_note": "CVR shipping instructions; source for the CVR PSB submission checklist."
+  }
+]

@@ -1,0 +1,156 @@
+[
+  {
+    "template_key": "indiana_title_submission",
+    "title": "Indiana Title Submission",
+    "state_code": "IN",
+    "review_status": "verified",
+    "description": "Assemble and submit an Indiana title packet, using the CVR document order and the Indiana PSB presentation.",
+    "source_note": "Built from the BMV Ready Document Order and the CVR \"Indiana In State PSB Only\" presentation in the dealership's archive.",
+    "disclaimer": "Assembled from the dealership's own CVR/BMV materials. Confirm current BMV requirements before submitting a packet.",
+    "related": [
+      "BMV Forms/CVR Documents/BMV Ready Document Order.docx",
+      "BMV Forms/CVR Documents/Indiana  In State PSB Only 1.pptx",
+      "BMV Forms/ST-108.pdf",
+      "BMV Forms/ST-108E (5-23) Fillable.pdf",
+      "BMV Forms/CDF-56075 pdf fill-in.pdf",
+      "BMV Forms/20070 fill-in.pdf",
+      "BMV Forms/IN ODO STM.pdf",
+      "BMV Forms/IN OOS Inspection.pdf"
+    ],
+    "items": [
+      { "label": "Confirm the transaction type (retail, lease, duplicate/amendment)", "detail": "The PSB cover sheet and required documents differ by transaction type.", "source_note": "PSB presentation, slide 6." },
+      { "label": "Signed Indiana title application (State Form 205)", "source_note": "BMV Ready Document Order; PSB presentation, slide 5." },
+      { "label": "Barcoded title application attached (EVR transactions only)", "source_note": "BMV Ready Document Order." },
+      { "label": "Title or Certificate of Origin, signed over correctly", "source_note": "BMV Ready Document Order; PSB presentation, slide 6." },
+      { "label": "Reassignment sheet attached, if applicable", "source_note": "BMV Ready Document Order." },
+      { "label": "Odometer statement included (if the odometer is not completed on the front of the title)", "source_note": "BMV Ready Document Order; PSB presentation, slide 5." },
+      { "label": "VIN inspection completed for an out-of-state title", "detail": "If the inspection is completed on the title application instead, every field must be filled in.", "source_note": "BMV Ready Document Order; PSB presentation, slides 5-6." },
+      { "label": "Copy of the customer's driver's license or ID included", "source_note": "PSB presentation, slide 5." },
+      { "label": "Indiana Limited Power of Attorney (State Form 1940) notarized, when a POA is used", "source_note": "PSB presentation, slide 5." },
+      { "label": "ST-108 or ST-108E sales tax form included for the transaction type", "source_note": "BMV Ready Document Order; PSB presentation, slide 6." },
+      { "label": "Convenience Fee Disclosure (State Form 56075) completed with a wet signature", "detail": "Check the title-only box, enter the convenience fee amount and the nearest BMV branch, and have the buyer/co-buyer sign. This is the one document that cannot be signed by power of attorney.", "source_note": "PSB presentation, slide 10." },
+      { "label": "All other supporting documents attached (POA, affidavit, lien release, death certificate, proof of tax paid)", "source_note": "BMV Ready Document Order; PSB presentation, slide 6." },
+      { "label": "Proofs of residency handled correctly (PSB only, dated within 60 days)", "detail": "Two proofs of residency are only needed when the address must be updated before PSB processing. Do not include them with EVR work — email them to CVR first.", "source_note": "BMV Ready Document Order." },
+      { "label": "Remove staples and paperclip the deal", "source_note": "PSB presentation, slide 11; UPS instructions." },
+      { "label": "Make copies of all original documents for dealer retention", "source_note": "PSB presentation, slide 11." }
+    ]
+  },
+  {
+    "template_key": "cvr_psb_submission",
+    "title": "CVR PSB Submission",
+    "state_code": "IN",
+    "review_status": "verified",
+    "description": "Package and ship a completed title deal to the CVR Partial Service Branch.",
+    "source_note": "Built from the CVR UPS instructions and the Indiana PSB presentation.",
+    "disclaimer": "Assembled from the dealership's CVR materials. Shipping account details and fees are set by CVR and can change.",
+    "related": [
+      "BMV Forms/CVR Documents/UPS Instructions on submitting a package to the CVR PSB.docx",
+      "BMV Forms/CVR Documents/PSB E-Auditing Batch Cover Sheet.pdf",
+      "BMV Forms/CVR Documents/PSB E-Auditing Batch Cover Sheet filled.pdf",
+      "BMV Forms/CVR Documents/Indiana  In State PSB Only 1.pptx"
+    ],
+    "items": [
+      { "label": "UPS account registered with a shipper number on file", "detail": "Third-party/bill-receiver options only appear once a shipper number exists on the ups.com profile.", "source_note": "UPS instructions." },
+      { "label": "Shipment billed to CVR as receiver using account 6E653Y", "detail": "CVR, 9225 Priority Way W Dr, Ste 120, Indianapolis, IN 46240.", "source_note": "UPS instructions." },
+      { "label": "Next Day Air Saver selected as the shipping method", "source_note": "UPS instructions." },
+      { "label": "PSB E-Auditing Batch Cover Sheet completed for every transaction", "detail": "Cover sheet details can be pre-filled and saved: dealership name, CMF number, agent name and title, phone, email.", "source_note": "PSB presentation, slides 8-9; UPS instructions." },
+      { "label": "Only the documents actually included are checked on the cover sheet", "source_note": "PSB presentation, slide 9." },
+      { "label": "BMV Title Report included when submitting EVR transactions", "detail": "Generated each morning from the CVR system; used to compare deals received against deals processed.", "source_note": "UPS instructions." },
+      { "label": "Transactions paperclipped — no staples", "detail": "Staples hold up the scanning process and stall the packet.", "source_note": "UPS instructions; PSB presentation, slide 11." },
+      { "label": "Bundles rubber-banded if needed", "source_note": "PSB presentation, slide 11." },
+      { "label": "Copies of all originals retained by the dealership", "source_note": "PSB presentation, slide 11." },
+      { "label": "Tracking number and VIN logged for dealer records", "source_note": "PSB presentation, slide 11." },
+      { "label": "Shipment sent by a traceable method (UPS, FedEx or certified USPS)", "source_note": "PSB presentation, slide 11." },
+      { "label": "Contact cvrpsb@cvrreg.com for the free UPS account setup", "source_note": "PSB presentation, slide 11." },
+      { "label": "Watch for receipts and failed-audit emails sent to the cover sheet contact", "detail": "CVR notifies the dealership when a packet is incomplete (missing document, correction fluid, etc.).", "source_note": "PSB presentation, slide 12." }
+    ]
+  },
+  {
+    "template_key": "out_of_state_title",
+    "title": "Out-of-State Title Processing",
+    "state_code": null,
+    "review_status": "needs_review",
+    "description": "Working template for an out-of-state title. Only the items the supplied documents establish are sourced; the rest need review.",
+    "source_note": "Partially sourced from the Indiana PSB presentation and the out-of-state forms in the archive. Requirements beyond those points are not established by the source documents.",
+    "disclaimer": "Needs Review. This template is a working aid, not a statement of BMV requirements.",
+    "related": [
+      "BMV Forms/IN OOS Inspection.pdf",
+      "BMV Forms/OH OOS.pdf",
+      "BMV Forms/OH_OOS_Fillable.pdf",
+      "BMV Forms/CVR Documents/Indiana  In State PSB Only 1.pptx"
+    ],
+    "items": [
+      { "label": "Original out-of-state title received and reviewed", "source_note": "Needs review — no source document establishes this step." },
+      { "label": "VIN inspection completed (State Form 39530 for Indiana)", "source_note": "PSB presentation, slide 5: VIN inspection form required with an out-of-state title." },
+      { "label": "Out-of-state ID requires proof of SSN and two proofs of residency to create an Indiana BMV file", "source_note": "PSB presentation, slide 6." },
+      { "label": "State-specific out-of-state paperwork completed for the title's state", "source_note": "OH OOS and OH_OOS_Fillable are in the archive; requirements are not described in the source documents." },
+      { "label": "Sales tax handled for the registering state", "source_note": "Needs review." },
+      { "label": "Lien release obtained if the title shows an open lien", "source_note": "Needs review." }
+    ]
+  },
+  {
+    "template_key": "repossession_processing",
+    "title": "Repossession Processing",
+    "state_code": null,
+    "review_status": "needs_review",
+    "description": "Working template for a repossession title. The archive supplies the forms but not a written procedure.",
+    "source_note": "Forms are in the archive (State Form 39738, TC 96-192). No procedure document describes the workflow.",
+    "disclaimer": "Needs Review. Confirm the state-specific repossession requirements before relying on this template.",
+    "related": [
+      "BMV Forms/Cert Of Repo.pdf",
+      "BMV Forms/TC 96-192.pdf",
+      "BMV Forms/TC_96-192_Fillable.pdf",
+      "BMV Forms/bmv_p-076a_repo_form.pdf"
+    ],
+    "items": [
+      { "label": "Repossession affidavit completed for the vehicle's state", "source_note": "Kentucky TC 96-192 and the P-076A repository form are in the archive; state applicability needs review." },
+      { "label": "Certificate of Repossession (State Form 39738) completed where Indiana applies", "source_note": "State Form 39738 is in the archive." },
+      { "label": "Lienholder authorization or notice of repossession on file", "source_note": "Needs review." },
+      { "label": "Prior title or lien release obtained", "source_note": "Needs review." },
+      { "label": "Odometer disclosure completed if required for the transaction", "source_note": "Needs review." }
+    ]
+  },
+  {
+    "template_key": "kentucky_title_processing",
+    "title": "Kentucky Title Processing",
+    "state_code": "KY",
+    "review_status": "needs_review",
+    "description": "Working template for a Kentucky title. The archive supplies the forms but no written procedure.",
+    "source_note": "Forms are in the archive (TC 96-182, TC 96-192). No Kentucky procedure document was supplied.",
+    "disclaimer": "Needs Review. This template does not state Kentucky Transportation Cabinet requirements.",
+    "related": [
+      "BMV Forms/TC 96-182.pdf",
+      "BMV Forms/TC 96-182 (2).pdf",
+      "BMV Forms/TC 96-192.pdf",
+      "BMV Forms/TC_96-192_Fillable.pdf"
+    ],
+    "items": [
+      { "label": "TC 96-182 application for Kentucky title or registration completed", "source_note": "Form is in the archive." },
+      { "label": "Title or Certificate of Origin signed over correctly", "source_note": "Needs review." },
+      { "label": "Odometer disclosure completed where required", "source_note": "Needs review." },
+      { "label": "Lien release obtained if applicable", "source_note": "Needs review." },
+      { "label": "Fees and taxes calculated for the transaction", "source_note": "Needs review." }
+    ]
+  },
+  {
+    "template_key": "ohio_title_processing",
+    "title": "Ohio Title Processing",
+    "state_code": "OH",
+    "review_status": "needs_review",
+    "description": "Working template for an Ohio title. The archive supplies the forms but no written procedure.",
+    "source_note": "Forms are in the archive (Ohio odometer statement, Ohio out-of-state paperwork and its fillable version). No Ohio procedure document was supplied.",
+    "disclaimer": "Needs Review. This template does not state Ohio BMV requirements.",
+    "related": [
+      "BMV Forms/OH ODO Statement.pdf",
+      "BMV Forms/OH OOS.pdf",
+      "BMV Forms/OH_OOS_Fillable.pdf"
+    ],
+    "items": [
+      { "label": "Ohio title or out-of-state title packet completed", "source_note": "OH OOS and OH_OOS_Fillable are in the archive." },
+      { "label": "Ohio odometer statement completed", "source_note": "Ohio odometer statement is in the archive." },
+      { "label": "VIN inspection completed where required", "source_note": "Needs review." },
+      { "label": "Lien release obtained if applicable", "source_note": "Needs review." },
+      { "label": "Fees and taxes calculated for the transaction", "source_note": "Needs review." }
+    ]
+  }
+]

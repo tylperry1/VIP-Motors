@@ -6,8 +6,11 @@ import { useEffect, useState } from "react";
 import { InstallApp } from "./InstallApp";
 import { Logo } from "./Logo";
 import {
+  AlertIcon,
   CarIcon,
+  CheckCircleIcon,
   ChevronDownIcon,
+  FileIcon,
   LogoutIcon,
   MenuIcon,
   PlusCircleIcon,
@@ -48,13 +51,19 @@ export function AppShell({ user, children }: { user: ShellUser; children: React.
   const navigation = [
     { href: "/vehicles", label: "Vehicles", icon: CarIcon, exact: false },
     { href: "/vehicles/new", label: "Add Vehicle", icon: PlusCircleIcon, exact: true },
+    { href: "/resources", label: "Resource Center", icon: FileIcon, exact: false },
+    { href: "/checklists", label: "Checklists", icon: CheckCircleIcon, exact: false },
     ...(user.role === "admin"
-      ? [{ href: "/users", label: "Users", icon: UsersIcon, exact: false }]
+      ? [
+          { href: "/users", label: "Users", icon: UsersIcon, exact: false },
+          { href: "/admin/registration", label: "Registration Access", icon: AlertIcon, exact: false },
+        ]
       : []),
   ];
 
   function isActive(href: string) {
     if (href === "/vehicles") return pathname === "/vehicles" || /^\/vehicles\/[^/]+$/.test(pathname);
+    if (href === "/resources") return pathname.startsWith("/resources");
     if (href === "/vehicles/new") return pathname === "/vehicles/new";
     return pathname === href || pathname.startsWith(`${href}/`);
   }

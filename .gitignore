@@ -13,3 +13,4 @@ next-env.d.ts
 /tmp/
 /uploads-tmp/
 artifacts/
+.resource-store/

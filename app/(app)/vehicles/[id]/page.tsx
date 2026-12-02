@@ -3,6 +3,8 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { CalendarIcon, ChevronLeftIcon, MapPinIcon, PencilIcon, UserIcon } from "@/components/Icons";
 import { DocumentsSection } from "@/components/DocumentsSection";
+import { RegistrationHistoryPanel } from "@/components/registration/RegistrationHistoryPanel";
+import { VehicleResourcesPanel } from "@/components/resources/VehicleResourcesPanel";
 import { StatusSelect } from "@/components/StatusSelect";
 import { StatusBadge } from "@/components/StatusBadge";
 import { VehicleTabs } from "@/components/VehicleTabs";
@@ -191,6 +193,10 @@ export default async function VehicleDetailPage({ params }: Params) {
       <VehicleTabs
         documentsCount={documents.length}
         documents={<DocumentsSection vehicleId={vehicle.id} documents={documentsForClient} />}
+        registration={
+          <RegistrationHistoryPanel vehicleId={vehicle.id} vin={vehicle.vin} vehicleState={vehicle.state} />
+        }
+        resources={<VehicleResourcesPanel vehicleId={vehicle.id} />}
         details={details}
       />
     </div>

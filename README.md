@@ -90,6 +90,24 @@ Decoded values only fill fields that are empty or still hold the previous decode
 
 Users install it from the browser: Android/Windows/macOS use the browser install prompt (the **Install app** item in the account menu), and iPhone/iPad use Share → Add to Home Screen. The installed app opens to `/`, which redirects to the sign-in screen or the vehicle database.
 
+## Resource Center
+
+The Resource Center holds the dealership's own BMV forms, out-of-state paperwork and CVR procedures. The source archive is `BMV Forms.zip` in this repository; `scripts/import-resources.mjs` reads it at build time, uploads every file to the private Blob store and records its metadata. The zip is never modified or deleted, and the import is idempotent, keyed on the archive path.
+
+Twenty-two files are imported across five sections (Indiana BMV, Ohio BMV, Kentucky Title Forms, CVR Procedures, and a review section for the one form whose state is unverified). Alternate versions — the two TC 96-182 files and the two convenience-fee disclosures — are stored separately rather than collapsed. Each resource records its original filename, fillable status (detected from the PDF's AcroForm), review status, provenance note and last-reviewed date.
+
+Files are streamed through an authenticated route; the private store has no public URL. Administrators can add, edit, replace (which creates a `resource_versions` row), archive and delete resources from `/resources/manage`.
+
+## Title processing checklists
+
+Six templates live under `/checklists`: Indiana Title Submission and CVR PSB Submission are built from the BMV Ready Document Order, the Indiana PSB presentation and the CVR UPS instructions, with each item citing the slide or document it came from. Out-of-state, repossession, Kentucky and Ohio are editable working templates marked **Needs Review** because the archive supplies forms but no written procedure for them. Completion state, per-item notes and template notes are shared across staff and stored in Postgres.
+
+## Registration history
+
+Each vehicle has a Registration History tab backed by a provider registry. Adapters for the Indiana dealer service, Ohio BMV, Kentucky Transportation Cabinet, an NMVTIS provider and a licensed commercial history provider each read their endpoint and credentials from environment variables; until the dealership supplies access, a lookup reports that provider as not configured and writes one `registration_lookups` audit row per attempt. Manual records can be added, edited and deleted, and are always labelled unverified. Retrieved history is deduplicated, never overwritten, and disagreements between sources are flagged. No registration data is fabricated, and neither title history nor a provider's silence is presented as registration history.
+
+Provider environment variables: `IN_BMV_API_URL`, `IN_BMV_DEALER_ID`, `IN_BMV_API_KEY`, `OH_BMV_API_URL`, `OH_BMV_API_KEY`, `KY_TC_API_URL`, `KY_TC_API_KEY`, `NMVTIS_API_URL`, `NMVTIS_API_KEY`, `NMVTIS_PROVIDER_NAME`, `VEHICLE_HISTORY_API_URL`, `VEHICLE_HISTORY_API_KEY`, `VEHICLE_HISTORY_PROVIDER_NAME`. Set them in Vercel project settings; they are never exposed to the browser.
+
 ## Security model
 
 - Passwords hashed with bcrypt (cost 12); minimum 10 characters with a letter and a number.

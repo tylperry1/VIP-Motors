@@ -5,14 +5,16 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
-    "vercel-build": "node scripts/migrate.mjs && next build",
+    "vercel-build": "node scripts/migrate.mjs && node scripts/import-resources.mjs && node scripts/seed-checklists.mjs && next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "db:migrate": "node scripts/migrate.mjs"
+    "db:migrate": "node scripts/migrate.mjs",
+    "resources:import": "node scripts/import-resources.mjs"
   },
   "dependencies": {
     "@vercel/blob": "2.9.0",
     "bcryptjs": "^3.0.2",
+    "fflate": "^0.8.2",
     "jose": "^6.1.0",
     "next": "15.5.29",
     "pg": "^8.16.3",
