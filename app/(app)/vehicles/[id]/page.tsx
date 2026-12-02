@@ -1,0 +1,189 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { CarIcon, CalendarIcon, ChevronLeftIcon, MapPinIcon, PencilIcon, UserIcon } from "@/components/Icons";
+import { DocumentsSection } from "@/components/DocumentsSection";
+import { StatusSelect } from "@/components/StatusSelect";
+import { StatusBadge } from "@/components/StatusBadge";
+import { VehicleTabs } from "@/components/VehicleTabs";
+import { statusLabel, titleSourceLabel } from "@/lib/constants";
+import { formatDate, formatDateTime } from "@/lib/format";
+import { getStatusHistory, getVehicle, getVehicleDocuments } from "@/lib/vehicles";
+import { isUuid } from "@/lib/validation";
+
+export const dynamic = "force-dynamic";
+
+type Params = { params: Promise<{ id: string }> };
+
+export async function generateMetadata({ params }: Params): Promise<Metadata> {
+  const { id } = await params;
+  if (!isUuid(id)) return { title: "Vehicle" };
+  const vehicle = await getVehicle(id);
+  return { title: vehicle ? `${vehicle.year} ${vehicle.make} ${vehicle.model}` : "Vehicle" };
+}
+
+function InfoCell({
+  icon,
+  label,
+  value,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  value: string;
+}) {
+  return (
+    <div className="flex items-start gap-3 px-4 py-4">
+      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-500">
+        {icon}
+      </span>
+      <div className="min-w-0">
+        <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">{label}</p>
+        <p className="mt-0.5 text-sm font-medium leading-snug text-slate-800">{value}</p>
+      </div>
+    </div>
+  );
+}
+
+function DetailRow({ label, value }: { label: string; value: React.ReactNode }) {
+  return (
+    <div>
+      <dt className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">{label}</dt>
+      <dd className="mt-1 text-sm text-slate-800">{value || "—"}</dd>
+    </div>
+  );
+}
+
+export default async function VehicleDetailPage({ params }: Params) {
+  const { id } = await params;
+  if (!isUuid(id)) notFound();
+
+  const vehicle = await getVehicle(id);
+  if (!vehicle) notFound();
+
+  const [documents, history] = await Promise.all([getVehicleDocuments(id), getStatusHistory(id)]);
+
+  const documentsForClient = documents.map((document) => ({
+    ...document,
+    created_at: new Date(document.created_at).toISOString(),
+  }));
+
+  const details = (
+    <div className="space-y-5">
+      <section className="card">
+        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+          <h2 className="text-base font-semibold text-slate-900">Vehicle Information</h2>
+          <Link href={`/vehicles/${vehicle.id}/edit`} className="btn-secondary px-3 py-2 text-xs">
+            <PencilIcon className="h-3.5 w-3.5" />
+            Edit Vehicle
+          </Link>
+        </div>
+        <dl className="grid grid-cols-1 gap-5 px-5 py-5 sm:grid-cols-2 lg:grid-cols-3">
+          <DetailRow label="VIN" value={<span className="font-mono text-xs sm:text-sm">{vehicle.vin}</span>} />
+          <DetailRow label="Year" value={vehicle.year} />
+          <DetailRow label="Make" value={vehicle.make} />
+          <DetailRow label="Model" value={vehicle.model} />
+          <DetailRow label="State" value={vehicle.state} />
+          <DetailRow label="Title Number" value={vehicle.title_number} />
+          <DetailRow label="Title Source" value={titleSourceLabel(vehicle.title_source)} />
+          <DetailRow label="Current Status" value={<StatusBadge status={vehicle.status} />} />
+        </dl>
+      </section>
+
+      <section className="card">
+        <h2 className="border-b border-slate-200 px-5 py-4 text-base font-semibold text-slate-900">
+          Customer Information
+        </h2>
+        <dl className="grid grid-cols-1 gap-5 px-5 py-5 sm:grid-cols-3">
+          <DetailRow label="Customer Name" value={vehicle.customer_name} />
+          <DetailRow label="Phone" value={vehicle.customer_phone} />
+          <DetailRow label="Email" value={vehicle.customer_email} />
+        </dl>
+      </section>
+
+      <section className="card">
+        <h2 className="border-b border-slate-200 px-5 py-4 text-base font-semibold text-slate-900">Title Timeline</h2>
+        <dl className="grid grid-cols-1 gap-5 px-5 py-5 sm:grid-cols-2 lg:grid-cols-3">
+          <DetailRow label="Date Added" value={formatDate(vehicle.date_added)} />
+          <DetailRow label="Purchase Date" value={formatDate(vehicle.purchase_date)} />
+          <DetailRow label="Sale Date" value={formatDate(vehicle.sale_date)} />
+          <DetailRow label="Date Title Received" value={formatDate(vehicle.date_title_received)} />
+          <DetailRow label="Date Submitted to BMV" value={formatDate(vehicle.date_submitted)} />
+          <DetailRow label="Date Title Issued" value={formatDate(vehicle.date_issued)} />
+        </dl>
+      </section>
+
+      <section className="card">
+        <h2 className="border-b border-slate-200 px-5 py-4 text-base font-semibold text-slate-900">Notes</h2>
+        <div className="px-5 py-5">
+          {vehicle.notes ? (
+            <p className="whitespace-pre-wrap text-sm leading-relaxed text-slate-700">{vehicle.notes}</p>
+          ) : (
+            <p className="text-sm text-slate-500">No notes have been added.</p>
+          )}
+        </div>
+      </section>
+
+      <section className="card">
+        <h2 className="border-b border-slate-200 px-5 py-4 text-base font-semibold text-slate-900">Status History</h2>
+        <ul className="divide-y divide-slate-100">
+          {history.map((entry) => (
+            <li key={entry.id} className="flex flex-col gap-1 px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-center gap-2">
+                <StatusBadge status={entry.new_status} />
+                <span className="text-xs text-slate-500">
+                  {entry.previous_status ? `from ${statusLabel(entry.previous_status)}` : "record created"}
+                </span>
+              </div>
+              <p className="text-xs text-slate-500">
+                {entry.changed_by_name ?? "System"} · {formatDateTime(entry.changed_at)}
+              </p>
+            </li>
+          ))}
+          {history.length === 0 ? (
+            <li className="px-5 py-6 text-sm text-slate-500">No status changes recorded yet.</li>
+          ) : null}
+        </ul>
+      </section>
+    </div>
+  );
+
+  return (
+    <div className="mx-auto max-w-6xl">
+      <Link href="/vehicles" className="inline-flex items-center gap-1 text-sm font-medium text-slate-500 hover:text-slate-700">
+        <ChevronLeftIcon className="h-4 w-4" />
+        Back to Vehicles
+      </Link>
+
+      <div className="mt-3 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0">
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+            {vehicle.year} {vehicle.make} {vehicle.model}
+          </h1>
+          <p className="mt-1 font-mono text-xs text-slate-500">VIN: {vehicle.vin}</p>
+        </div>
+        <StatusSelect vehicleId={vehicle.id} status={vehicle.status} />
+      </div>
+
+      <div className="mt-5 grid grid-cols-1 divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white shadow-card sm:grid-cols-2 sm:divide-y-0 lg:grid-cols-4 lg:divide-x">
+        <InfoCell icon={<UserIcon className="h-4 w-4" />} label="Customer" value={vehicle.customer_name} />
+        <InfoCell icon={<MapPinIcon className="h-4 w-4" />} label="State" value={vehicle.state} />
+        <InfoCell
+          icon={<CalendarIcon className="h-4 w-4" />}
+          label="Date Added"
+          value={formatDate(vehicle.date_added)}
+        />
+        <InfoCell
+          icon={<CarIcon className="h-4 w-4" />}
+          label="Vehicle"
+          value={`${vehicle.year} ${vehicle.make} ${vehicle.model}`}
+        />
+      </div>
+
+      <VehicleTabs
+        documentsCount={documents.length}
+        documents={<DocumentsSection vehicleId={vehicle.id} documents={documentsForClient} />}
+        details={details}
+      />
+    </div>
+  );
+}

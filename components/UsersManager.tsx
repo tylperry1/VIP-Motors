@@ -1,0 +1,268 @@
+"use client";
+
+import { useState } from "react";
+import { AlertIcon, PlusIcon, XIcon } from "./Icons";
+import { formatDateTime } from "@/lib/format";
+import type { ManagedUser } from "@/lib/users";
+
+export function UsersManager({ users, currentUserId }: { users: ManagedUser[]; currentUserId: string }) {
+  const [addOpen, setAddOpen] = useState(false);
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [role, setRole] = useState<"user" | "admin">("user");
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [resetLink, setResetLink] = useState<{ userId: string; url: string } | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [generatingFor, setGeneratingFor] = useState<string | null>(null);
+
+  async function createUser(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setSaving(true);
+    setError(null);
+    try {
+      const response = await fetch("/api/users", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, email, password, role }),
+      });
+      const payload = (await response.json().catch(() => ({}))) as { error?: string };
+      if (!response.ok) {
+        setError(payload.error ?? "Unable to create the user.");
+        return;
+      }
+      setAddOpen(false);
+      setName("");
+      setEmail("");
+      setPassword("");
+      setRole("user");
+      window.location.reload();
+    } catch {
+      setError("Network error. Please try again.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function generateResetLink(user: ManagedUser) {
+    setGeneratingFor(user.id);
+    setError(null);
+    try {
+      const response = await fetch(`/api/users/${user.id}/reset-link`, { method: "POST" });
+      const payload = (await response.json().catch(() => ({}))) as { url?: string; error?: string };
+      if (!response.ok || !payload.url) {
+        setError(payload.error ?? "Unable to generate a reset link.");
+        return;
+      }
+      setResetLink({ userId: user.id, url: payload.url });
+      setCopied(false);
+    } catch {
+      setError("Network error. Please try again.");
+    } finally {
+      setGeneratingFor(null);
+    }
+  }
+
+  async function copyLink() {
+    if (!resetLink) return;
+    try {
+      await navigator.clipboard.writeText(resetLink.url);
+      setCopied(true);
+    } catch {
+      setCopied(false);
+    }
+  }
+
+  return (
+    <div className="mt-6">
+      {error ? (
+        <div
+          role="alert"
+          className="mb-4 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-sm text-red-700"
+        >
+          <AlertIcon className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>{error}</span>
+        </div>
+      ) : null}
+
+      {resetLink ? (
+        <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-4">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-sm font-semibold text-amber-900">Password reset link generated</p>
+              <p className="mt-1 text-xs text-amber-800">
+                Share this link with the user. It expires in 60 minutes and can be used once.
+              </p>
+              <code className="mt-2 block truncate rounded bg-white px-2 py-1.5 text-xs text-slate-700">
+                {resetLink.url}
+              </code>
+            </div>
+            <button type="button" className="icon-button shrink-0" onClick={() => setResetLink(null)} aria-label="Dismiss">
+              <XIcon className="h-4 w-4" />
+            </button>
+          </div>
+          <button type="button" className="btn-secondary mt-3 px-3 py-2 text-xs" onClick={copyLink}>
+            {copied ? "Copied" : "Copy link"}
+          </button>
+        </div>
+      ) : null}
+
+      <div className="card overflow-hidden">
+        <div className="flex flex-col gap-3 border-b border-slate-200 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+          <h2 className="text-base font-semibold text-slate-900">Team Members ({users.length})</h2>
+          <button type="button" className="btn-primary self-start" onClick={() => setAddOpen(true)}>
+            <PlusIcon className="h-4 w-4" />
+            Add User
+          </button>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[720px] text-left text-sm">
+            <thead>
+              <tr className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
+                <th className="px-5 py-3 font-semibold">Name</th>
+                <th className="px-5 py-3 font-semibold">Email</th>
+                <th className="px-5 py-3 font-semibold">Role</th>
+                <th className="px-5 py-3 font-semibold">Created</th>
+                <th className="px-5 py-3 text-right font-semibold">Password</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {users.map((user) => (
+                <tr key={user.id} className="hover:bg-slate-50/70">
+                  <td className="px-5 py-3.5 font-medium text-slate-800">
+                    {user.name}
+                    {user.id === currentUserId ? <span className="ml-2 text-xs text-slate-400">(you)</span> : null}
+                  </td>
+                  <td className="px-5 py-3.5 text-slate-600">{user.email}</td>
+                  <td className="px-5 py-3.5">
+                    <span
+                      className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ring-inset ${
+                        user.role === "admin"
+                          ? "bg-brand-50 text-brand-700 ring-brand-200"
+                          : "bg-slate-100 text-slate-600 ring-slate-200"
+                      }`}
+                    >
+                      {user.role === "admin" ? "Administrator" : "Staff"}
+                    </span>
+                  </td>
+                  <td className="px-5 py-3.5 text-slate-600">{formatDateTime(user.created_at)}</td>
+                  <td className="px-5 py-3.5 text-right">
+                    <button
+                      type="button"
+                      className="text-xs font-semibold text-brand-600 hover:text-brand-700 disabled:opacity-60"
+                      onClick={() => generateResetLink(user)}
+                      disabled={generatingFor === user.id}
+                    >
+                      {generatingFor === user.id ? "Generating…" : "Reset password"}
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {addOpen ? (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center px-4 py-6">
+          <button
+            type="button"
+            aria-label="Close"
+            className="absolute inset-0 bg-slate-900/50"
+            onClick={() => (!saving ? setAddOpen(false) : undefined)}
+          />
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="add-user-title"
+            className="relative w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl"
+          >
+            <div className="flex items-start justify-between">
+              <div>
+                <h2 id="add-user-title" className="text-lg font-semibold text-slate-900">
+                  Add User
+                </h2>
+                <p className="mt-1 text-sm text-slate-500">Create a staff account with a temporary password.</p>
+              </div>
+              <button
+                type="button"
+                className="icon-button"
+                onClick={() => setAddOpen(false)}
+                aria-label="Close"
+                disabled={saving}
+              >
+                <XIcon className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form onSubmit={createUser} className="mt-5 space-y-4" noValidate>
+              <div>
+                <label htmlFor="new-name" className="label">
+                  Full name
+                </label>
+                <input
+                  id="new-name"
+                  className="input"
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                  required
+                />
+              </div>
+              <div>
+                <label htmlFor="new-email" className="label">
+                  Email
+                </label>
+                <input
+                  id="new-email"
+                  type="email"
+                  className="input"
+                  value={email}
+                  onChange={(event) => setEmail(event.target.value)}
+                  required
+                />
+              </div>
+              <div>
+                <label htmlFor="new-password" className="label">
+                  Temporary password
+                </label>
+                <input
+                  id="new-password"
+                  type="text"
+                  className="input"
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
+                  placeholder="At least 10 characters, letter and number"
+                  required
+                />
+              </div>
+              <div>
+                <label htmlFor="new-role" className="label">
+                  Role
+                </label>
+                <select
+                  id="new-role"
+                  className="input"
+                  value={role}
+                  onChange={(event) => setRole(event.target.value as "user" | "admin")}
+                >
+                  <option value="user">Staff</option>
+                  <option value="admin">Administrator</option>
+                </select>
+              </div>
+              <div className="flex justify-end gap-3 pt-2">
+                <button type="button" className="btn-secondary" onClick={() => setAddOpen(false)} disabled={saving}>
+                  Cancel
+                </button>
+                <button type="submit" className="btn-primary" disabled={saving}>
+                  {saving ? "Creating…" : "Create User"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}

@@ -2,4 +2,113 @@
 
 Private internal application for tracking vehicle title records and securely managing associated title documents.
 
-Application source will be developed with Freebuff and deployed through Vercel.
+- **Framework:** Next.js 15 (App Router), React 19, TypeScript, Tailwind CSS
+- **Database:** PostgreSQL (Neon, provisioned through the Vercel Marketplace)
+- **Documents:** Vercel Blob **private** storage, streamed only through authenticated server routes
+- **Auth:** email + password with bcrypt hashing and signed, HTTP-only session cookies
+- **Hosting:** Vercel, deployed from `main`
+
+## Screens
+
+1. **Sign in** (`/login`) with password reset support.
+2. **Vehicle database** (`/vehicles`) — search, status/state filters, pagination, row actions.
+3. **Add / edit vehicle** (`/vehicles/new`, `/vehicles/:id/edit`).
+4. **Vehicle details** (`/vehicles/:id`) — documents, details, notes and status history.
+5. **Users** (`/users`, administrators only) — account creation and password reset links.
+6. **First-run setup** (`/setup`) — creates the initial administrator; only available while no users exist.
+
+## Title statuses
+
+`Awaiting Title` (yellow) · `Title Received`, `Needs Processing`, `Submitted to BMV` (blue) · `Issue / Rejection` (red) · `Title Issued`, `Completed` (green).
+
+Every status change writes a `status_history` row with the responsible user and timestamp.
+
+## Data model
+
+| Table | Purpose |
+| --- | --- |
+| `users` | id, name, email (unique, case-insensitive), password_hash, role (`admin`/`user`), is_active |
+| `vehicles` | full title record; VIN unique (case-insensitive), indexes for status, state, date added and trigram search |
+| `documents` | metadata for each stored file: vehicle_id, original filename, storage path, category, MIME type, size, uploader |
+| `status_history` | previous/new status, changed_by, changed_at |
+| `password_reset_tokens` | single-use, SHA-256 hashed tokens with expiry |
+| `schema_migrations` | applied migration names |
+
+Foreign keys cascade from `vehicles` to `documents` and `status_history`. Deleting a vehicle removes its stored blobs first, then the database rows.
+
+## Environment variables
+
+See `.env.example`. Values are provisioned automatically for the Vercel project:
+
+| Variable | Purpose |
+| --- | --- |
+| `DATABASE_URL` | Pooled Neon PostgreSQL connection string (runtime) |
+| `DATABASE_URL_UNPOOLED` | Direct connection string used by migrations |
+| `AUTH_SECRET` | 32+ byte secret signing session cookies and reset tokens |
+| `BLOB_READ_WRITE_TOKEN` | Token for the private document store |
+
+`AUTH_SECRET` must be at least 32 characters. Generate one with `openssl rand -hex 32`.
+
+## Local development
+
+```bash
+npm install
+cp .env.example .env.local     # fill in DATABASE_URL, AUTH_SECRET, BLOB_READ_WRITE_TOKEN
+npm run db:migrate
+npm run dev
+```
+
+Without a Blob token the rest of the app works, but document upload/download is unavailable. Use the deployed environment for document testing.
+
+## Migrations
+
+SQL lives in `db/migrations` and runs in filename order inside a transaction, recorded in `schema_migrations`.
+
+```bash
+npm run db:migrate            # local or against DATABASE_URL
+```
+
+The `vercel-build` script runs `db:migrate` before `next build`, so every deployment applies pending migrations once. Migrations are additive and idempotent; they never drop or overwrite records.
+
+## Security model
+
+- Passwords hashed with bcrypt (cost 12); minimum 10 characters with a letter and a number.
+- Sessions are HS256 JWTs in `HttpOnly`, `SameSite=Lax`, `Secure` (production) cookies; the user is re-read from the database on every request so role and active-state changes apply immediately.
+- Every page under `/vehicles` and `/users` requires a session; every API route re-checks authentication, and administrator routes check the role server-side.
+- Login and setup attempts are rate-limited in memory per IP/email.
+- All SQL uses parameterised queries.
+- Documents are stored in a **private** Blob store. The browser never receives a storage URL: uploads use short-lived client tokens scoped to one vehicle folder, and previews/downloads stream through `/api/documents/:id/file` after an authorization check.
+- File type and size are re-validated server-side against the stored blob (PDF, JPG, PNG, HEIC; 25 MB max).
+- Security headers (CSP, HSTS, `X-Frame-Options: DENY`, `nosniff`, referrer and permissions policies) are set in `next.config.ts`.
+- No secrets are committed; `.env*` files are git-ignored.
+
+## Testing
+
+`scripts/e2e-local.mjs` exercises the real HTTP surface against a running server: first-run setup, login/logout, invalid credentials, vehicle create/edit/search/filter/pagination/delete, VIN rules, status history, user creation, password resets, role restrictions and document authorization.
+
+```bash
+npm run dev                      # in one terminal
+node scripts/e2e-local.mjs       # in another
+```
+
+## Backup and recovery
+
+**Database (Neon).** Neon keeps continuous WAL history and supports point-in-time restore from the Neon console (Storage → the `vip-motors-db` project → Restore). For an independent copy:
+
+```bash
+pg_dump "$DATABASE_URL_UNPOOLED" --format=custom --no-owner --file=vip-motors-$(date +%F).dump
+# restore into an empty database
+pg_restore --clean --if-exists --no-owner --dbname="$DATABASE_URL_UNPOOLED" vip-motors-YYYY-MM-DD.dump
+```
+
+Take a dump before any structural change and keep at least 30 daily copies off-Vercel.
+
+**Documents (Vercel Blob).** The store is private; list and copy objects with the Vercel CLI (`vercel blob list`) or by streaming each `/api/documents/:id/file?download=1` through an authenticated script. Because `documents.storage_path` holds the authoritative list of paths, a database dump plus the blob objects fully reconstructs the application. Keep the blob backup in step with the database dump: restore the database first, then the objects.
+
+**Recovery order:** restore PostgreSQL → restore blob objects → verify a document preview/download for a sample vehicle.
+
+## Operations
+
+- First deployment: open the production URL, which redirects to `/setup`, and create the administrator account.
+- Administrators add staff from **Users** and issue 60-minute, single-use password reset links.
+- Deploys happen automatically from `main`; preview deployments use the same Neon database and Blob store, so treat preview data as real data.

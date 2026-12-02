@@ -1,0 +1,182 @@
+import { STATE_CODES, TITLE_SOURCE_VALUES, TITLE_STATUS_VALUES } from "./constants";
+
+export type VehicleValues = {
+  vin: string;
+  year: string;
+  make: string;
+  model: string;
+  customer_name: string;
+  customer_phone: string | null;
+  customer_email: string | null;
+  state: string;
+  date_added: string;
+  purchase_date: string | null;
+  sale_date: string | null;
+  title_number: string | null;
+  title_source: string | null;
+  status: string;
+  date_title_received: string | null;
+  date_submitted: string | null;
+  date_issued: string | null;
+  notes: string | null;
+};
+
+type ValidationResult =
+  | { ok: true; values: VehicleValues }
+  | { ok: false; errors: Record<string, string> };
+
+const VIN_STANDARD = /^[A-HJ-NPR-Z0-9]{17}$/;
+const VIN_LOOSE = /^[A-Z0-9]{4,17}$/;
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+function text(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function optionalText(value: unknown): string | null {
+  const result = text(value);
+  return result.length > 0 ? result : null;
+}
+
+function optionalDate(value: unknown, field: string, errors: Record<string, string>): string | null {
+  const raw = text(value);
+  if (!raw) return null;
+  if (!DATE.test(raw) || Number.isNaN(Date.parse(`${raw}T00:00:00Z`))) {
+    errors[field] = "Enter a valid date (YYYY-MM-DD).";
+    return null;
+  }
+  return raw;
+}
+
+export function normalizeVin(value: string): string {
+  return value.toUpperCase().replace(/[\s-]/g, "");
+}
+
+/**
+ * Standard VINs are exactly 17 characters and exclude I, O and Q.
+ * Historical or unusual vehicles may carry shorter identifiers, but the
+ * caller must explicitly confirm them with the nonstandardVin flag.
+ */
+export function validateVin(raw: string, allowNonstandard: boolean): string | null {
+  const vin = normalizeVin(raw);
+  if (!vin) return "VIN is required.";
+  if (VIN_STANDARD.test(vin)) return null;
+  if (vin.length === 17) {
+    if (/[IOQ]/.test(vin)) return "A 17-character VIN cannot contain the letters I, O or Q.";
+    return "VIN must be 17 characters using letters and numbers.";
+  }
+  if (!allowNonstandard) {
+    return "VIN must be 17 characters. For a historical or non-standard vehicle, confirm the non-standard VIN checkbox.";
+  }
+  if (!VIN_LOOSE.test(vin)) {
+    return "Non-standard VIN must be 4–17 letters and numbers.";
+  }
+  return null;
+}
+
+export function validateVehicle(body: Record<string, unknown>): ValidationResult {
+  const errors: Record<string, string> = {};
+
+  const rawVin = text(body.vin);
+  const allowNonstandard = body.nonstandardVin === true || body.nonstandardVin === "true";
+  const vinProblem = validateVin(rawVin, allowNonstandard);
+  if (vinProblem) errors.vin = vinProblem;
+
+  const yearNumber = Number(text(body.year));
+  if (!text(body.year)) errors.year = "Year is required.";
+  else if (!Number.isInteger(yearNumber) || yearNumber < 1885 || yearNumber > 2100) {
+    errors.year = "Year must be a whole number between 1885 and 2100.";
+  }
+
+  const make = text(body.make);
+  if (!make) errors.make = "Make is required.";
+  else if (make.length > 80) errors.make = "Make must be 80 characters or fewer.";
+
+  const model = text(body.model);
+  if (!model) errors.model = "Model is required.";
+  else if (model.length > 80) errors.model = "Model must be 80 characters or fewer.";
+
+  const customerName = text(body.customer_name);
+  if (!customerName) errors.customer_name = "Customer name is required.";
+  else if (customerName.length > 200) errors.customer_name = "Customer name must be 200 characters or fewer.";
+
+  const email = optionalText(body.customer_email);
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    errors.customer_email = "Enter a valid email address.";
+  }
+  if (email && email.length > 200) errors.customer_email = "Email must be 200 characters or fewer.";
+
+  const phone = optionalText(body.customer_phone);
+  if (phone && phone.length > 40) errors.customer_phone = "Phone must be 40 characters or fewer.";
+  if (phone && (phone.match(/\d/g) ?? []).length < 7) {
+    errors.customer_phone = "Enter a phone number with at least 7 digits.";
+  }
+
+  const state = text(body.state).toUpperCase();
+  if (!state) errors.state = "State is required.";
+  else if (!STATE_CODES.includes(state as (typeof STATE_CODES)[number])) {
+    errors.state = "Select a valid US state.";
+  }
+
+  const status = text(body.status) || "awaiting_title";
+  if (!TITLE_STATUS_VALUES.includes(status as (typeof TITLE_STATUS_VALUES)[number])) {
+    errors.status = "Select a valid title status.";
+  }
+
+  const titleSource = optionalText(body.title_source);
+  if (titleSource && !TITLE_SOURCE_VALUES.includes(titleSource as (typeof TITLE_SOURCE_VALUES)[number])) {
+    errors.title_source = "Select a valid title source.";
+  }
+
+  const dateAdded = optionalDate(body.date_added, "date_added", errors) ?? new Date().toISOString().slice(0, 10);
+  const purchaseDate = optionalDate(body.purchase_date, "purchase_date", errors);
+  const saleDate = optionalDate(body.sale_date, "sale_date", errors);
+  const dateTitleReceived = optionalDate(body.date_title_received, "date_title_received", errors);
+  const dateSubmitted = optionalDate(body.date_submitted, "date_submitted", errors);
+  const dateIssued = optionalDate(body.date_issued, "date_issued", errors);
+
+  if (purchaseDate && saleDate && saleDate < purchaseDate) {
+    errors.sale_date = "Sale date cannot be before the purchase date.";
+  }
+
+  const titleNumber = optionalText(body.title_number);
+  if (titleNumber && titleNumber.length > 60) errors.title_number = "Title number must be 60 characters or fewer.";
+
+  const notes = optionalText(body.notes);
+  if (notes && notes.length > 5000) errors.notes = "Notes must be 5000 characters or fewer.";
+
+  if (Object.keys(errors).length > 0) return { ok: false, errors };
+
+  return {
+    ok: true,
+    values: {
+      vin: normalizeVin(rawVin),
+      year: String(yearNumber),
+      make,
+      model,
+      customer_name: customerName,
+      customer_phone: phone,
+      customer_email: email,
+      state,
+      date_added: dateAdded,
+      purchase_date: purchaseDate,
+      sale_date: saleDate,
+      title_number: titleNumber,
+      title_source: titleSource,
+      status,
+      date_title_received: dateTitleReceived,
+      date_submitted: dateSubmitted,
+      date_issued: dateIssued,
+      notes,
+    },
+  };
+}
+
+export function validateCategory(value: unknown, allowed: readonly string[]): string | null {
+  const category = text(value);
+  return allowed.includes(category) ? category : null;
+}
+
+export function isUuid(value: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+}
