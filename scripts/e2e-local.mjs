@@ -4,6 +4,9 @@
  * Exercises auth, vehicles, filters, status history, users and document authorization.
  */
 const BASE = process.env.E2E_BASE_URL || "http://127.0.0.1:3000";
+const ADMIN_EMAIL = process.env.E2E_ADMIN_EMAIL || "admin@vipmotors.test";
+const ADMIN_PASSWORD = process.env.E2E_ADMIN_PASSWORD || "VipMotors2026";
+const SKIP_SETUP = process.env.E2E_SKIP_SETUP === "1";
 let cookie = "";
 let pass = 0;
 let fail = 0;
@@ -45,23 +48,36 @@ async function req(path, { method = "GET", body, useCookie = true } = {}) {
   return { status: res.status, json, text, location: res.headers.get("location") };
 }
 
-let res = await req("/setup", { useCookie: false });
-ok("setup page available before any account", res.status === 200 && res.text.includes("Create Administrator"), `status ${res.status}`);
+let res;
 
-res = await req("/vehicles", { useCookie: false });
-ok("unauthenticated page redirects to login", res.status === 307 && (res.location ?? "").includes("/login"), `${res.status} ${res.location}`);
+if (!SKIP_SETUP) {
+  res = await req("/setup", { useCookie: false });
+  ok("setup page available before any account", res.status === 200 && res.text.includes("Create Administrator"), `status ${res.status}`);
 
-res = await req("/api/vehicles", { useCookie: false });
-ok("unauthenticated API returns 401", res.status === 401, `status ${res.status}`);
+  res = await req("/vehicles", { useCookie: false });
+  ok("unauthenticated page redirects to login", res.status === 307 && (res.location ?? "").includes("/login"), `${res.status} ${res.location}`);
 
-res = await req("/api/setup", { method: "POST", body: { name: "Test Admin", email: "admin@vipmotors.test", password: "short" } });
-ok("weak setup password rejected", res.status === 400, `status ${res.status}`);
+  res = await req("/api/vehicles", { useCookie: false });
+  ok("unauthenticated API returns 401", res.status === 401, `status ${res.status}`);
 
-res = await req("/api/setup", { method: "POST", body: { name: "Tyler Perry", email: "admin@vipmotors.test", password: "VipMotors2026" } });
-ok("administrator created through setup", res.status === 200 && cookie.startsWith("vip_session="), `status ${res.status}`);
+  res = await req("/api/setup", { method: "POST", body: { name: "Test Admin", email: ADMIN_EMAIL, password: "short" } });
+  ok("weak setup password rejected", res.status === 400, `status ${res.status}`);
 
-res = await req("/api/setup", { method: "POST", body: { name: "Second", email: "second@vipmotors.test", password: "VipMotors2026" } });
-ok("setup is closed once an account exists", res.status === 403, `status ${res.status}`);
+  res = await req("/api/setup", { method: "POST", body: { name: "Tyler Perry", email: ADMIN_EMAIL, password: ADMIN_PASSWORD } });
+  ok("administrator created through setup", res.status === 200 && cookie.startsWith("vip_session="), `status ${res.status}`);
+
+  res = await req("/api/setup", { method: "POST", body: { name: "Second", email: "second@vipmotors.test", password: "VipMotors2026" } });
+  ok("setup is closed once an account exists", res.status === 403, `status ${res.status}`);
+} else {
+  res = await req("/vehicles", { useCookie: false });
+  ok("unauthenticated page redirects to login", res.status === 307 && (res.location ?? "").includes("/login"), `${res.status} ${res.location}`);
+  res = await req("/api/vehicles", { useCookie: false });
+  ok("unauthenticated API returns 401", res.status === 401, `status ${res.status}`);
+  res = await req("/api/setup", { method: "POST", body: { name: "Intruder", email: "intruder@example.com", password: "Intruder1234" } });
+  ok("setup rejects an unauthorized email", res.status === 403, `status ${res.status}`);
+  res = await req("/api/auth/login", { method: "POST", body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD } });
+  ok("administrator can sign in", res.status === 200, `status ${res.status}`);
+}
 
 const baseVehicle = {
   vin: "1HGCM82633A000001",
@@ -174,10 +190,10 @@ cookie = "";
 res = await req("/api/vehicles");
 ok("API blocked after logout", res.status === 401, `status ${res.status}`);
 
-res = await req("/api/auth/login", { method: "POST", body: { email: "admin@vipmotors.test", password: "WrongPassword1" } });
+res = await req("/api/auth/login", { method: "POST", body: { email: ADMIN_EMAIL, password: "WrongPassword1" } });
 ok("invalid credentials rejected", res.status === 401, `status ${res.status}`);
 
-res = await req("/api/auth/login", { method: "POST", body: { email: "admin@vipmotors.test", password: "VipMotors2026" } });
+res = await req("/api/auth/login", { method: "POST", body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD } });
 ok("valid login succeeds", res.status === 200 && cookie.startsWith("vip_session="), `status ${res.status}`);
 
 res = await req("/api/vehicles");
