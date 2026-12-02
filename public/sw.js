@@ -10,6 +10,7 @@ const OFFLINE_URL = "/offline.html";
 const PRECACHE = [
   OFFLINE_URL,
   "/manifest.webmanifest",
+  "/favicon.ico",
   "/vip-motors-logo.webp",
   "/icons/icon-192.png",
   "/icons/icon-512.png",
@@ -52,6 +53,7 @@ self.addEventListener("fetch", (event) => {
   const isStatic =
     url.pathname.startsWith("/_next/static/") ||
     url.pathname.startsWith("/icons/") ||
+    url.pathname === "/favicon.ico" ||
     url.pathname === "/vip-motors-logo.webp" ||
     url.pathname === "/manifest.webmanifest";
 
