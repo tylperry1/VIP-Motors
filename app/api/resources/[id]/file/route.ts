@@ -25,10 +25,22 @@ export async function GET(request: Request, { params }: Params) {
     }
 
     const download = new URL(request.url).searchParams.get("download") === "1";
-    const stored = await openResourceObject(resource.storage_path).catch(() => null);
+    const stored = await openResourceObject(resource.storage_path).catch((error: unknown) => {
+      console.error("[resources] storage read failed", resource.storage_path, error);
+      return null;
+    });
     if (!stored) {
       console.error("[resources] missing object", resource.storage_path);
-      return new Response("File unavailable", { status: 404 });
+      return new Response(
+        "This document's stored file is missing from private storage. An administrator can restore it by re-running the resource import.",
+        {
+          status: 404,
+          headers: {
+            "Content-Type": "text/plain; charset=utf-8",
+            "Cache-Control": "private, no-store, max-age=0",
+          },
+        },
+      );
     }
 
     if (download) await incrementResourceDownload(resource.id);

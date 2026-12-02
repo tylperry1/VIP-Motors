@@ -1,6 +1,6 @@
 import { head } from "@vercel/blob";
 import { query } from "@/lib/db";
-import { hasBlobStorage } from "@/lib/resource-storage";
+import { RESOURCE_PREFIX, hasBlobStorage } from "@/lib/resource-storage";
 
 export type ProbeStatus = "ok" | "degraded" | "unavailable" | "not_configured";
 
@@ -70,25 +70,55 @@ async function probeStorage(): Promise<Probe> {
   }
 
   const result = await timed(async () => {
+    // Prefer a real stored document: a reachable store proves nothing if the
+    // object a resource points at is gone.
+    const rows = await query<{ storage_path: string | null }>(
+      "SELECT storage_path FROM resources WHERE storage_path IS NOT NULL ORDER BY created_at DESC LIMIT 1",
+    );
+    const sample = rows[0]?.storage_path ?? `${RESOURCE_PREFIX}/.health-probe`;
+
     try {
-      await head("vip-motors/resources/.health-probe", { token: process.env.BLOB_READ_WRITE_TOKEN });
-      return "found";
+      await head(sample, { token: process.env.BLOB_READ_WRITE_TOKEN });
+      return { reachable: true, missing: false, hasSample: Boolean(rows[0]) };
     } catch (error) {
       const message = error instanceof Error ? error.message.toLowerCase() : "";
-      // A not-found answer still proves the store is reachable.
-      if (message.includes("not found") || message.includes("404") || message.includes("blobnotfound")) {
-        return "reachable";
-      }
+      // "The requested blob does not exist" still proves the store answered.
+      const missing =
+        message.includes("does not exist") ||
+        message.includes("not found") ||
+        message.includes("404") ||
+        message.includes("blobnotfound");
+      if (missing) return { reachable: true, missing: Boolean(rows[0]), hasSample: Boolean(rows[0]) };
       throw error;
     }
   });
 
+  if (!result.value) {
+    return {
+      key: "storage",
+      label: "Document storage",
+      status: "unavailable",
+      latencyMs: result.latencyMs,
+      message: result.error ?? "The document store did not answer.",
+    };
+  }
+
+  if (result.value.missing) {
+    return {
+      key: "storage",
+      label: "Document storage",
+      status: "degraded",
+      latencyMs: result.latencyMs,
+      message: "The Blob store answered, but the most recently stored document is missing. Run the resource import to restore it.",
+    };
+  }
+
   return {
     key: "storage",
     label: "Document storage",
-    status: result.value ? "ok" : "unavailable",
+    status: "ok",
     latencyMs: result.latencyMs,
-    message: result.value ? "Private Blob store reachable." : result.error ?? "The document store did not answer.",
+    message: result.value.hasSample ? "Private Blob store reachable; stored documents verified." : "Private Blob store reachable.",
   };
 }
 

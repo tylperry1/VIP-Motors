@@ -32,10 +32,22 @@ export async function GET(request: Request, { params }: Params) {
     if (!document) return new Response("Not found", { status: 404 });
 
     const download = new URL(request.url).searchParams.get("download") === "1";
-    const blob = await readStoredDocument(document.storage_path).catch(() => null);
+    const blob = await readStoredDocument(document.storage_path).catch((error: unknown) => {
+      console.error("[documents] storage read failed", document.storage_path, error);
+      return null;
+    });
     if (!blob || blob.statusCode !== 200) {
       console.error("[documents] missing blob", document.storage_path);
-      return new Response("File unavailable", { status: 404 });
+      return new Response(
+        "This document's stored file is missing from private storage. Re-upload it to restore the record.",
+        {
+          status: 404,
+          headers: {
+            "Content-Type": "text/plain; charset=utf-8",
+            "Cache-Control": "private, no-store, max-age=0",
+          },
+        },
+      );
     }
 
     return new Response(blob.stream, {
