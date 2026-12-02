@@ -34,7 +34,7 @@
   }
 
   .btn-primary {
-    @apply inline-flex items-center justify-center gap-2 rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-brand-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-300 disabled:cursor-not-allowed disabled:opacity-60;
+    @apply inline-flex items-center justify-center gap-2 rounded-lg border border-brand-600 bg-gradient-to-b from-brand-400 to-brand-600 px-4 py-2.5 text-sm font-semibold text-[#1b160c] shadow-sm transition-colors hover:from-brand-300 hover:to-brand-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-300 disabled:cursor-not-allowed disabled:opacity-60;
   }
 
   .btn-secondary {
@@ -54,11 +54,11 @@
   }
 
   .nav-link {
-    @apply flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium text-slate-300 transition-colors hover:bg-white/10 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-white/40;
+    @apply flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium text-[#b4ada0] transition-colors hover:bg-white/[0.04] hover:text-[#f0ebe1] focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/50;
   }
 
   .nav-link-active {
-    @apply bg-white/10 text-white;
+    @apply border border-brand-400/25 bg-brand-400/[0.14] text-[#f7f3ea];
   }
 }
 

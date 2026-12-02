@@ -1,15 +1,16 @@
 /* VIP Motors Title Tracker service worker.
  *
- * Only the offline fallback and static branding assets are cached. Pages that
- * render customer data, API responses, authentication tokens and private title
- * documents are always fetched from the network so nothing sensitive is
- * written to cache storage.
+ * Only the offline fallback, the logo and static branding assets are cached.
+ * Pages that render customer data, API responses, authentication tokens and
+ * private title documents are always fetched from the network so nothing
+ * sensitive is written to cache storage.
  */
-const CACHE = "vip-motors-static-v1";
+const CACHE = "vip-motors-static-v2";
 const OFFLINE_URL = "/offline.html";
 const PRECACHE = [
   OFFLINE_URL,
   "/manifest.webmanifest",
+  "/vip-motors-logo.webp",
   "/icons/icon-192.png",
   "/icons/icon-512.png",
   "/icons/apple-touch-icon.png"
@@ -51,6 +52,7 @@ self.addEventListener("fetch", (event) => {
   const isStatic =
     url.pathname.startsWith("/_next/static/") ||
     url.pathname.startsWith("/icons/") ||
+    url.pathname === "/vip-motors-logo.webp" ||
     url.pathname === "/manifest.webmanifest";
 
   if (!isStatic) return;
