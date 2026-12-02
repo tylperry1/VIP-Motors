@@ -359,7 +359,7 @@ export function SecurityPanel({ initial, enforced }: { initial: SecurityStatus; 
             </ol>
             <div className="flex flex-col gap-5 sm:flex-row sm:items-start">
               <div
-                className="h-[220px] w-[220px] shrink-0 rounded-lg border border-slate-200 bg-white p-2 [&>svg]:h-full [&>svg]:w-full"
+                className="h-44 w-44 shrink-0 rounded-lg border border-slate-200 bg-white p-2 [&>svg]:h-full [&>svg]:w-full sm:h-[220px] sm:w-[220px]"
                 // SVG is generated server-side from the otpauth URL; no user HTML is injected.
                 dangerouslySetInnerHTML={{ __html: qrSvg }}
               />

@@ -79,7 +79,7 @@ export function AppShell({ user, children }: { user: ShellUser; children: React.
   }
 
   const sidebar = (
-    <div className="flex h-full flex-col bg-navy-800">
+    <div className="flex h-full flex-col bg-navy-800 pb-[env(safe-area-inset-bottom)]">
       <div className="border-b border-white/10 px-4 py-5">
         <Link href="/vehicles" className="block">
           <Logo />
@@ -125,11 +125,11 @@ export function AppShell({ user, children }: { user: ShellUser; children: React.
             className="absolute inset-0 bg-slate-900/50"
             onClick={() => setMobileOpen(false)}
           />
-          <div className="relative h-full w-72 max-w-[85%] shadow-2xl">
+          <div className="relative h-full w-72 max-w-[85%] overflow-y-auto overscroll-contain shadow-2xl">
             <button
               type="button"
               aria-label="Close navigation"
-              className="absolute right-3 top-4 z-10 rounded-md p-2 text-white/70 hover:bg-white/10 hover:text-white"
+              className="absolute right-3 top-[calc(1rem+env(safe-area-inset-top))] z-10 rounded-md p-2 text-white/70 hover:bg-white/10 hover:text-white"
               onClick={() => setMobileOpen(false)}
             >
               <XIcon className="h-5 w-5" />
@@ -140,7 +140,7 @@ export function AppShell({ user, children }: { user: ShellUser; children: React.
       ) : null}
 
       <div className="lg:pl-[248px]">
-        <header className="sticky top-0 z-20 flex h-16 items-center justify-between border-b border-slate-200 bg-white px-4 sm:px-6 lg:px-8">
+        <header className="sticky top-0 z-20 flex min-h-16 items-center justify-between gap-2 border-b border-slate-200 bg-white px-4 pt-[env(safe-area-inset-top)] sm:px-6 lg:px-8">
           <div className="flex items-center gap-3">
             <button
               type="button"
@@ -200,7 +200,9 @@ export function AppShell({ user, children }: { user: ShellUser; children: React.
           </div>
         </header>
 
-        <main className="px-4 py-6 sm:px-6 lg:px-8 lg:py-8">{children}</main>
+        <main className="px-4 pb-[calc(1.5rem+env(safe-area-inset-bottom))] pt-6 sm:px-6 lg:px-8 lg:pb-[calc(2rem+env(safe-area-inset-bottom))] lg:pt-8">
+          {children}
+        </main>
       </div>
     </div>
   );

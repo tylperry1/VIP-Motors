@@ -141,14 +141,14 @@ export function ResourceDetail({ id, role }: { id: string; role: UserRole }) {
               <iframe
                 title={resource.original_filename}
                 src={`/api/resources/${resource.id}/file`}
-                className="h-[70vh] w-full bg-slate-100"
+                className="h-[60dvh] w-full bg-slate-100 sm:h-[70vh]"
               />
             ) : (
               // eslint-disable-next-line @next/next/no-img-element
               <img
                 src={`/api/resources/${resource.id}/file`}
                 alt={resource.original_filename}
-                className="max-h-[70vh] w-full bg-slate-100 object-contain"
+                className="max-h-[60dvh] w-full bg-slate-100 object-contain sm:max-h-[70vh]"
               />
             )
           ) : (

@@ -14,6 +14,12 @@
   ::selection {
     @apply bg-brand-100 text-brand-700;
   }
+
+  /* Removes the double-tap zoom delay on controls; pinch zoom still works. */
+  button,
+  [role="button"] {
+    touch-action: manipulation;
+  }
 }
 
 @layer components {
@@ -59,6 +65,25 @@
 
   .nav-link-active {
     @apply border border-brand-400/25 bg-brand-400/[0.14] text-[#f7f3ea];
+  }
+
+  /* iOS Safari zooms the page when a focused field is smaller than 16px, and
+     the zoom survives blur, so keep mobile fields at 16px. */
+  @media (max-width: 639px) {
+    .input,
+    select,
+    textarea,
+    input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="hidden"]) {
+      font-size: 16px !important;
+    }
+  }
+
+  /* Touch screens need a bigger hit area than the 32px desktop control. */
+  @media (pointer: coarse) {
+    .icon-button {
+      height: 2.5rem;
+      width: 2.5rem;
+    }
   }
 }
 

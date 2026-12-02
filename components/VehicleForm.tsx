@@ -269,6 +269,9 @@ export function VehicleForm({ mode, vehicleId, locations, initialValues }: Props
                 placeholder="Enter 17-digit VIN"
                 maxLength={40}
                 autoComplete="off"
+                autoCapitalize="characters"
+                autoCorrect="off"
+                spellCheck={false}
                 aria-invalid={Boolean(errors.vin)}
                 aria-describedby="vin-status"
               />

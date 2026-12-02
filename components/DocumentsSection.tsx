@@ -255,7 +255,7 @@ export function DocumentsSection({ vehicleId, documents }: Props) {
             role="dialog"
             aria-modal="true"
             aria-labelledby="upload-title"
-            className="relative flex max-h-full w-full max-w-lg flex-col overflow-y-auto rounded-xl border border-slate-200 bg-white p-6 shadow-xl"
+            className="relative flex max-h-[calc(100dvh-3rem)] w-full max-w-lg flex-col overflow-y-auto rounded-xl border border-slate-200 bg-white p-6 shadow-xl"
           >
             <div className="flex items-start justify-between">
               <div>
@@ -385,7 +385,7 @@ export function DocumentsSection({ vehicleId, documents }: Props) {
             role="dialog"
             aria-modal="true"
             aria-labelledby="preview-title"
-            className="relative flex max-h-full w-full max-w-4xl flex-col overflow-hidden rounded-xl bg-white shadow-xl"
+            className="relative flex max-h-[calc(100dvh-1.5rem)] w-full max-w-4xl flex-col overflow-hidden rounded-xl bg-white shadow-xl"
           >
             <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
               <div className="min-w-0">
@@ -412,7 +412,7 @@ export function DocumentsSection({ vehicleId, documents }: Props) {
                 <iframe
                   title={preview.original_filename}
                   src={`/api/documents/${preview.id}/file`}
-                  className="h-[70vh] w-full rounded-md border border-slate-200 bg-white"
+                  className="h-[60dvh] w-full rounded-md border border-slate-200 bg-white sm:h-[70vh]"
                 />
               ) : previewIsImage && preview.mime_type !== "image/heic" && preview.mime_type !== "image/heif" ? (
                 // eslint-disable-next-line @next/next/no-img-element

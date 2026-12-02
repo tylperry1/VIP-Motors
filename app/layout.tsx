@@ -15,7 +15,9 @@ export const metadata: Metadata = {
   appleWebApp: {
     capable: true,
     title: "VIP Title Tracker",
-    statusBarStyle: "black-translucent",
+    // "default" keeps the status bar readable above the white app header;
+    // black-translucent would put white clock text on a white header.
+    statusBarStyle: "default",
   },
   icons: {
     icon: [

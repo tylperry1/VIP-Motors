@@ -180,7 +180,7 @@ export function VehicleTable({ initialData, initialFilters, locations }: Props) 
             className="input pl-9"
           />
         </div>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4">
           <select
             value={location}
             onChange={(event) => setLocation(event.target.value)}
@@ -242,7 +242,95 @@ export function VehicleTable({ initialData, initialFilters, locations }: Props) 
         </div>
       ) : null}
 
-      <div className={`overflow-x-auto transition-opacity ${loading ? "opacity-60" : "opacity-100"}`}>
+      <div className={`transition-opacity ${loading ? "opacity-60" : "opacity-100"}`}>
+        {/* Phones get one card per vehicle; the 11-column table only fits with horizontal scrolling. */}
+        <div className="divide-y divide-slate-100 md:hidden">
+          {data.vehicles.map((vehicle) => (
+            <div key={vehicle.id} className="px-4 py-4">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <Link
+                    href={`/vehicles/${vehicle.id}`}
+                    className="block truncate text-sm font-semibold text-slate-900 hover:text-brand-600"
+                  >
+                    {vehicle.year} {vehicle.make} {vehicle.model}
+                  </Link>
+                  <p className="mt-0.5 truncate font-mono text-[11px] text-slate-500">{vehicle.vin}</p>
+                </div>
+                <div className="flex shrink-0 items-center gap-0.5">
+                  <Link
+                    href={`/vehicles/${vehicle.id}`}
+                    className="icon-button h-9 w-9"
+                    aria-label={`View ${vehicle.year} ${vehicle.make} ${vehicle.model}`}
+                    title="View"
+                  >
+                    <EyeIcon className="h-4 w-4" />
+                  </Link>
+                  <Link
+                    href={`/vehicles/${vehicle.id}/edit`}
+                    className="icon-button h-9 w-9"
+                    aria-label={`Edit ${vehicle.year} ${vehicle.make} ${vehicle.model}`}
+                    title="Edit"
+                  >
+                    <PencilIcon className="h-4 w-4" />
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => setPendingDelete(vehicle)}
+                    className="icon-button h-9 w-9 hover:bg-red-50 hover:text-red-600"
+                    aria-label={`Delete ${vehicle.year} ${vehicle.make} ${vehicle.model}`}
+                    title="Delete"
+                  >
+                    <TrashIcon className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+
+              <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 text-xs">
+                <div className="min-w-0">
+                  <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Customer</dt>
+                  <dd className="truncate text-slate-700">{vehicle.customer_name ?? "—"}</dd>
+                </div>
+                <div className="min-w-0">
+                  <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Location</dt>
+                  <dd className="truncate text-slate-700">{vehicle.location_name}</dd>
+                </div>
+                <div>
+                  <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Added</dt>
+                  <dd className="text-slate-700">{formatDate(vehicle.date_added)}</dd>
+                </div>
+                <div>
+                  <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">State</dt>
+                  <dd className="text-slate-700">{vehicle.state}</dd>
+                </div>
+              </dl>
+
+              <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                <StatusBadge status={vehicle.status} />
+                <SaleStatusBadge value={vehicle.sale_status} />
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {data.vehicles.length === 0 ? (
+          <div className="px-4 py-16 text-center">
+            <p className="text-sm font-medium text-slate-700">
+              {hasFilters ? "No vehicles match your filters." : "No vehicles yet."}
+            </p>
+            <p className="mt-1 text-sm text-slate-500">
+              {hasFilters
+                ? "Try a different search or clear the filters."
+                : "Add your first title record to get started."}
+            </p>
+            {!hasFilters ? (
+              <Link href="/vehicles/new" className="btn-primary mt-4">
+                Add Vehicle
+              </Link>
+            ) : null}
+          </div>
+        ) : (
+        <div className="hidden overflow-x-auto md:block">
         <table className="w-full min-w-[1080px] table-fixed border-collapse text-left text-[13px]">
           <colgroup>
             <col className="w-[14%]" />
@@ -336,27 +424,10 @@ export function VehicleTable({ initialData, initialFilters, locations }: Props) 
                 </td>
               </tr>
             ))}
-            {data.vehicles.length === 0 ? (
-              <tr>
-                <td colSpan={11} className="px-4 py-16 text-center">
-                  <p className="text-sm font-medium text-slate-700">
-                    {hasFilters ? "No vehicles match your filters." : "No vehicles yet."}
-                  </p>
-                  <p className="mt-1 text-sm text-slate-500">
-                    {hasFilters
-                      ? "Try a different search or clear the filters."
-                      : "Add your first title record to get started."}
-                  </p>
-                  {!hasFilters ? (
-                    <Link href="/vehicles/new" className="btn-primary mt-4">
-                      Add Vehicle
-                    </Link>
-                  ) : null}
-                </td>
-              </tr>
-            ) : null}
           </tbody>
         </table>
+        </div>
+        )}
       </div>
 
       <div className="flex flex-col gap-3 border-t border-slate-200 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">

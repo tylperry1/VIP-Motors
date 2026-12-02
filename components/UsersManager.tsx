@@ -110,7 +110,7 @@ export function UsersManager({
               <p className="mt-1 text-xs text-amber-800">
                 Share this link with the user. It expires in 60 minutes and can be used once.
               </p>
-              <code className="mt-2 block truncate rounded bg-white px-2 py-1.5 text-xs text-slate-700">
+              <code className="mt-2 block break-all rounded bg-white px-2 py-1.5 text-xs text-slate-700">
                 {resetLink.url}
               </code>
             </div>
@@ -134,13 +134,13 @@ export function UsersManager({
         </div>
 
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[720px] text-left text-sm">
+          <table className="w-full min-w-[560px] text-left text-sm sm:min-w-[720px]">
             <thead>
               <tr className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
                 <th className="px-5 py-3 font-semibold">Name</th>
                 <th className="px-5 py-3 font-semibold">Email</th>
                 <th className="px-5 py-3 font-semibold">Role</th>
-                <th className="px-5 py-3 font-semibold">Created</th>
+                <th className="hidden px-5 py-3 font-semibold sm:table-cell">Created</th>
                 <th className="px-5 py-3 text-right font-semibold">Password</th>
               </tr>
             </thead>
@@ -161,7 +161,7 @@ export function UsersManager({
                       {roleLabel(user.role)}
                     </span>
                   </td>
-                  <td className="px-5 py-3.5 text-slate-600">{formatDateTime(user.created_at)}</td>
+                  <td className="hidden px-5 py-3.5 text-slate-600 sm:table-cell">{formatDateTime(user.created_at)}</td>
                   <td className="px-5 py-3.5 text-right">
                     <button
                       type="button"
@@ -191,7 +191,7 @@ export function UsersManager({
             role="dialog"
             aria-modal="true"
             aria-labelledby="add-user-title"
-            className="relative w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl"
+            className="relative max-h-[calc(100dvh-3rem)] w-full max-w-md overflow-y-auto rounded-xl border border-slate-200 bg-white p-6 shadow-xl"
           >
             <div className="flex items-start justify-between">
               <div>

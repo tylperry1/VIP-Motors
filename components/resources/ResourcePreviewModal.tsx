@@ -29,7 +29,7 @@ export function ResourcePreviewModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="resource-preview-title"
-        className="relative flex max-h-full w-full max-w-4xl flex-col overflow-hidden rounded-xl bg-white shadow-xl"
+        className="relative flex max-h-[calc(100dvh-1.5rem)] w-full max-w-4xl flex-col overflow-hidden rounded-xl bg-white shadow-xl"
       >
         <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
           <div className="min-w-0">
@@ -57,7 +57,7 @@ export function ResourcePreviewModal({
             <iframe
               title={resource.original_filename}
               src={`/api/resources/${resource.id}/file`}
-              className="h-[70vh] w-full rounded-md border border-slate-200 bg-white"
+              className="h-[60dvh] w-full rounded-md border border-slate-200 bg-white sm:h-[70vh]"
             />
           ) : previewable ? (
             // eslint-disable-next-line @next/next/no-img-element
