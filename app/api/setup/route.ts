@@ -17,6 +17,19 @@ export async function POST(request: Request) {
       throw new ApiError(403, "Setup has already been completed. Please sign in.");
     }
 
+    // First-run setup is limited to one authorized address so a public
+    // deployment URL cannot be claimed by an unknown visitor.
+    const authorizedEmail = process.env.INITIAL_ADMIN_EMAIL?.trim().toLowerCase();
+    if (!authorizedEmail) {
+      throw new ApiError(
+        503,
+        "Administrator setup is not configured for this deployment. Set INITIAL_ADMIN_EMAIL and redeploy.",
+      );
+    }
+    if (email !== authorizedEmail) {
+      throw new ApiError(403, "This email address is not authorized to create the administrator account.");
+    }
+
     const fields: Record<string, string> = {};
     if (!name) fields.name = "Name is required.";
     else if (name.length > 120) fields.name = "Name must be 120 characters or fewer.";

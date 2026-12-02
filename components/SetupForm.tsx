@@ -45,7 +45,7 @@ export function SetupForm() {
     <div>
       <h1 className="text-[28px] font-bold tracking-tight text-slate-900">Create Administrator</h1>
       <p className="mt-1 text-sm text-slate-500">
-        This one-time setup is available only until the first account exists.
+        Use the email address authorized for this deployment. Setup closes once the account exists.
       </p>
 
       {error ? (
