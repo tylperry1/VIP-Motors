@@ -2,14 +2,24 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { ChevronLeftIcon } from "@/components/Icons";
 import { VehicleForm } from "@/components/VehicleForm";
+import { getCustomer } from "@/lib/customers";
 import { listLocations } from "@/lib/locations";
+import { isUuid } from "@/lib/validation";
 
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = { title: "New Title" };
 
-export default async function NewVehiclePage() {
-  const locations = await listLocations();
+export default async function NewVehiclePage({
+  searchParams,
+}: {
+  searchParams: Promise<{ customer_id?: string }>;
+}) {
+  const params = await searchParams;
+  const [locations, customer] = await Promise.all([
+    listLocations(),
+    params.customer_id && isUuid(params.customer_id) ? getCustomer(params.customer_id) : Promise.resolve(null),
+  ]);
 
   return (
     <div className="mx-auto max-w-6xl">
@@ -28,6 +38,17 @@ export default async function NewVehiclePage() {
           location_name: location.location_name,
           active: location.active,
         }))}
+        initialValues={
+          customer
+            ? {
+                customer_id: customer.id,
+                customer_name: `${customer.first_name} ${customer.last_name}`.trim(),
+                customer_phone: customer.phone ?? "",
+                customer_email: customer.email ?? "",
+                state: customer.state ?? "",
+              }
+            : undefined
+        }
       />
     </div>
   );

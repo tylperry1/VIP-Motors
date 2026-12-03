@@ -7,8 +7,34 @@ function tokenOption() {
   return { token: TOKEN };
 }
 
+function isMissingBlob(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const candidate = error as { status?: number; code?: string };
+  return candidate.status === 404 || candidate.code === "not_found";
+}
+
 export async function deleteStoredDocument(pathname: string): Promise<void> {
-  await del(pathname, tokenOption());
+  try {
+    await del(pathname, tokenOption());
+  } catch (error) {
+    // Retrying a multi-file delete must not fail on files removed before the
+    // first attempt stopped.
+    if (isMissingBlob(error)) return;
+    throw error;
+  }
+}
+
+/** Delete every blob, returning the paths that could not be removed. */
+export async function deleteStoredDocuments(pathnames: string[]): Promise<string[]> {
+  const failed: string[] = [];
+  for (const pathname of pathnames) {
+    try {
+      await deleteStoredDocument(pathname);
+    } catch {
+      failed.push(pathname);
+    }
+  }
+  return failed;
 }
 
 export async function statStoredDocument(pathname: string) {

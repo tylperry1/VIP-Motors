@@ -10,6 +10,11 @@ import {
   US_STATES,
 } from "@/lib/constants";
 import { AlertIcon } from "./Icons";
+import { CustomerPicker } from "./CustomerPicker";
+import { LocationPicker, type LocationOption } from "./LocationPicker";
+import type { Customer } from "@/lib/customers";
+
+export type { LocationOption } from "./LocationPicker";
 
 export type VehicleFormValues = {
   vin: string;
@@ -18,6 +23,7 @@ export type VehicleFormValues = {
   model: string;
   location_id: string;
   sale_status: string;
+  customer_id: string;
   customer_name: string;
   customer_phone: string;
   customer_email: string;
@@ -39,8 +45,6 @@ export type VehicleFormValues = {
   complete_by: string;
 };
 
-export type LocationOption = { id: string; location_name: string; active: boolean };
-
 type Props = {
   mode: "create" | "edit";
   vehicleId?: string;
@@ -58,6 +62,7 @@ export const EMPTY_VEHICLE: VehicleFormValues = {
   model: "",
   location_id: "",
   sale_status: "sold",
+  customer_id: "",
   customer_name: "",
   customer_phone: "",
   customer_email: "",
@@ -407,25 +412,14 @@ export function VehicleForm({ mode, vehicleId, locations, initialValues }: Props
           </div>
 
           <div>
-            <label htmlFor="location_id" className="label">
-              Dealership Location <span className="text-red-500">*</span>
-            </label>
-            <select
+            <LocationPicker
               id="location_id"
-              name="location_id"
-              className={inputClass("location_id")}
               value={values.location_id}
-              onChange={(event) => update("location_id", event.target.value)}
-            >
-              <option value="">Select Location</option>
-              {locationOptions.map((location) => (
-                <option key={location.id} value={location.id}>
-                  {location.location_name}
-                  {location.active ? "" : " (inactive)"}
-                </option>
-              ))}
-            </select>
-            {fieldError("location_id")}
+              onChange={(locationId) => update("location_id", locationId)}
+              options={locationOptions}
+              required
+              error={errors.location_id}
+            />
           </div>
 
           <div className="sm:col-span-2">
@@ -456,6 +450,34 @@ export function VehicleForm({ mode, vehicleId, locations, initialValues }: Props
                   : "Customer name is required. Older records can be saved without a deal number, BMV state, purchase date or phone."
                 : "Inventory vehicles do not need customer details."}
             </p>
+          </div>
+
+          <div className="sm:col-span-2 lg:col-span-3">
+            <CustomerPicker
+              value={values.customer_id}
+              onChange={(customerId, customer: Customer | null) => {
+                setValues((current) => ({
+                  ...current,
+                  customer_id: customerId,
+                  customer_name: customer
+                    ? `${customer.first_name} ${customer.last_name}`.trim()
+                    : current.customer_name,
+                  customer_phone: customer?.phone ?? current.customer_phone,
+                  customer_email: customer?.email ?? current.customer_email,
+                  state: customer?.state ?? current.state,
+                }));
+                setErrors((current) => {
+                  const next = { ...current };
+                  delete next.customer_name;
+                  delete next.customer_phone;
+                  delete next.customer_email;
+                  delete next.state;
+                  return next;
+                });
+              }}
+              helpText="Select an existing customer to fill their contact details, or add a new customer without leaving this form."
+              error={errors.customer_id}
+            />
           </div>
 
           <div>

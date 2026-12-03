@@ -1,7 +1,7 @@
 import { ApiError, apiHandler, readJson } from "@/lib/api";
 import { requireUser } from "@/lib/auth";
 import { query } from "@/lib/db";
-import { deleteStoredDocument } from "@/lib/blob";
+import { deleteStoredDocuments } from "@/lib/blob";
 import { getExpense, updateExpense, validateExpense } from "@/lib/expenses";
 import { isUuid } from "@/lib/validation";
 
@@ -48,13 +48,13 @@ export async function DELETE(_request: Request, { params }: Params) {
       "SELECT storage_path FROM documents WHERE expense_id = $1",
       [id],
     );
-    for (const document of documents) {
-      try {
-        await deleteStoredDocument(document.storage_path);
-      } catch (error) {
-        console.error("[expenses] failed to delete blob", document.storage_path, error);
-        throw new ApiError(502, "Could not remove the receipt from storage. Nothing was deleted.");
-      }
+    const failed = await deleteStoredDocuments(documents.map((document) => document.storage_path));
+    if (failed.length > 0) {
+      console.error("[expenses] failed to delete blobs", failed);
+      throw new ApiError(
+        502,
+        `${failed.length} of ${documents.length} receipt files could not be removed from storage. The expense was not deleted; retry to finish.`,
+      );
     }
 
     await query("DELETE FROM expenses WHERE id = $1", [id]);

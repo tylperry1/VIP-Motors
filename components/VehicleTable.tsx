@@ -34,6 +34,7 @@ type Props = {
   initialData: VehicleListResult;
   initialFilters: Filters;
   locations: LocationOption[];
+  titleQueue?: boolean;
 };
 
 function pageWindow(current: number, total: number): (number | "gap")[] {
@@ -51,7 +52,7 @@ function pageWindow(current: number, total: number): (number | "gap")[] {
   return result;
 }
 
-export function VehicleTable({ initialData, initialFilters, locations }: Props) {
+export function VehicleTable({ initialData, initialFilters, locations, titleQueue = false }: Props) {
   const [data, setData] = useState<VehicleListResult>(initialData);
   const [search, setSearch] = useState(initialFilters.search);
   const [debouncedSearch, setDebouncedSearch] = useState(initialFilters.search);
@@ -92,9 +93,10 @@ export function VehicleTable({ initialData, initialFilters, locations }: Props) 
       if (sort && sort !== "date_added") params.set("sort", sort);
       if (dir === "asc") params.set("dir", dir);
       if (targetPage > 1) params.set("page", String(targetPage));
+      if (titleQueue) params.set("view", "title");
       return params;
     },
-    [debouncedSearch, status, state, location, bmvState, purchaseFrom, purchaseTo, sort, dir],
+    [debouncedSearch, status, state, location, bmvState, purchaseFrom, purchaseTo, sort, dir, titleQueue],
   );
 
   const load = useCallback(
@@ -356,7 +358,14 @@ export function VehicleTable({ initialData, initialFilters, locations }: Props) 
                   </Link>
                   <p className="mt-0.5 truncate font-mono text-[11px] text-slate-500">{vehicle.vin}</p>
                   <p className="mt-0.5 truncate text-xs text-slate-600">
-                    {vehicle.customer_name ?? "No customer"} · Deal {vehicle.deal_number ?? "—"}
+                    {vehicle.customer_id ? (
+                      <Link href={`/customers/${vehicle.customer_id}`} className="font-medium text-brand-700 hover:text-brand-800">
+                        {vehicle.customer_name ?? "Customer"}
+                      </Link>
+                    ) : (
+                      vehicle.customer_name ?? "No customer"
+                    )}{" "}
+                    · Deal {vehicle.deal_number ?? "—"}
                   </p>
                 </div>
                 <div className="flex shrink-0 items-center gap-0.5">
@@ -468,7 +477,10 @@ export function VehicleTable({ initialData, initialFilters, locations }: Props) 
                   <tr key={vehicle.id} className="bg-white transition-colors hover:bg-slate-50/80">
                     <td className="whitespace-nowrap px-3 py-3 text-slate-700">{vehicle.deal_number ?? "—"}</td>
                     <td className="max-w-[180px] truncate px-3 py-3 font-medium text-slate-800" title={vehicle.customer_name ?? ""}>
-                      <Link href={`/vehicles/${vehicle.id}`} className="hover:text-brand-600">
+                      <Link
+                        href={vehicle.customer_id ? `/customers/${vehicle.customer_id}` : `/vehicles/${vehicle.id}`}
+                        className="hover:text-brand-600"
+                      >
                         {vehicle.customer_name ?? "—"}
                       </Link>
                     </td>

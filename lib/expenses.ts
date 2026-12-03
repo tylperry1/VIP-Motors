@@ -7,6 +7,7 @@ import {
   REIMBURSEMENT_STATUS_VALUES,
 } from "./constants";
 import { isUuid, optionalDate, validDateParam } from "./validation";
+import type { DocumentRecord } from "./vehicles";
 
 export type ExpenseVehicle = {
   id: string;
@@ -25,6 +26,9 @@ export type Expense = {
   amount: string;
   payment_method: string | null;
   customer_name: string | null;
+  customer_id: string | null;
+  deal_id: string | null;
+  total_loss_case_id: string | null;
   vin_text: string | null;
   location_id: string | null;
   location_name: string | null;
@@ -69,6 +73,9 @@ export type ExpenseValues = {
   amount: string;
   payment_method: string | null;
   customer_name: string | null;
+  customer_id: string | null;
+  deal_id: string | null;
+  total_loss_case_id: string | null;
   vin_text: string | null;
   location_id: string | null;
   reimbursement_status: string;
@@ -166,20 +173,7 @@ export async function getExpense(id: string): Promise<Expense | null> {
 }
 
 export async function getExpenseDocuments(expenseId: string) {
-  return query<{
-    id: string;
-    vehicle_id: string | null;
-    expense_id: string | null;
-    title_submission_id: string | null;
-    original_filename: string;
-    storage_path: string;
-    document_category: string;
-    mime_type: string;
-    file_size: number;
-    uploaded_by: string | null;
-    uploaded_by_name: string | null;
-    created_at: string;
-  }>(
+  return query<DocumentRecord>(
     `SELECT d.*, u.name AS uploaded_by_name
        FROM documents d LEFT JOIN users u ON u.id = d.uploaded_by
       WHERE d.expense_id = $1 ORDER BY d.created_at DESC`,
@@ -202,6 +196,32 @@ async function assertExpenseLinks(
       throw new ApiError(400, "Select an active dealership location.");
     }
   }
+  if (values.customer_id) {
+    const customer = await client.query<{ id: string }>(
+      "SELECT id FROM customers WHERE id = $1 LIMIT 1",
+      [values.customer_id],
+    );
+    if (!customer.rows[0]) {
+      throw new ApiError(400, "Selected customer not found.", { customer_id: "Selected customer not found." });
+    }
+  }
+  if (values.deal_id) {
+    const deal = await client.query<{ id: string }>("SELECT id FROM deals WHERE id = $1 LIMIT 1", [values.deal_id]);
+    if (!deal.rows[0]) {
+      throw new ApiError(400, "Selected deal not found.", { deal_id: "Selected deal not found." });
+    }
+  }
+  if (values.total_loss_case_id) {
+    const totalLoss = await client.query<{ id: string }>(
+      "SELECT id FROM total_loss_cases WHERE id = $1 LIMIT 1",
+      [values.total_loss_case_id],
+    );
+    if (!totalLoss.rows[0]) {
+      throw new ApiError(400, "Selected total-loss case not found.", {
+        total_loss_case_id: "Selected total-loss case not found.",
+      });
+    }
+  }
   if (values.vehicle_ids.length > 0) {
     const vehicles = await client.query<{ id: string }>(
       "SELECT id FROM vehicles WHERE id = ANY($1::uuid[])",
@@ -219,8 +239,9 @@ export async function createExpense(values: ExpenseValues, userId: string): Prom
     const inserted = await client.query<{ id: string }>(
       `INSERT INTO expenses
          (expense_date, description, category, amount, payment_method, customer_name,
-          vin_text, location_id, reimbursement_status, reimbursement_date, notes, created_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+          customer_id, deal_id, total_loss_case_id, vin_text, location_id,
+          reimbursement_status, reimbursement_date, notes, created_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
        RETURNING id`,
       [
         values.expense_date,
@@ -229,6 +250,9 @@ export async function createExpense(values: ExpenseValues, userId: string): Prom
         values.amount,
         values.payment_method,
         values.customer_name,
+        values.customer_id,
+        values.deal_id,
+        values.total_loss_case_id,
         values.vin_text,
         values.location_id,
         values.reimbursement_status,
@@ -260,8 +284,9 @@ export async function updateExpense(id: string, values: ExpenseValues): Promise<
     const updated = await client.query(
       `UPDATE expenses SET
          expense_date = $2, description = $3, category = $4, amount = $5,
-         payment_method = $6, customer_name = $7, vin_text = $8, location_id = $9,
-         reimbursement_status = $10, reimbursement_date = $11, notes = $12
+         payment_method = $6, customer_name = $7, customer_id = $8, deal_id = $9,
+         total_loss_case_id = $10, vin_text = $11, location_id = $12,
+         reimbursement_status = $13, reimbursement_date = $14, notes = $15
        WHERE id = $1
        RETURNING id`,
       [
@@ -272,6 +297,9 @@ export async function updateExpense(id: string, values: ExpenseValues): Promise<
         values.amount,
         values.payment_method,
         values.customer_name,
+        values.customer_id,
+        values.deal_id,
+        values.total_loss_case_id,
         values.vin_text,
         values.location_id,
         values.reimbursement_status,
@@ -348,6 +376,17 @@ export function validateExpense(body: Record<string, unknown>): ExpenseValidatio
   const customerName = optionalText(body.customer_name);
   if (customerName && customerName.length > 200) errors.customer_name = "Customer must be 200 characters or fewer.";
 
+  const customerId = optionalText(body.customer_id);
+  if (customerId && !UUID.test(customerId)) errors.customer_id = "Select a valid customer.";
+
+  const dealId = optionalText(body.deal_id);
+  if (dealId && !UUID.test(dealId)) errors.deal_id = "Select a valid deal.";
+
+  const totalLossCaseId = optionalText(body.total_loss_case_id);
+  if (totalLossCaseId && !UUID.test(totalLossCaseId)) {
+    errors.total_loss_case_id = "Select a valid total-loss case.";
+  }
+
   const vinText = optionalText(body.vin_text);
   if (vinText && vinText.length > 500) errors.vin_text = "VIN must be 500 characters or fewer.";
 
@@ -374,6 +413,9 @@ export function validateExpense(body: Record<string, unknown>): ExpenseValidatio
       amount: amount.toFixed(2),
       payment_method: paymentMethod,
       customer_name: customerName,
+      customer_id: customerId,
+      deal_id: dealId,
+      total_loss_case_id: totalLossCaseId,
       vin_text: vinText,
       location_id: locationId,
       reimbursement_status: reimbursementStatus,

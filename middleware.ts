@@ -11,7 +11,14 @@ export function middleware(request: NextRequest) {
   if (!flagged) return NextResponse.next();
 
   const { pathname } = request.nextUrl;
-  if (pathname.startsWith("/account/security")) return NextResponse.next();
+  if (
+    pathname.startsWith("/account/security") ||
+    pathname.startsWith("/api") ||
+    pathname.startsWith("/_next") ||
+    pathname.startsWith("/.well-known")
+  ) {
+    return NextResponse.next();
+  }
 
   const url = request.nextUrl.clone();
   url.pathname = "/account/security";
@@ -20,15 +27,7 @@ export function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: [
-    "/dashboard/:path*",
-    "/vehicles/:path*",
-    "/titles-out/:path*",
-    "/expenses/:path*",
-    "/import/:path*",
-    "/resources/:path*",
-    "/checklists/:path*",
-    "/users/:path*",
-    "/admin/:path*",
-  ],
+  // Enforce enrollment on every application page. Public/auth/static routes are
+  // excluded here and in the middleware body above.
+  matcher: ["/((?!api|_next/static|_next/image|favicon.ico|login|setup|offline|manifest.webmanifest|sw.js|account/security).*)"],
 };

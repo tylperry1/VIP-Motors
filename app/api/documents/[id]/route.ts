@@ -23,7 +23,7 @@ export async function DELETE(_request: Request, { params }: Params) {
       await deleteStoredDocument(document.storage_path);
     } catch (error) {
       console.error("[documents] blob delete failed", document.storage_path, error);
-      throw new ApiError(502, "Could not delete the stored file. The document was not removed.");
+      throw new ApiError(502, "Could not delete the stored file. The document record was not removed; retry to finish.");
     }
 
     await query("DELETE FROM documents WHERE id = $1", [id]);

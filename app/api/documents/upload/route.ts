@@ -2,16 +2,14 @@ import { handleUpload, type HandleUploadBody } from "@vercel/blob/client";
 import { ApiError } from "@/lib/api";
 import { requireUser } from "@/lib/auth";
 import { ALLOWED_DOCUMENT_TYPES, DOCUMENT_CATEGORY_VALUES, MAX_DOCUMENT_BYTES } from "@/lib/constants";
-import { isDocumentPath, type DocumentOwnerType } from "@/lib/document-paths";
+import { isDocumentOwnerType, isDocumentPath } from "@/lib/document-paths";
 import { getVehicle } from "@/lib/vehicles";
 import { getExpense } from "@/lib/expenses";
 import { getSubmission } from "@/lib/titles-out";
+import { getTotalLossCase } from "@/lib/total-loss";
+import { getCustomer } from "@/lib/customers";
+import { getDeal } from "@/lib/deals";
 import { isUuid, validateCategory } from "@/lib/validation";
-
-function resolveOwnerType(value: unknown): DocumentOwnerType {
-  if (value === "expense" || value === "submission") return value;
-  return "vehicle";
-}
 
 /**
  * Issues short-lived client tokens so browsers can upload straight to the
@@ -28,27 +26,18 @@ export async function POST(request: Request): Promise<Response> {
       onBeforeGenerateToken: async (pathname, clientPayload) => {
         const user = await requireUser();
 
-        let payload: {
-          ownerType?: string;
-          ownerId?: string;
-          vehicleId?: string;
-          expenseId?: string;
-          submissionId?: string;
-          category?: string;
-        };
+        let payload: { ownerType?: unknown; ownerId?: unknown; category?: unknown };
         try {
           payload = JSON.parse(clientPayload ?? "{}");
         } catch {
           throw new ApiError(400, "Invalid upload request.");
         }
 
-        const type = resolveOwnerType(payload.ownerType);
-        const ownerId =
-          type === "expense"
-            ? payload.ownerId ?? payload.expenseId ?? ""
-            : type === "submission"
-              ? payload.ownerId ?? payload.submissionId ?? ""
-              : payload.ownerId ?? payload.vehicleId ?? "";
+        if (!isDocumentOwnerType(payload.ownerType)) {
+          throw new ApiError(400, "Invalid document owner.");
+        }
+        const type = payload.ownerType;
+        const ownerId = typeof payload.ownerId === "string" ? payload.ownerId : "";
 
         if (!isUuid(ownerId)) {
           throw new ApiError(400, "Select a record before uploading.");
@@ -60,9 +49,18 @@ export async function POST(request: Request): Promise<Response> {
         } else if (type === "expense") {
           const expense = await getExpense(ownerId);
           if (!expense) throw new ApiError(404, "Expense not found.");
-        } else {
+        } else if (type === "submission") {
           const submission = await getSubmission(ownerId);
           if (!submission) throw new ApiError(404, "Title submission not found.");
+        } else if (type === "total_loss") {
+          const totalLossCase = await getTotalLossCase(ownerId);
+          if (!totalLossCase) throw new ApiError(404, "Total-loss case not found.");
+        } else if (type === "customer") {
+          const customer = await getCustomer(ownerId);
+          if (!customer) throw new ApiError(404, "Customer not found.");
+        } else {
+          const deal = await getDeal(ownerId);
+          if (!deal) throw new ApiError(404, "Deal not found.");
         }
 
         if (!isDocumentPath(type, ownerId, pathname)) {

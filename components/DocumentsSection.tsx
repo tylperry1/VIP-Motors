@@ -25,7 +25,7 @@ import { documentPrefix, sanitizeFilename } from "@/lib/document-paths";
 import { fileKind, formatBytes, formatDateTime } from "@/lib/format";
 import type { DocumentRecord } from "@/lib/vehicles";
 
-export type DocumentOwnerType = "vehicle" | "expense" | "submission";
+export type DocumentOwnerType = "vehicle" | "expense" | "submission" | "total_loss" | "customer" | "deal";
 
 type CategoryOption = { value: string; label: string };
 
@@ -46,6 +46,9 @@ const EXTENSION_MIME: Record<string, string> = {
   png: "image/png",
   heic: "image/heic",
   heif: "image/heif",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  xls: "application/vnd.ms-excel",
+  csv: "text/csv",
 };
 
 function mimeFor(file: File): string {
@@ -96,7 +99,7 @@ export function DocumentsSection({
     const accepted = incoming.filter((file) => {
       const mime = mimeFor(file);
       if (!ALLOWED_DOCUMENT_TYPES.includes(mime as (typeof ALLOWED_DOCUMENT_TYPES)[number])) {
-        rejected.push(`${file.name} is not a PDF, JPG, PNG or HEIC file.`);
+        rejected.push(`${file.name} is not a PDF, image, XLSX or CSV file.`);
         return false;
       }
       if (file.size > MAX_DOCUMENT_BYTES) {
@@ -197,7 +200,7 @@ export function DocumentsSection({
       <div className="flex flex-col gap-3 border-b border-slate-200 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h2 className="text-base font-semibold text-slate-900">{heading}</h2>
-          <p className="mt-0.5 text-xs text-slate-500">PDF, JPG, PNG or HEIC · up to 25 MB per file</p>
+          <p className="mt-0.5 text-xs text-slate-500">PDF, image, XLSX or CSV · up to 25 MB per file</p>
         </div>
         <button type="button" className="btn-primary self-start" onClick={() => setUploadOpen(true)}>
           <PlusIcon className="h-4 w-4" />
@@ -219,10 +222,10 @@ export function DocumentsSection({
               <div className="flex min-w-0 items-center gap-3">
                 <span
                   className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg ${
-                    kind === "PDF" ? "bg-red-50 text-red-600" : "bg-blue-50 text-blue-600"
+                    kind === "PDF" ? "bg-red-50 text-red-600" : kind === "FILE" ? "bg-slate-100 text-slate-600" : "bg-blue-50 text-blue-600"
                   }`}
                 >
-                  {kind === "PDF" ? <FileIcon className="h-5 w-5" /> : <ImageIcon className="h-5 w-5" />}
+                  {kind === "PDF" || kind === "FILE" ? <FileIcon className="h-5 w-5" /> : <ImageIcon className="h-5 w-5" />}
                 </span>
                 <div className="min-w-0">
                   <p className="truncate text-sm font-semibold text-slate-900">{document.original_filename}</p>
@@ -290,7 +293,7 @@ export function DocumentsSection({
                 <h2 id="upload-title" className="text-lg font-semibold text-slate-900">
                   Upload Documents
                 </h2>
-                <p className="mt-1 text-sm text-slate-500">PDF, JPG, PNG or HEIC · up to 25 MB per file</p>
+                <p className="mt-1 text-sm text-slate-500">PDF, image, XLSX or CSV · up to 25 MB per file</p>
               </div>
               <button
                 type="button"
@@ -335,7 +338,7 @@ export function DocumentsSection({
                   id="document-files"
                   type="file"
                   multiple
-                  accept=".pdf,.jpg,.jpeg,.png,.heic,.heif,application/pdf,image/jpeg,image/png,image/heic,image/heif"
+                  accept=".pdf,.jpg,.jpeg,.png,.heic,.heif,.xlsx,.xls,.csv,application/pdf,image/jpeg,image/png,image/heic,image/heif,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv"
                   className="sr-only"
                   disabled={uploading}
                   onChange={(event) => addFiles(event.target.files)}

@@ -7,8 +7,6 @@ import { listVehicles } from "@/lib/vehicles";
 
 export const dynamic = "force-dynamic";
 
-export const metadata: Metadata = { title: "Title Tracker" };
-
 type SearchParams = Promise<{
   search?: string;
   status?: string;
@@ -21,7 +19,13 @@ type SearchParams = Promise<{
   sort?: string;
   dir?: string;
   page?: string;
+  view?: string;
 }>;
+
+export async function generateMetadata({ searchParams }: { searchParams: SearchParams }): Promise<Metadata> {
+  const { view } = await searchParams;
+  return { title: view === "title" ? "Title Tracker" : "Vehicles" };
+}
 
 export default async function VehiclesPage({ searchParams }: { searchParams: SearchParams }) {
   const params = await searchParams;
@@ -37,16 +41,22 @@ export default async function VehiclesPage({ searchParams }: { searchParams: Sea
     sort: params.sort ?? "",
     dir: params.dir ?? "",
     page: Number(params.page ?? "1") || 1,
+    titleQueue: params.view === "title",
   };
+  const titleTracker = params.view === "title";
   const [initialData, locations] = await Promise.all([listVehicles(filters), listLocations()]);
 
   return (
     <div>
       <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">Title Tracker</h1>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+            {titleTracker ? "Title Tracker" : "Vehicles"}
+          </h1>
           <p className="mt-1 text-sm text-slate-500">
-            Every customer title in one searchable list, with status, BMV state and deadlines.
+            {titleTracker
+              ? "Open customer title work, with status, BMV state and deadlines."
+              : "Every vehicle and title record in one searchable list."}
           </p>
         </div>
         <Link href="/vehicles/new" className="btn-primary shrink-0 self-start">
@@ -73,6 +83,7 @@ export default async function VehiclesPage({ searchParams }: { searchParams: Sea
           location_name: location.location_name,
           active: location.active,
         }))}
+        titleQueue={titleTracker}
       />
     </div>
   );

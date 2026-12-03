@@ -45,6 +45,17 @@ export function CarIcon({ className }: IconProps) {
   );
 }
 
+export function TotalLossIcon({ className }: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" className={base(className)} aria-hidden="true">
+      <path d="M3 13.5 4.7 8.9A2.5 2.5 0 0 1 7.05 7.2h9.9a2.5 2.5 0 0 1 2.35 1.7L21 13.5" strokeLinecap="round" />
+      <path d="M3 13.5h18v4.2a1 1 0 0 1-1 1h-1.2a1 1 0 0 1-1-1v-.9H6.2v.9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-4.2Z" strokeLinejoin="round" />
+      <path d="M6.4 15.9h.8M16.8 15.9h.8" strokeLinecap="round" />
+      <path d="M12 2.8v3.4M12 7.8h.01" strokeLinecap="round" />
+    </svg>
+  );
+}
+
 export function PlusCircleIcon({ className }: IconProps) {
   return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" className={base(className)} aria-hidden="true">

@@ -1,6 +1,7 @@
 import { query, withTransaction } from "./db";
 import { STATE_CODES, TITLE_SUBMISSION_STATUS_VALUES } from "./constants";
 import { isUuid, optionalDate, validDateParam } from "./validation";
+import type { DocumentRecord } from "./vehicles";
 
 export type TitleSubmission = {
   id: string;
@@ -130,20 +131,7 @@ export async function getSubmission(id: string): Promise<TitleSubmission | null>
 }
 
 export async function getSubmissionDocuments(submissionId: string) {
-  return query<{
-    id: string;
-    vehicle_id: string | null;
-    expense_id: string | null;
-    title_submission_id: string | null;
-    original_filename: string;
-    storage_path: string;
-    document_category: string;
-    mime_type: string;
-    file_size: number;
-    uploaded_by: string | null;
-    uploaded_by_name: string | null;
-    created_at: string;
-  }>(
+  return query<DocumentRecord>(
     `SELECT d.*, u.name AS uploaded_by_name
        FROM documents d LEFT JOIN users u ON u.id = d.uploaded_by
       WHERE d.title_submission_id = $1 ORDER BY d.created_at DESC`,

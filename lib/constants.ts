@@ -49,6 +49,69 @@ export function statusTone(value: string): StatusDefinition["tone"] {
   return TITLE_STATUSES.find((status) => status.value === value)?.tone ?? "blue";
 }
 
+export type TotalLossStatus =
+  | "newly_reported"
+  | "waiting_on_insurance"
+  | "insurance_approved"
+  | "awaiting_settlement_check"
+  | "awaiting_lienholder_payoff"
+  | "awaiting_title"
+  | "title_received"
+  | "completed";
+
+export type TotalLossStatusDefinition = {
+  value: TotalLossStatus;
+  label: string;
+  tone: "slate" | "yellow" | "blue" | "purple" | "green";
+};
+
+export const TOTAL_LOSS_STATUSES: TotalLossStatusDefinition[] = [
+  { value: "newly_reported", label: "Newly Reported", tone: "yellow" },
+  { value: "waiting_on_insurance", label: "Waiting on Insurance", tone: "blue" },
+  { value: "insurance_approved", label: "Insurance Approved", tone: "purple" },
+  { value: "awaiting_settlement_check", label: "Awaiting Settlement Check", tone: "yellow" },
+  { value: "awaiting_lienholder_payoff", label: "Awaiting Lienholder Payoff", tone: "yellow" },
+  { value: "awaiting_title", label: "Awaiting Title", tone: "blue" },
+  { value: "title_received", label: "Title Received", tone: "purple" },
+  { value: "completed", label: "Completed", tone: "green" },
+];
+
+export const TOTAL_LOSS_STATUS_VALUES: string[] = TOTAL_LOSS_STATUSES.map((status) => status.value);
+
+export function totalLossStatusLabel(value: string): string {
+  return TOTAL_LOSS_STATUSES.find((status) => status.value === value)?.label ?? value;
+}
+
+export function totalLossStatusTone(value: string): TotalLossStatusDefinition["tone"] {
+  return TOTAL_LOSS_STATUSES.find((status) => status.value === value)?.tone ?? "blue";
+}
+
+export const TOTAL_LOSS_CONTACT_METHODS = [
+  { value: "phone", label: "Phone" },
+  { value: "email", label: "Email" },
+  { value: "text", label: "Text Message" },
+  { value: "mail", label: "Mail" },
+  { value: "in_person", label: "In Person" },
+  { value: "other", label: "Other" },
+] as const;
+
+export type TotalLossContactMethod = (typeof TOTAL_LOSS_CONTACT_METHODS)[number]["value"];
+
+export const TOTAL_LOSS_CONTACT_METHOD_VALUES = TOTAL_LOSS_CONTACT_METHODS.map((method) => method.value);
+
+export function totalLossContactMethodLabel(value: string): string {
+  return TOTAL_LOSS_CONTACT_METHODS.find((method) => method.value === value)?.label ?? value;
+}
+
+export const CUSTOMER_NOTE_TYPES = [
+  { value: "note", label: "Note" },
+  { value: "phone", label: "Phone Call" },
+  { value: "email", label: "Email" },
+  { value: "text", label: "Text Message" },
+  { value: "meeting", label: "Meeting" },
+  { value: "other", label: "Other" },
+] as const;
+
 export type SaleStatus = "in_inventory" | "sold";
 
 export const SALE_STATUSES: { value: SaleStatus; label: string }[] = [
@@ -95,6 +158,13 @@ export const DOCUMENT_CATEGORIES = [
   { value: "vin_inspection", label: "VIN Inspection" },
   { value: "customer_id", label: "Customer ID" },
   { value: "receipt", label: "Receipt" },
+  { value: "insurance_paperwork", label: "Insurance Paperwork" },
+  { value: "settlement_letter", label: "Settlement Letter" },
+  { value: "valuation_report", label: "Valuation Report" },
+  { value: "payoff_statement", label: "Payoff Statement" },
+  { value: "insurance_payment", label: "Insurance Payment Documentation" },
+  { value: "title_document", label: "Title Documents" },
+  { value: "customer_correspondence", label: "Customer Correspondence" },
   { value: "other", label: "Other" },
 ] as const;
 
@@ -106,6 +176,18 @@ export const EXPENSE_DOCUMENT_CATEGORIES = [
   { value: "receipt", label: "Receipt" },
   { value: "bmv_receipt", label: "BMV Receipt" },
   { value: "tax_form", label: "Tax Form" },
+  { value: "other", label: "Other" },
+] as const;
+
+export const TOTAL_LOSS_DOCUMENT_CATEGORIES = [
+  { value: "insurance_paperwork", label: "Insurance Paperwork" },
+  { value: "settlement_letter", label: "Settlement Letters" },
+  { value: "valuation_report", label: "Valuation Reports" },
+  { value: "payoff_statement", label: "Payoff Statements" },
+  { value: "insurance_payment", label: "Insurance Payment Documentation" },
+  { value: "title_document", label: "Title Documents" },
+  { value: "bmv_receipt", label: "BMV Receipts" },
+  { value: "customer_correspondence", label: "Customer Correspondence" },
   { value: "other", label: "Other" },
 ] as const;
 
@@ -130,6 +212,9 @@ export const ALLOWED_DOCUMENT_TYPES = [
   "image/png",
   "image/heic",
   "image/heif",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "application/vnd.ms-excel",
+  "text/csv",
 ] as const;
 
 export const MAX_DOCUMENT_BYTES = 25 * 1024 * 1024;

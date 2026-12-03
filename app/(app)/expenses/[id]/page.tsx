@@ -57,6 +57,35 @@ export default async function ExpenseDetailPage({ params }: Params) {
         ) : null}
       </div>
 
+      <section className="mt-5 card p-4">
+        <h2 className="text-sm font-semibold text-slate-900">Linked Records</h2>
+        <div className="mt-2 flex flex-wrap gap-2 text-xs">
+          {expense.customer_id ? (
+            <Link href={`/customers/${expense.customer_id}`} className="rounded-full bg-brand-50 px-2.5 py-1 font-medium text-brand-700 hover:bg-brand-100">
+              {expense.customer_name ?? "Customer profile"}
+            </Link>
+          ) : null}
+          {expense.deal_id ? (
+            <Link href={`/deals/${expense.deal_id}`} className="rounded-full bg-brand-50 px-2.5 py-1 font-medium text-brand-700 hover:bg-brand-100">
+              Deal record
+            </Link>
+          ) : null}
+          {expense.total_loss_case_id ? (
+            <Link href={`/total-loss/${expense.total_loss_case_id}`} className="rounded-full bg-brand-50 px-2.5 py-1 font-medium text-brand-700 hover:bg-brand-100">
+              Total-loss case
+            </Link>
+          ) : null}
+          {expense.vehicles.map((vehicle) => (
+            <Link key={vehicle.id} href={`/vehicles/${vehicle.id}`} className="rounded-full bg-slate-100 px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-200">
+              {vehicle.year} {vehicle.make} {vehicle.model} · {vehicle.vin}
+            </Link>
+          ))}
+          {!expense.customer_id && !expense.deal_id && !expense.total_loss_case_id && expense.vehicles.length === 0 ? (
+            <span className="text-slate-500">General dealership expense — no linked customer or vehicle.</span>
+          ) : null}
+        </div>
+      </section>
+
       <ExpenseForm
         mode="edit"
         expenseId={expense.id}

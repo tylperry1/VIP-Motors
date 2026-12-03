@@ -22,6 +22,7 @@ export async function GET(request: Request) {
       purchaseTo: url.searchParams.get("purchaseTo") ?? "",
       sort: url.searchParams.get("sort") ?? "",
       dir: url.searchParams.get("dir") ?? "",
+      titleQueue: url.searchParams.get("view") === "title" || url.searchParams.get("titleQueue") === "1",
     });
 
     const workbook = new ExcelJS.Workbook();

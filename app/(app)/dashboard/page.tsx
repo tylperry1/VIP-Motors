@@ -10,6 +10,7 @@ import {
   getRecentlyUpdatedTitles,
   getTitlesNeedingAttention,
 } from "@/lib/dashboard";
+import { getTotalLossCounts } from "@/lib/total-loss";
 
 export const dynamic = "force-dynamic";
 
@@ -18,6 +19,15 @@ export const metadata: Metadata = { title: "Dashboard" };
 function money(value: number): string {
   return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(value);
 }
+
+const TOTAL_LOSS_TILES = [
+  { key: "open", label: "Open Cases", href: "/total-loss" },
+  { key: "waitingInsurance", label: "Waiting on Insurance", href: "/total-loss?status=waiting_on_insurance" },
+  { key: "awaitingChecks", label: "Awaiting Checks", href: "/total-loss?status=awaiting_settlement_check" },
+  { key: "awaitingPayoff", label: "Awaiting Payoff", href: "/total-loss?status=awaiting_lienholder_payoff" },
+  { key: "awaitingTitles", label: "Awaiting Titles", href: "/total-loss?status=awaiting_title" },
+  { key: "completed", label: "Completed Cases", href: "/total-loss?status=completed" },
+] as const;
 
 const TILES = [
   { key: "activeTitles", label: "Active Titles", href: "/vehicles", tone: "bg-white" },
@@ -29,12 +39,13 @@ const TILES = [
 ] as const;
 
 export default async function DashboardPage() {
-  const [counts, recentTitles, attention, recentExpenses, outstanding] = await Promise.all([
+  const [counts, recentTitles, attention, recentExpenses, outstanding, totalLoss] = await Promise.all([
     getDashboardCounts(),
     getRecentlyUpdatedTitles(),
     getTitlesNeedingAttention(),
     getRecentExpenses(),
     getOutstandingReimbursements(),
+    getTotalLossCounts(),
   ]);
 
   return (
@@ -86,6 +97,30 @@ export default async function DashboardPage() {
           </Link>
         </div>
       </div>
+
+      <section className="mt-6">
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900">Total Loss Tracker</h2>
+            <p className="mt-0.5 text-xs text-slate-500">Insurance claims, payoffs and title handoff.</p>
+          </div>
+          <Link href="/total-loss" className="text-xs font-semibold text-brand-700 hover:text-brand-800">
+            Open tracker
+          </Link>
+        </div>
+        <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+          {TOTAL_LOSS_TILES.map((tile) => (
+            <Link
+              key={tile.key}
+              href={tile.href}
+              className="card p-4 transition-colors hover:border-brand-300"
+            >
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{tile.label}</p>
+              <p className="mt-2 text-2xl font-bold text-slate-900">{totalLoss[tile.key]}</p>
+            </Link>
+          ))}
+        </div>
+      </section>
 
       <div className="mt-6 grid grid-cols-1 gap-5 lg:grid-cols-2">
         <section className="card overflow-hidden">

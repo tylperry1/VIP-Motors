@@ -1,9 +1,11 @@
-import { apiHandler, readJson } from "@/lib/api";
+import { ApiError, apiHandler, readJson } from "@/lib/api";
 import { requireUser } from "@/lib/auth";
 import { query, withTransaction } from "@/lib/db";
 import { canOverrideDuplicate } from "@/lib/roles";
-import { listVehicles, type Vehicle } from "@/lib/vehicles";
-import { validateVehicle } from "@/lib/validation";
+import { ensureCustomerForVehicle, linkVehicleToCustomer } from "@/lib/customers";
+import { syncDealForVehicle } from "@/lib/deals";
+import { getVehicle, listVehicles, type Vehicle } from "@/lib/vehicles";
+import { isUuid, validateVehicle } from "@/lib/validation";
 
 type DuplicateVehicle = {
   id: string;
@@ -30,6 +32,7 @@ export async function GET(request: Request) {
       dir: url.searchParams.get("dir") ?? "",
       page: Number(url.searchParams.get("page") ?? "1") || 1,
       pageSize: Number(url.searchParams.get("pageSize") ?? "") || undefined,
+      titleQueue: url.searchParams.get("view") === "title" || url.searchParams.get("titleQueue") === "1",
     });
     return Response.json(result);
   });
@@ -39,7 +42,11 @@ export async function POST(request: Request) {
   return apiHandler(async () => {
     const user = await requireUser();
     const body = await readJson(request);
-    const result = validateVehicle(body);
+    // The expense form creates a lightweight vehicle record without navigating
+    // away. It still validates the identity/location fields, but does not
+    // require the full new-title checklist (deal, BMV state, purchase date).
+    const quickCreate = body.quickCreate === true;
+    const result = validateVehicle(body, { requireNewTitleFields: !quickCreate });
     if (!result.ok) {
       return Response.json({ error: "Please correct the highlighted fields.", fields: result.errors }, { status: 400 });
     }
@@ -124,6 +131,55 @@ export async function POST(request: Request) {
          VALUES ($1, NULL, $2, $3)`,
         [created.id, created.status, user.id],
       );
+      if (quickCreate && values.sale_status === "sold") {
+        const missingTitleDetails = [
+          !values.deal_number ? "deal number" : null,
+          !values.bmv_state ? "BMV state" : null,
+          !values.purchase_date ? "purchase date" : null,
+          !values.customer_phone ? "phone" : null,
+        ].filter((value): value is string => Boolean(value));
+        if (missingTitleDetails.length > 0) {
+          await client.query(
+            `UPDATE vehicles
+                SET needs_review = true,
+                    review_note = concat_ws(' ', nullif(review_note, ''), $2::text)
+              WHERE id = $1`,
+            [created.id, `Created from an expense; complete the ${missingTitleDetails.join(", ")}.`],
+          );
+        }
+      }
+      if (values.sale_status === "sold") {
+        const explicitCustomerId = typeof body.customer_id === "string" ? body.customer_id : "";
+        if (explicitCustomerId) {
+          if (!isUuid(explicitCustomerId)) {
+            throw new ApiError(400, "Select a valid customer.", { customer_id: "Select a valid customer." });
+          }
+          const customer = await client.query<{ id: string }>(
+            "SELECT id FROM customers WHERE id = $1 LIMIT 1",
+            [explicitCustomerId],
+          );
+          if (!customer.rows[0]) {
+            throw new ApiError(400, "Selected customer not found.", { customer_id: "Selected customer not found." });
+          }
+          await linkVehicleToCustomer(client, created.id, explicitCustomerId);
+        } else {
+          await ensureCustomerForVehicle(
+            client,
+            {
+              id: created.id,
+              customer_name: values.customer_name,
+              customer_phone: values.customer_phone,
+              customer_email: values.customer_email,
+              state: values.state,
+            },
+            user.id,
+          );
+        }
+      } else {
+        await client.query("UPDATE vehicles SET customer_id = NULL WHERE id = $1", [created.id]);
+      }
+
+      await syncDealForVehicle(client, created.id, user.id);
       return { vehicle: created };
     });
 
@@ -143,6 +199,7 @@ export async function POST(request: Request) {
       );
     }
 
-    return Response.json({ vehicle: outcome.vehicle }, { status: 201 });
+    const vehicle = await getVehicle(outcome.vehicle.id);
+    return Response.json({ vehicle }, { status: 201 });
   });
 }

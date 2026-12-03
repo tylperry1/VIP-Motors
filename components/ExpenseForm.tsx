@@ -1,18 +1,22 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AlertIcon } from "./Icons";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { CustomerPicker } from "./CustomerPicker";
+import { DealPicker } from "./DealPicker";
+import { TotalLossPicker } from "./TotalLossPicker";
 import { VehiclePicker, type PickedVehicle } from "./VehiclePicker";
+import { LocationPicker, type LocationOption } from "./LocationPicker";
+import type { Customer, CustomerDeal, CustomerVehicle } from "@/lib/customers";
+import type { TotalLossCase } from "@/lib/total-loss";
 import {
   EXPENSE_CATEGORIES,
   PAYMENT_METHODS,
   REIMBURSEMENT_STATUSES,
 } from "@/lib/constants";
 import type { Expense } from "@/lib/expenses";
-
-export type LocationOption = { id: string; location_name: string; active: boolean };
 
 type Props = {
   mode: "create" | "edit";
@@ -32,6 +36,9 @@ export function ExpenseForm({ mode, expenseId, locations, initial }: Props) {
     amount: initial?.amount ?? "",
     payment_method: initial?.payment_method ?? "",
     customer_name: initial?.customer_name ?? "",
+    customer_id: initial?.customer_id ?? "",
+    deal_id: initial?.deal_id ?? "",
+    total_loss_case_id: initial?.total_loss_case_id ?? "",
     location_id: initial?.location_id ?? "",
     reimbursement_status: initial?.reimbursement_status ?? "not_requested",
     reimbursement_date: initial?.reimbursement_date?.slice(0, 10) ?? "",
@@ -39,12 +46,42 @@ export function ExpenseForm({ mode, expenseId, locations, initial }: Props) {
     vin_text: initial?.vin_text ?? "",
   });
   const [vehicles, setVehicles] = useState<PickedVehicle[]>(initial?.vehicles ?? []);
+  const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
+  const [customerVehicles, setCustomerVehicles] = useState<CustomerVehicle[]>([]);
+  const [customerDeals, setCustomerDeals] = useState<CustomerDeal[]>([]);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
+
+  useEffect(() => {
+    if (!values.customer_id) {
+      setSelectedCustomer(null);
+      setCustomerVehicles([]);
+      setCustomerDeals([]);
+      return;
+    }
+    let cancelled = false;
+    fetch(`/api/customers/${values.customer_id}`, { cache: "no-store" })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((payload: { customer?: Customer; vehicles?: CustomerVehicle[]; deals?: CustomerDeal[] } | null) => {
+        if (cancelled) return;
+        if (payload?.customer) setSelectedCustomer(payload.customer);
+        setCustomerVehicles(payload?.vehicles ?? []);
+        setCustomerDeals(payload?.deals ?? []);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setCustomerVehicles([]);
+          setCustomerDeals([]);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [values.customer_id]);
 
   function update(key: keyof typeof values, value: string) {
     setValues((current) => ({ ...current, [key]: value }));
@@ -210,9 +247,127 @@ export function ExpenseForm({ mode, expenseId, locations, initial }: Props) {
             {errors.payment_method ? <p className="field-error">{errors.payment_method}</p> : null}
           </div>
 
+          <div className="sm:col-span-2 lg:col-span-3">
+            <CustomerPicker
+              value={values.customer_id}
+              onChange={(customerId, customer: Customer | null) => {
+                setSelectedCustomer(customer);
+                setValues((current) => ({
+                  ...current,
+                  customer_id: customerId,
+                  customer_name: customer
+                    ? `${customer.first_name} ${customer.last_name}`.trim()
+                    : current.customer_name,
+                  // A deal or total-loss case belongs to the customer selected
+                  // here; clear them rather than saving a mismatched link.
+                  deal_id: current.customer_id === customerId ? current.deal_id : "",
+                  total_loss_case_id: current.customer_id === customerId ? current.total_loss_case_id : "",
+                }));
+              }}
+              error={errors.customer_id}
+              helpText="Optional. General dealership expenses can stay unlinked. Selecting a customer shows their vehicles and deals below."
+            />
+            {values.customer_id ? (
+              <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                  Vehicles for this customer
+                </p>
+                {customerVehicles.length === 0 ? (
+                  <p className="mt-1 text-xs text-slate-500">No vehicles are linked to this customer yet.</p>
+                ) : (
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {customerVehicles.map((vehicle) => {
+                      const added = vehicles.some((entry) => entry.id === vehicle.id);
+                      return (
+                        <button
+                          key={vehicle.id}
+                          type="button"
+                          disabled={added}
+                          onClick={() =>
+                            setVehicles((current) => [
+                              ...current,
+                              {
+                                id: vehicle.id,
+                                vin: vehicle.vin,
+                                year: vehicle.year,
+                                make: vehicle.make,
+                                model: vehicle.model,
+                                customer_name: vehicle.customer_name,
+                              },
+                            ])
+                          }
+                          className={`rounded-full border px-2.5 py-1 text-xs font-medium ${
+                            added
+                              ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                              : "border-slate-300 bg-white text-slate-700 hover:border-brand-300 hover:text-brand-700"
+                          }`}
+                        >
+                          {added ? "Added · " : "Add · "}
+                          <span className="font-mono">{vehicle.vin}</span> · {vehicle.year} {vehicle.make} {vehicle.model}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+                {customerDeals.length > 0 ? (
+                  <div className="mt-3 border-t border-slate-200 pt-2">
+                    <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Deals for this customer</p>
+                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                      {customerDeals.map((deal) => (
+                        <button
+                          key={deal.id}
+                          type="button"
+                          onClick={() => update("deal_id", deal.id)}
+                          className={`rounded-full border px-2.5 py-1 text-xs font-medium ${
+                            values.deal_id === deal.id
+                              ? "border-brand-300 bg-brand-50 text-brand-700"
+                              : "border-slate-300 bg-white text-slate-700 hover:border-brand-300 hover:text-brand-700"
+                          }`}
+                        >
+                          Deal {deal.deal_number}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+
+          <div>
+            <DealPicker
+              key={values.customer_id}
+              value={values.deal_id}
+              customerId={values.customer_id}
+              onChange={(dealId, deal: CustomerDeal | null) => {
+                setValues((current) => ({
+                  ...current,
+                  deal_id: dealId,
+                  customer_id: current.customer_id || deal?.customer_id || "",
+                }));
+              }}
+              error={errors.deal_id}
+            />
+          </div>
+
+          <div>
+            <TotalLossPicker
+              value={values.total_loss_case_id}
+              onChange={(caseId, totalLossCase: TotalLossCase | null) => {
+                setValues((current) => ({
+                  ...current,
+                  total_loss_case_id: caseId,
+                  customer_id: current.customer_id || totalLossCase?.customer_id || "",
+                  deal_id: current.deal_id || totalLossCase?.deal_id || "",
+                }));
+              }}
+              error={errors.total_loss_case_id}
+            />
+          </div>
+
           <div>
             <label htmlFor="customer_name" className="label">
-              Associated Customer <span className="text-slate-400">(optional)</span>
+              Customer Name (legacy) <span className="text-slate-400">(optional)</span>
             </label>
             <input
               id="customer_name"
@@ -225,26 +380,15 @@ export function ExpenseForm({ mode, expenseId, locations, initial }: Props) {
           </div>
 
           <div>
-            <label htmlFor="location_id" className="label">
-              Dealership Location
-            </label>
-            <select
+            <LocationPicker
               id="location_id"
-              className={`input ${errors.location_id ? "input-error" : ""}`}
               value={values.location_id}
-              onChange={(event) => update("location_id", event.target.value)}
-            >
-              <option value="">No location</option>
-              {locations
-                .filter((location) => location.active || location.id === values.location_id)
-                .map((location) => (
-                  <option key={location.id} value={location.id}>
-                    {location.location_name}
-                    {location.active ? "" : " (inactive)"}
-                  </option>
-                ))}
-            </select>
-            {errors.location_id ? <p className="field-error">{errors.location_id}</p> : null}
+              onChange={(locationId) => update("location_id", locationId)}
+              options={locations.filter((location) => location.active || location.id === values.location_id)}
+              allowEmpty
+              emptyLabel="No location"
+              error={errors.location_id}
+            />
           </div>
 
           <div>
@@ -281,7 +425,23 @@ export function ExpenseForm({ mode, expenseId, locations, initial }: Props) {
           </div>
 
           <div className="sm:col-span-2 lg:col-span-3">
-            <VehiclePicker selected={vehicles} onChange={setVehicles} />
+            <VehiclePicker
+              selected={vehicles}
+              onChange={setVehicles}
+              locations={locations}
+              defaultLocationId={values.location_id}
+              customer={
+                selectedCustomer
+                  ? {
+                      id: selectedCustomer.id,
+                      name: `${selectedCustomer.first_name} ${selectedCustomer.last_name}`.trim(),
+                      phone: selectedCustomer.phone,
+                      email: selectedCustomer.email,
+                      state: selectedCustomer.state,
+                    }
+                  : null
+              }
+            />
           </div>
 
           <div className="sm:col-span-2 lg:col-span-3">

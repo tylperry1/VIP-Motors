@@ -14,6 +14,7 @@ import { saleStatusLabel, statusLabel, titleSourceLabel } from "@/lib/constants"
 import { formatDate, formatDateTime } from "@/lib/format";
 import { getStatusHistory, getVehicle, getVehicleDocuments } from "@/lib/vehicles";
 import { getSubmissionDocuments, getSubmissionForVehicle } from "@/lib/titles-out";
+import { getTotalLossForVehicle } from "@/lib/total-loss";
 import { isUuid } from "@/lib/validation";
 
 export const dynamic = "force-dynamic";
@@ -34,7 +35,7 @@ function InfoCell({
 }: {
   icon: React.ReactNode;
   label: string;
-  value: string;
+  value: React.ReactNode;
 }) {
   return (
     <div className="flex items-start gap-3 px-4 py-4">
@@ -65,10 +66,11 @@ export default async function VehicleDetailPage({ params }: Params) {
   const vehicle = await getVehicle(id);
   if (!vehicle) notFound();
 
-  const [documents, history, submission] = await Promise.all([
+  const [documents, history, submission, totalLoss] = await Promise.all([
     getVehicleDocuments(id),
     getStatusHistory(id),
     getSubmissionForVehicle(id),
+    getTotalLossForVehicle(id),
   ]);
   const submissionDocuments = submission ? await getSubmissionDocuments(submission.id) : [];
 
@@ -148,9 +150,65 @@ export default async function VehicleDetailPage({ params }: Params) {
           Customer Information
         </h2>
         <dl className="grid grid-cols-1 gap-5 px-5 py-5 sm:grid-cols-3">
-          <DetailRow label="Customer Name" value={vehicle.customer_name ?? "Not sold — no customer on file"} />
+          <DetailRow
+            label="Customer Name"
+            value={
+              vehicle.customer_id ? (
+                <Link href={`/customers/${vehicle.customer_id}`} className="font-semibold text-brand-700 hover:text-brand-800">
+                  {vehicle.customer_name ?? "Open customer"}
+                </Link>
+              ) : (
+                vehicle.customer_name ?? "Not sold — no customer on file"
+              )
+            }
+          />
+          <DetailRow label="Customer ID" value={vehicle.customer_number ?? "—"} />
           <DetailRow label="Phone" value={vehicle.customer_phone} />
           <DetailRow label="Email" value={vehicle.customer_email} />
+        </dl>
+      </section>
+
+      <section className="card">
+        <h2 className="border-b border-slate-200 px-5 py-4 text-base font-semibold text-slate-900">
+          Related Records
+        </h2>
+        <dl className="grid grid-cols-1 gap-5 px-5 py-5 sm:grid-cols-3">
+          <DetailRow
+            label="Customer Profile"
+            value={
+              vehicle.customer_id ? (
+                <Link href={`/customers/${vehicle.customer_id}`} className="font-semibold text-brand-700 hover:text-brand-800">
+                  Open customer profile
+                </Link>
+              ) : (
+                "Not linked"
+              )
+            }
+          />
+          <DetailRow
+            label="Deal Record"
+            value={
+              vehicle.deal_id ? (
+                <Link href={`/deals/${vehicle.deal_id}`} className="font-semibold text-brand-700 hover:text-brand-800">
+                  Deal {vehicle.deal_number ?? ""}
+                </Link>
+              ) : (
+                "No deal record"
+              )
+            }
+          />
+          <DetailRow
+            label="Total Loss"
+            value={
+              totalLoss ? (
+                <Link href={`/total-loss/${totalLoss.id}`} className="font-semibold text-brand-700 hover:text-brand-800">
+                  {totalLoss.insurance_company} · {totalLoss.claim_number ?? "No claim #"}
+                </Link>
+              ) : (
+                "No total-loss case"
+              )
+            }
+          />
         </dl>
       </section>
 
@@ -230,7 +288,19 @@ export default async function VehicleDetailPage({ params }: Params) {
       </div>
 
       <div className="mt-5 grid grid-cols-1 divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white shadow-card sm:grid-cols-2 sm:divide-y-0 lg:grid-cols-4 lg:divide-x">
-        <InfoCell icon={<UserIcon className="h-4 w-4" />} label="Customer" value={vehicle.customer_name ?? "—"} />
+        <InfoCell
+          icon={<UserIcon className="h-4 w-4" />}
+          label="Customer"
+          value={
+            vehicle.customer_id ? (
+              <Link href={`/customers/${vehicle.customer_id}`} className="hover:text-brand-700">
+                {vehicle.customer_name ?? "Open customer"}
+              </Link>
+            ) : (
+              vehicle.customer_name ?? "—"
+            )
+          }
+        />
         <InfoCell icon={<MapPinIcon className="h-4 w-4" />} label="Location" value={vehicle.location_name} />
         <InfoCell icon={<MapPinIcon className="h-4 w-4" />} label="BMV State" value={vehicle.bmv_state ?? "—"} />
         <InfoCell

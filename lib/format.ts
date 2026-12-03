@@ -1,7 +1,8 @@
-export function formatDate(value: string | null | undefined): string {
+export function formatDate(value: string | Date | null | undefined): string {
   if (!value) return "—";
-  const [year, month, day] = value.slice(0, 10).split("-");
-  if (!year || !month || !day) return value;
+  const raw = value instanceof Date ? value.toISOString().slice(0, 10) : value;
+  const [year, month, day] = raw.slice(0, 10).split("-");
+  if (!year || !month || !day) return raw;
   return `${month}/${day}/${year}`;
 }
 

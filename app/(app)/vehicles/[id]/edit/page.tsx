@@ -49,6 +49,7 @@ export default async function EditVehiclePage({ params }: Params) {
           model: vehicle.model,
           location_id: vehicle.location_id,
           sale_status: vehicle.sale_status,
+          customer_id: vehicle.customer_id ?? "",
           customer_name: vehicle.customer_name ?? "",
           customer_phone: vehicle.customer_phone ?? "",
           customer_email: vehicle.customer_email ?? "",

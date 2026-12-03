@@ -10,6 +10,9 @@ export type Vehicle = {
   model: string;
   location_id: string;
   location_name: string;
+  customer_id: string | null;
+  customer_number?: string | null;
+  deal_id: string | null;
   sale_status: string;
   customer_name: string | null;
   customer_phone: string | null;
@@ -42,9 +45,12 @@ export type Vehicle = {
 
 export type DocumentRecord = {
   id: string;
+  customer_id: string | null;
   vehicle_id: string | null;
+  deal_id: string | null;
   expense_id: string | null;
   title_submission_id: string | null;
+  total_loss_id: string | null;
   original_filename: string;
   storage_path: string;
   document_category: string;
@@ -87,6 +93,7 @@ export type VehicleListFilters = {
   dir?: string;
   page?: number;
   pageSize?: number;
+  titleQueue?: boolean;
 };
 
 export type VehicleListResult = {
@@ -137,6 +144,7 @@ function normalizeFilters(filters: VehicleListFilters) {
     page,
     sort,
     dir,
+    titleQueue: filters.titleQueue === true,
   };
 }
 
@@ -156,22 +164,24 @@ const WHERE = `
   AND ($6 = '' OR v.bmv_state = $6)
   AND (NULLIF($7, '') IS NULL OR v.purchase_date >= NULLIF($7, '')::date)
   AND (NULLIF($8, '') IS NULL OR v.purchase_date <= NULLIF($8, '')::date)
+  AND ($9 = false OR v.status NOT IN ('completed', 'title_issued'))
 `;
 
 export async function listVehicles(filters: VehicleListFilters): Promise<VehicleListResult> {
-  const { search, status, state, locationId, saleStatus, bmvState, purchaseFrom, purchaseTo, pageSize, page, sort, dir } =
+  const { search, status, state, locationId, saleStatus, bmvState, purchaseFrom, purchaseTo, pageSize, page, sort, dir, titleQueue } =
     normalizeFilters(filters);
   const offset = (page - 1) * pageSize;
-  const params = [search, status, state, locationId, saleStatus, bmvState, purchaseFrom, purchaseTo];
+  const params = [search, status, state, locationId, saleStatus, bmvState, purchaseFrom, purchaseTo, titleQueue];
 
   const [rows, countRows] = await Promise.all([
     query<Vehicle>(
-      `SELECT v.*, l.location_name
+      `SELECT v.*, l.location_name, c.customer_number
          FROM vehicles v
          JOIN locations l ON l.id = v.location_id
+         LEFT JOIN customers c ON c.id = v.customer_id
         ${WHERE}
         ORDER BY ${SORT_COLUMNS[sort]} ${dir} NULLS LAST, v.created_at DESC
-        LIMIT $9 OFFSET $10`,
+        LIMIT $10 OFFSET $11`,
       [...params, pageSize, offset],
     ),
     query<{ total: number }>(
@@ -195,24 +205,26 @@ export async function listVehicles(filters: VehicleListFilters): Promise<Vehicle
 
 /** Every record matching the filters, capped for a spreadsheet export. */
 export async function listVehiclesForExport(filters: VehicleListFilters): Promise<Vehicle[]> {
-  const { search, status, state, locationId, saleStatus, bmvState, purchaseFrom, purchaseTo, sort, dir } =
+  const { search, status, state, locationId, saleStatus, bmvState, purchaseFrom, purchaseTo, sort, dir, titleQueue } =
     normalizeFilters(filters);
   return query<Vehicle>(
-    `SELECT v.*, l.location_name
+          `SELECT v.*, l.location_name, c.customer_number
        FROM vehicles v
        JOIN locations l ON l.id = v.location_id
+       LEFT JOIN customers c ON c.id = v.customer_id
       ${WHERE}
       ORDER BY ${SORT_COLUMNS[sort]} ${dir} NULLS LAST, v.created_at DESC
       LIMIT 50000`,
-    [search, status, state, locationId, saleStatus, bmvState, purchaseFrom, purchaseTo],
+    [search, status, state, locationId, saleStatus, bmvState, purchaseFrom, purchaseTo, titleQueue],
   );
 }
 
 export async function getVehicle(id: string): Promise<Vehicle | null> {
   const rows = await query<Vehicle>(
-    `SELECT v.*, l.location_name
+    `SELECT v.*, l.location_name, c.customer_number
        FROM vehicles v
        JOIN locations l ON l.id = v.location_id
+       LEFT JOIN customers c ON c.id = v.customer_id
       WHERE v.id = $1
       LIMIT 1`,
     [id],

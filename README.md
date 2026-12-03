@@ -1,6 +1,6 @@
 # VIP Motors Title Tracker
 
-Private internal application for tracking vehicle title records and securely managing associated title documents.
+Private internal application for tracking vehicle title records, total-loss claims and securely managing associated documents.
 
 - **Framework:** Next.js 15 (App Router), React 19, TypeScript, Tailwind CSS
 - **Database:** PostgreSQL (Neon, provisioned through the Vercel Marketplace)
@@ -14,14 +14,21 @@ Private internal application for tracking vehicle title records and securely man
 
 1. **Sign in** (`/login`) with password reset support.
 2. **Dashboard** (`/dashboard`) — active title counts, work needing attention, recent expenses and outstanding reimbursements.
-3. **Title Tracker** (`/vehicles`) — one searchable table with every title field, sorting, status/location/state/BMV/purchase-date filters and Excel export.
-4. **New / edit title** (`/vehicles/new`, `/vehicles/:id/edit`) — deal, customer, vehicle, BMV state, payment and deadline fields, with a manager-approved duplicate VIN override.
-5. **Title record** (`/vehicles/:id`) — customer, vehicle, deal, deadlines, notes, status history, documents and the Titles Out submission.
-6. **Titles Out** (`/titles-out`) — every submission with BMV date, receipt date, tracking, check and status.
-7. **Expenses** (`/expenses`, `/expenses/new`, `/expenses/:id`) — title and general dealership expenses, VIN links, receipts, reimbursement tracking and Excel export.
-8. **Excel Import** (`/import`, managers and administrators) — workbook upload, import history, per-sheet results, skipped/review rows and preserved reference sheets.
-9. **Users** (`/users`, administrators only) — account creation and password reset links.
-10. **First-run setup** (`/setup`) — creates the initial administrator; only available while no users exist, and only for the address in `INITIAL_ADMIN_EMAIL`.
+3. **Customers** (`/customers`, `/customers/new`, `/customers/:id`, `/customers/:id/edit`) — the central customer record, with unique `CUS-######` IDs, duplicate warnings, contact details, notes and nine profile tabs: Overview, Vehicles, Deals, Titles, Total Loss, Documents, Expenses, Notes & Communication and Activity History.
+4. **Vehicles / Title Tracker** (`/vehicles`, `/vehicles?view=title`) — one searchable table with every title field, sorting, status/location/state/BMV/purchase-date filters and Excel export. The Title Tracker view limits the same table to open title work so it is a filter, not a duplicate page.
+5. **Title Work** — Title Tracker, Titles Out and Total Loss Tracker are three views over the same title records; there are no separate queue pages.
+6. **New / edit title** (`/vehicles/new`, `/vehicles/:id/edit`) — searchable customer selection (or create a customer without leaving the form), deal, vehicle, BMV state, payment and deadline fields, with a manager-approved duplicate VIN override.
+7. **Title record** (`/vehicles/:id`) — customer, vehicle, deal, related deal/total-loss records, deadlines, notes, status history, documents and the Titles Out submission.
+8. **Titles Out** (`/titles-out`) — every submission with BMV date, receipt date, tracking, check and status.
+9. **Documents & Receipts** (`/documents`) — the central library for every file, showing category, upload date, uploader and all linked records.
+10. **Expenses & Reimbursements** (`/expenses`, `/expenses/new`, `/expenses/:id`) — title and general dealership expenses with optional customer, deal, total-loss, VIN, receipt and reimbursement links and Excel export. General expenses do not need a customer. The expense form can create a new vehicle inline without leaving the page or losing entered expense data; the dealership-location selector is searchable.
+11. **Total Loss Tracker** (`/total-loss`, `/total-loss/new`, `/total-loss/:id`) — insurance claims, settlement and lienholder payoff tracking, customer follow-ups, total-loss paperwork and title handoff.
+12. **Reports & Exports** (`/reports`) — title and expense Excel exports.
+13. **BMV Forms** (`/resources`) and **BMV Locations** (`/bmv-locations`) — the dealership resource library and a location overview with vehicle/open-title counts.
+14. **Settings** (`/settings`) — account, dealer-tool and role-gated administrative links; **System Health** (`/system-health`, Master Admin) — database, storage, migration and relationship checks.
+15. **Excel Import** (`/import`, managers and administrators) — workbook upload, import history, per-sheet results, skipped/review rows and preserved reference sheets.
+16. **Users** (`/users`, administrators only) — account creation and password reset links.
+17. **First-run setup** (`/setup`) — creates the initial administrator; only available while no users exist, and only for the address in `INITIAL_ADMIN_EMAIL`.
 
 ## Title statuses
 
@@ -29,17 +36,30 @@ Private internal application for tracking vehicle title records and securely man
 
 The earlier statuses (`Awaiting Title`, `Title Received`, `Needs Processing`, `Submitted to BMV`, `Issue / Rejection`, `Title Issued`) remain selectable under **Legacy statuses** so historical records keep their value. Every status change writes a `status_history` row with the responsible user and timestamp.
 
+## Total-loss statuses
+
+`Newly Reported` · `Waiting on Insurance` · `Insurance Approved` · `Awaiting Settlement Check` · `Awaiting Lienholder Payoff` · `Awaiting Title` · `Title Received` · `Completed`.
+
+Total-loss cases link to an existing title record, so the customer and vehicle are stored once on `vehicles`. If no title record exists, the tracker creates one using the supplied VIN and customer details; a duplicate VIN is linked instead of duplicated, and a second active total-loss case for the same vehicle is rejected. Settlement check, lienholder payoff, title receipt, transfer, BMV submission and title-requirement flags are tracked on the case. Any balance shown is a reference only and is never treated as payable to the customer until all balances and requirements are confirmed.
+
 ## Data model
 
 | Table | Purpose |
 | --- | --- |
 | `users` | id, name, email (unique, case-insensitive), password_hash, role (`admin`/`user`), is_active |
-| `vehicles` | full title record; VIN unique (case-insensitive), indexes for status, state, date added and trigram search |
-| `documents` | metadata for each stored file: vehicle_id, original filename, storage path, category, MIME type, size, uploader |
+| `customers` | unique `CUS-######` number, name, phone, email, address, city/state/ZIP, notes, review flag and timestamps |
+| `customer_notes` | note type (note, phone, email, text, meeting, other), subject, body, contact date, author |
+| `customer_vehicles` | ownership history: customer, vehicle, relationship (current/previous/co-owner), current flag and dates |
+| `deals` | deal number, customer, vehicle, dealership location, purchase/sale dates and review flag |
+| `deal_vehicles` | join table for the vehicles on a deal |
+| `vehicles` | full title record; VIN unique (case-insensitive), optional `customer_id`/`deal_id`, indexes for status, state, date added and trigram search |
+| `documents` | metadata for each stored file: optional customer, vehicle, deal, expense, title-submission and total-loss links, original filename, storage path, category, MIME type, size, uploader |
 | `status_history` | previous/new status, changed_by, changed_at |
 | `title_submissions` | Titles Out: one row per title record with BMV state/date, receipt date, party, tracking number, check, notes and status |
 | `expenses` | expense date, description, category, amount, payment method, customer, VIN text, location, reimbursement status/date, notes and source sheet |
 | `expense_vehicles` | links an expense to one or more title records (VINs) |
+| `total_loss_cases` | one case per linked vehicle: insurance/claim/adjuster, accident and total-loss dates, settlement/payoff amounts, payment flags, title/BMV handoff, status and notes |
+| `total_loss_followups` | customer contact date, method, person, discussion, next follow-up date and outstanding requirements |
 | `import_batches` | each uploaded workbook, its filename, uploader and import summary |
 | `import_reference_rows` | Sheet24, zzzz, CVR and skipped/review rows preserved verbatim for later review |
 | `locations` | dealership locations: location_name (unique, case-insensitive), active |
@@ -50,9 +70,23 @@ Every vehicle belongs to a dealership location (`location_id`) and carries a `sa
 
 Three locations are seeded by migration 002 (`VIP Motors IN`, `VIP Motors OH`, `VIP Motors Cincy`); administrators can rename them on the Users screen. The unique index on `lower(location_name)` makes reseeding idempotent.
 
-Foreign keys cascade from `vehicles` to `documents`, `status_history` and `title_submissions`; from `expenses` to its documents and VIN links. Deleting a vehicle or expense removes its stored blobs first, then the database rows. Documents belong to exactly one owner: a title record, a title submission (returned title) or an expense (receipt).
+Foreign keys cascade from `vehicles` to `documents`, `status_history`, `title_submissions` and `total_loss_cases`; from `expenses` to its documents and VIN links; from `total_loss_cases` to its follow-ups and documents. Deleting a vehicle or expense removes its stored blobs first, then the database rows.
+
+Documents use a central library but may link to any combination of customer, vehicle, deal, title submission, expense and total-loss case, so the same file appears on every linked record without being duplicated. A document can also be customer-only, deal-only or a general dealership file. Total-loss documents use the case-scoped `vip-motors/total-loss/<caseId>/` private storage prefix and include insurance paperwork, settlement letters, valuation reports, payoff statements, insurance payment records, title documents, BMV receipts and customer correspondence. Document uploads accept PDF, JPG, PNG, HEIC, XLSX, XLS and CSV up to 25 MB.
 
 Title records also carry the workbook fields `deal_number`, `bmv_state`, `paid_via`, `contact_date` and `complete_by`. Imported rows keep `source_sheet`, `source_row`, `import_batch_id`, `needs_review` and `review_note`.
+
+## Customers, deals and relationship migration
+
+Migration 009 adds customer, deal, ownership-history and document/expense relationship tables without deleting or rewriting existing records:
+
+- Customers are backfilled by email first, then phone, then normalized name + state. Name-only matches are flagged `needs_review`; same-name records are never merged automatically. Different names that share an email or phone are merged under one customer and flagged for identity review.
+- Deals are backfilled from `deal_number + location + customer`; existing duplicate VINs and deal numbers are preserved and flagged.
+- `vehicles.customer_id`/`deal_id`, `total_loss_cases.deal_id` and `expenses.customer_id`/`deal_id`/`total_loss_case_id` are additive nullable links. Existing vehicle, title, total-loss, expense and document rows stay intact.
+- Existing documents inherit customer/deal links from their vehicle, expense, title submission or total-loss case.
+- New vehicle and total-loss records automatically find or create the matching customer and sync the deal record. New expenses can link to a customer, deal, total-loss case and one or more vehicles; all links remain optional.
+- Migration 010 flags sold vehicles with no customer and deal numbers without a deal record. Migration 011 clears expense customer/deal links that came from vehicles pointing at more than one customer or deal, flags expenses whose linked vehicles have incomplete customer/deal links, and leaves those expenses for review. Flags are review notes only; no record is merged or deleted.
+- The global header search finds customers by name/phone/email, vehicles by VIN/vehicle/customer/deal, deals by number/VIN/customer and total-loss cases by claim/insurer/customer/VIN.
 
 ## Environment variables
 
@@ -160,14 +194,16 @@ Sign-in becomes two-step: a correct password returns a single-use, ten-minute ch
 - Every page under `/vehicles` and `/users` requires a session; every API route re-checks authentication, and administrator routes check the role server-side.
 - Login and setup attempts are rate-limited in memory per IP/email. Setup additionally refuses every address except `INITIAL_ADMIN_EMAIL` and fails closed when that variable is unset, so a public deployment URL cannot be claimed by an unknown visitor.
 - All SQL uses parameterised queries.
-- Documents are stored in a **private** Blob store. The browser never receives a storage URL: uploads use short-lived client tokens scoped to one vehicle folder, and previews/downloads stream through `/api/documents/:id/file` after an authorization check.
-- File type and size are re-validated server-side against the stored blob (PDF, JPG, PNG, HEIC; 25 MB max).
+- Documents are stored in a **private** Blob store. The browser never receives a storage URL: uploads use short-lived client tokens scoped to one record folder (customer, vehicle, deal, expense, title submission or total-loss case), and previews/downloads stream through `/api/documents/:id/file` after an authorization check.
+- File type and size are re-validated server-side against the stored blob (PDF, JPG, PNG, HEIC, XLSX, XLS, CSV; 25 MB max).
 - Security headers (CSP, HSTS, `X-Frame-Options: DENY`, `nosniff`, referrer and permissions policies) are set in `next.config.ts`.
 - No secrets are committed; `.env*` files are git-ignored.
 
 ## Testing
 
-`scripts/e2e-local.mjs` exercises the real HTTP surface against a running server: first-run setup, login/logout, invalid credentials, vehicle create/edit/search/filter/pagination/delete, VIN rules, status history, user creation, password resets, role restrictions and document authorization.
+`scripts/e2e-local.mjs` exercises the real HTTP surface against a running server: first-run setup, login/logout, invalid credentials, vehicle create/edit/search/filter/pagination/delete, VIN rules, status history, user creation, password resets, role restrictions and document authorization. Total-loss cases share those vehicle and document routes, and have their own create/link, status, follow-up and filter routes under `/api/total-loss`.
+
+The customer/deal relationship surface was also smoke-tested directly against a local PostgreSQL database: customer create/edit, duplicate detection, notes, customer-linked vehicle creation, automatic deal creation, total-loss linking, expense linking and global search by deal/claim. Document upload requires `BLOB_READ_WRITE_TOKEN`; without it the library and existing attachments render, but live upload cannot be exercised locally.
 
 ```bash
 npm run dev                      # in one terminal

@@ -1,10 +1,12 @@
 import { ApiError, apiHandler, readJson } from "@/lib/api";
 import { requireUser } from "@/lib/auth";
 import { query, withTransaction } from "@/lib/db";
-import { deleteStoredDocument } from "@/lib/blob";
+import { deleteStoredDocuments } from "@/lib/blob";
 import { getVehicle, type Vehicle } from "@/lib/vehicles";
 import { isUuid, validateVehicle } from "@/lib/validation";
 import { canOverrideDuplicate } from "@/lib/roles";
+import { ensureCustomerForVehicle, linkVehicleToCustomer, unlinkVehicleCustomer } from "@/lib/customers";
+import { syncDealForVehicle } from "@/lib/deals";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -135,6 +137,38 @@ export async function PATCH(request: Request, { params }: Params) {
         );
       }
 
+      if (values.sale_status === "sold") {
+        const explicitCustomerId = typeof body.customer_id === "string" ? body.customer_id : "";
+        if (explicitCustomerId) {
+          if (!isUuid(explicitCustomerId)) {
+            throw new ApiError(400, "Select a valid customer.", { customer_id: "Select a valid customer." });
+          }
+          const customer = await client.query<{ id: string }>(
+            "SELECT id FROM customers WHERE id = $1 LIMIT 1",
+            [explicitCustomerId],
+          );
+          if (!customer.rows[0]) {
+            throw new ApiError(400, "Selected customer not found.", { customer_id: "Selected customer not found." });
+          }
+          await linkVehicleToCustomer(client, id, explicitCustomerId);
+        } else {
+          await ensureCustomerForVehicle(
+            client,
+            {
+              id,
+              customer_name: values.customer_name,
+              customer_phone: values.customer_phone,
+              customer_email: values.customer_email,
+              state: values.state,
+            },
+            user.id,
+          );
+        }
+      } else {
+        await unlinkVehicleCustomer(client, id);
+      }
+
+      await syncDealForVehicle(client, id, user.id);
       return { vehicle: updated.rows[0] };
     });
 
@@ -152,7 +186,8 @@ export async function PATCH(request: Request, { params }: Params) {
       );
     }
 
-    return Response.json({ vehicle: outcome.vehicle });
+    const vehicle = await getVehicle(id);
+    return Response.json({ vehicle });
   });
 }
 
@@ -168,18 +203,19 @@ export async function DELETE(_request: Request, { params }: Params) {
     const documents = await query<{ storage_path: string }>(
       `SELECT storage_path FROM documents
         WHERE vehicle_id = $1
-           OR title_submission_id IN (SELECT id FROM title_submissions WHERE vehicle_id = $1)`,
+           OR title_submission_id IN (SELECT id FROM title_submissions WHERE vehicle_id = $1)
+           OR total_loss_id IN (SELECT id FROM total_loss_cases WHERE vehicle_id = $1)`,
       [id],
     );
 
     // Remove stored files first so a storage failure never leaves orphaned blobs.
-    for (const document of documents) {
-      try {
-        await deleteStoredDocument(document.storage_path);
-      } catch (error) {
-        console.error("[vehicles] failed to delete blob", document.storage_path, error);
-        throw new ApiError(502, "Could not remove the vehicle's documents from storage. Nothing was deleted.");
-      }
+    const failed = await deleteStoredDocuments(documents.map((document) => document.storage_path));
+    if (failed.length > 0) {
+      console.error("[vehicles] failed to delete blobs", failed);
+      throw new ApiError(
+        502,
+        `${failed.length} of ${documents.length} document files could not be removed from storage. The vehicle was not deleted; retry to finish.`,
+      );
     }
 
     await query("DELETE FROM vehicles WHERE id = $1", [id]);
