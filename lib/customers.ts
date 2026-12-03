@@ -310,6 +310,21 @@ export async function updateCustomer(id: string, values: CustomerValues): Promis
   });
 }
 
+export async function deleteCustomer(id: string): Promise<boolean> {
+  return withTransaction(async (client) => {
+    const existing = await client.query<{ id: string }>(
+      "SELECT id FROM customers WHERE id = $1 FOR UPDATE",
+      [id],
+    );
+    if (!existing.rows[0]) return false;
+
+    // Customer notes and ownership links cascade. Vehicles, deals, expenses and
+    // documents keep their records; their customer link is cleared instead.
+    await client.query("DELETE FROM customers WHERE id = $1", [id]);
+    return true;
+  });
+}
+
 export function validateCustomerNote(body: Record<string, unknown>):
   | { ok: true; values: { note_type: string; subject: string | null; body: string; contacted_on: string } }
   | { ok: false; errors: Record<string, string> } {

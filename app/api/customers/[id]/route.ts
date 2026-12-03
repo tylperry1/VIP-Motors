@@ -2,6 +2,7 @@ import { ApiError, apiHandler, readJson } from "@/lib/api";
 import { requireUser } from "@/lib/auth";
 import { query } from "@/lib/db";
 import {
+  deleteCustomer,
   findCustomerDuplicates,
   getCustomer,
   getCustomerDeals,
@@ -65,5 +66,16 @@ export async function PATCH(request: Request, { params }: Params) {
 
     const customer = await updateCustomer(id, result.values);
     return Response.json({ customer });
+  });
+}
+
+export async function DELETE(_request: Request, { params }: Params) {
+  return apiHandler(async () => {
+    await requireUser();
+    const { id } = await params;
+    if (!isUuid(id)) throw new ApiError(404, "Customer not found.");
+    const deleted = await deleteCustomer(id);
+    if (!deleted) throw new ApiError(404, "Customer not found.");
+    return Response.json({ ok: true });
   });
 }

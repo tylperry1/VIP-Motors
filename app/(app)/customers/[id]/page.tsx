@@ -14,6 +14,7 @@ import {
   UserIcon,
 } from "@/components/Icons";
 import { CustomerNotes } from "@/components/CustomerNotes";
+import { DeleteRecordButton } from "@/components/DeleteRecordButton";
 import { DocumentsSection } from "@/components/DocumentsSection";
 import { MarkCustomerReviewed } from "@/components/MarkCustomerReviewed";
 import { StatusBadge } from "@/components/StatusBadge";
@@ -136,10 +137,23 @@ export default async function CustomerDetailPage({ params, searchParams }: Param
             <PlusIcon className="h-4 w-4" />
             Add Vehicle
           </Link>
+          <Link href={`/customers/${customer.id}/deals/new`} className="btn-secondary">
+            <PlusIcon className="h-4 w-4" />
+            Add Deal
+          </Link>
           <Link href={`/customers/${customer.id}/edit`} className="btn-primary">
             <PencilIcon className="h-4 w-4" />
             Edit Customer
           </Link>
+          <DeleteRecordButton
+            endpoint={`/api/customers/${customer.id}`}
+            label="Delete Customer"
+            title="Delete customer?"
+            description={`This permanently deletes ${customerDisplayName(customer) || "this customer"}. Their notes and ownership history are deleted. Vehicles, deals, expenses and documents stay in the system but are unlinked from this customer. This cannot be undone.`}
+            confirmLabel="Delete Customer"
+            redirectTo="/customers"
+            className="btn-secondary text-red-600 hover:bg-red-50 hover:text-red-700"
+          />
         </div>
       </div>
 
@@ -353,28 +367,43 @@ export default async function CustomerDetailPage({ params, searchParams }: Param
         ) : null}
 
         {tab === "deals" ? (
-          deals.length === 0 ? (
-            <Empty title="No deals linked" text="Deal records are created from the deal number on a vehicle record." />
-          ) : (
-            <div className="card overflow-hidden">
-              <ul className="divide-y divide-slate-100">
-                {deals.map((deal) => (
-                  <li key={deal.id} className="flex flex-col gap-1 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
-                    <div>
-                      <Link href={`/deals/${deal.id}`} className="text-sm font-semibold text-slate-900 hover:text-brand-600">
-                        Deal {deal.deal_number}
-                      </Link>
-                      <p className="text-xs text-slate-500">
-                        {deal.vin ? `${deal.year} ${deal.make} ${deal.model} · ${deal.vin}` : "No vehicle linked"}
-                      </p>
-                      <p className="text-xs text-slate-500">{deal.location_name ?? "No location"}</p>
-                    </div>
-                    <p className="text-xs text-slate-500">Purchase {formatDate(deal.purchase_date)}</p>
-                  </li>
-                ))}
-              </ul>
+          <div className="space-y-3">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <p className="text-sm text-slate-500">
+                {deals.length === 0
+                  ? "No deals linked yet."
+                  : `${deals.length} deal${deals.length === 1 ? "" : "s"} linked to this customer.`}
+              </p>
+              <Link href={`/customers/${customer.id}/deals/new`} className="btn-primary">
+                <PlusIcon className="h-4 w-4" /> Add Deal
+              </Link>
             </div>
-          )
+            {deals.length === 0 ? (
+              <Empty
+                title="No deals linked"
+                text="Add a deal here, or set a deal number on one of this customer’s vehicles."
+              />
+            ) : (
+              <div className="card overflow-hidden">
+                <ul className="divide-y divide-slate-100">
+                  {deals.map((deal) => (
+                    <li key={deal.id} className="flex flex-col gap-1 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+                      <div>
+                        <Link href={`/deals/${deal.id}`} className="text-sm font-semibold text-slate-900 hover:text-brand-600">
+                          Deal {deal.deal_number}
+                        </Link>
+                        <p className="text-xs text-slate-500">
+                          {deal.vin ? `${deal.year} ${deal.make} ${deal.model} · ${deal.vin}` : "No vehicle linked"}
+                        </p>
+                        <p className="text-xs text-slate-500">{deal.location_name ?? "No location"}</p>
+                      </div>
+                      <p className="text-xs text-slate-500">Purchase {formatDate(deal.purchase_date)}</p>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
         ) : null}
 
         {tab === "titles" ? (
