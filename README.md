@@ -205,10 +205,13 @@ Sign-in becomes two-step: a correct password returns a single-use, ten-minute ch
 
 The customer/deal relationship surface was also smoke-tested directly against a local PostgreSQL database: customer create/edit, duplicate detection, notes, customer-linked vehicle creation, automatic deal creation, total-loss linking, expense linking and global search by deal/claim. Document upload requires `BLOB_READ_WRITE_TOKEN`; without it the library and existing attachments render, but live upload cannot be exercised locally.
 
+The primary-deal cleanup has a repeatable integration test. It runs the real `syncDealForVehicle` inside a transaction, checks changing and clearing a vehicle's deal number, preserves an unrelated `deal_vehicles` membership, and rolls all test rows back. It refuses to run against a non-local database.
+
 ```bash
-npm run dev                      # in one terminal
-node scripts/e2e-local.mjs       # in another
+DATABASE_URL="postgres://postgres@127.0.0.1:55432/vipmotors" npm run test:deal-cleanup
 ```
+
+`npm run dev` starts the app; `node scripts/e2e-local.mjs` exercises the HTTP surface against a running server.
 
 ## Backup and recovery
 
