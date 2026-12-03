@@ -149,7 +149,7 @@ export default async function CustomerDetailPage({ params, searchParams }: Param
             endpoint={`/api/customers/${customer.id}`}
             label="Delete Customer"
             title="Delete customer?"
-            description={`This permanently deletes ${customerDisplayName(customer) || "this customer"}. Their notes and ownership history are deleted. Vehicles, deals, expenses and documents stay in the system but are unlinked from this customer. This cannot be undone.`}
+            description={`This permanently deletes ${customerDisplayName(customer) || "this customer"}. Their notes and ownership history are deleted. Vehicles, deals, expenses and documents stay in the system but are unlinked from this customer, and their name, phone and email are cleared from linked vehicles and expenses. This cannot be undone.`}
             confirmLabel="Delete Customer"
             redirectTo="/customers"
             className="btn-secondary text-red-600 hover:bg-red-50 hover:text-red-700"

@@ -9,6 +9,7 @@
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "test:deal-cleanup": "node scripts/test-deal-cleanup.mjs",
+    "test:deal-admin": "node scripts/test-deal-admin.mjs",
     "db:migrate": "node scripts/migrate.mjs",
     "resources:import": "node scripts/import-resources.mjs"
   },

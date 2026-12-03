@@ -1,5 +1,6 @@
 import type { PoolClient } from "pg";
 import { query, withTransaction } from "./db";
+import { lockDealGraph } from "./deal-locks";
 import { CUSTOMER_NOTE_TYPES, STATE_CODES } from "./constants";
 import { isUuid, optionalDate } from "./validation";
 import type { Vehicle, DocumentRecord } from "./vehicles";
@@ -312,11 +313,42 @@ export async function updateCustomer(id: string, values: CustomerValues): Promis
 
 export async function deleteCustomer(id: string): Promise<boolean> {
   return withTransaction(async (client) => {
+    await lockDealGraph(client);
     const existing = await client.query<{ id: string }>(
       "SELECT id FROM customers WHERE id = $1 FOR UPDATE",
       [id],
     );
     if (!existing.rows[0]) return false;
+
+    // Clear the legacy display copies before the customer link disappears, so a
+    // later vehicle save does not recreate the deleted customer from its name.
+    await client.query(
+      `UPDATE vehicles
+          SET customer_name = NULL, customer_phone = NULL, customer_email = NULL
+        WHERE customer_id = $1`,
+      [id],
+    );
+    await client.query(
+      `UPDATE expenses e
+          SET customer_name = NULL
+        WHERE e.customer_id = $1
+           OR (
+             e.customer_id IS NULL
+             AND e.customer_name IS NOT NULL
+             AND EXISTS (
+               SELECT 1
+                 FROM expense_vehicles ev
+                 JOIN vehicles v ON v.id = ev.vehicle_id
+                WHERE ev.expense_id = e.id AND v.customer_id = $1
+             )
+             AND lower(trim(e.customer_name)) = (
+               SELECT lower(trim(first_name || ' ' || last_name))
+                 FROM customers
+                WHERE id = $1
+             )
+           )`,
+      [id],
+    );
 
     // Customer notes and ownership links cascade. Vehicles, deals, expenses and
     // documents keep their records; their customer link is cleared instead.

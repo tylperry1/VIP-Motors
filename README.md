@@ -211,6 +211,12 @@ The primary-deal cleanup has a repeatable integration test. It runs the real `sy
 DATABASE_URL="postgres://postgres@127.0.0.1:55432/vipmotors" npm run test:deal-cleanup
 ```
 
+Deal creation and editing have a repeatable integration test. It creates and edits a deal's number, location, dates and vehicles, saves the vehicle again to confirm the edited deal location is kept instead of split into another deal, rejects a duplicate deal number, and deletes a customer to confirm linked vehicle and expense name/phone/email copies are cleared and the customer is not recreated on the next vehicle save. It runs inside a transaction, rolls back every test row and refuses a non-local database.
+
+```bash
+DATABASE_URL="postgres://postgres@127.0.0.1:55432/vipmotors" npm run test:deal-admin
+```
+
 `npm run dev` starts the app; `node scripts/e2e-local.mjs` exercises the HTTP surface against a running server.
 
 ## Backup and recovery

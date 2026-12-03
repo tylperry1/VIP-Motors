@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { AlertIcon, SearchIcon, XIcon } from "./Icons";
 import { LocationPicker, type LocationOption } from "./LocationPicker";
+import type { CustomerDeal } from "@/lib/customers";
 
 type VehicleOption = {
   id: string;
@@ -15,9 +16,11 @@ type VehicleOption = {
 };
 
 type Props = {
-  customerId: string;
+  mode?: "create" | "edit";
+  customerId?: string | null;
   customerName: string;
   locations: LocationOption[];
+  deal?: CustomerDeal;
   defaultLocationId?: string;
 };
 
@@ -29,19 +32,35 @@ type Values = {
 };
 
 export function DealForm({
-  customerId,
+  mode = "create",
+  customerId = null,
   customerName,
   locations,
+  deal,
   defaultLocationId = "",
 }: Props) {
   const router = useRouter();
+  const isEdit = mode === "edit";
   const [values, setValues] = useState<Values>({
-    deal_number: "",
-    location_id: defaultLocationId || locations.find((location) => location.active)?.id || "",
-    purchase_date: "",
-    sale_date: "",
+    deal_number: deal?.deal_number ?? "",
+    location_id:
+      deal?.location_id ??
+      (defaultLocationId || locations.find((location) => location.active)?.id || ""),
+    purchase_date: deal?.purchase_date?.slice(0, 10) ?? "",
+    sale_date: deal?.sale_date?.slice(0, 10) ?? "",
   });
-  const [vehicle, setVehicle] = useState<VehicleOption | null>(null);
+  const [vehicle, setVehicle] = useState<VehicleOption | null>(
+    deal?.vehicle_id
+      ? {
+          id: deal.vehicle_id,
+          vin: deal.vin ?? "",
+          year: deal.year ?? 0,
+          make: deal.make ?? "",
+          model: deal.model ?? "",
+          customer_name: customerName,
+        }
+      : null,
+  );
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<VehicleOption[]>([]);
   const [open, setOpen] = useState(false);
@@ -127,8 +146,11 @@ export function DealForm({
     }
 
     try {
-      const response = await fetch(`/api/customers/${customerId}/deals`, {
-        method: "POST",
+      const endpoint = isEdit
+        ? `/api/deals/${deal?.id}`
+        : `/api/customers/${customerId}/deals`;
+      const response = await fetch(endpoint, {
+        method: isEdit ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...values, vehicle_id: vehicle.id }),
       });
@@ -188,7 +210,9 @@ export function DealForm({
               id="deal_location"
               value={values.location_id}
               onChange={(locationId) => update("location_id", locationId)}
-              options={locations.filter((location) => location.active)}
+              options={locations.filter(
+                (location) => location.active || location.id === values.location_id,
+              )}
               required
               error={errors.location_id}
             />
@@ -292,13 +316,21 @@ export function DealForm({
         <button
           type="button"
           className="btn-secondary"
-          onClick={() => router.push(`/customers/${customerId}?tab=deals`)}
+          onClick={() =>
+            router.push(isEdit ? `/deals/${deal?.id}` : `/customers/${customerId}?tab=deals`)
+          }
           disabled={saving}
         >
           Cancel
         </button>
         <button type="submit" className="btn-primary" disabled={saving}>
-          {saving ? "Adding…" : "Add Deal"}
+          {saving
+            ? isEdit
+              ? "Saving…"
+              : "Adding…"
+            : isEdit
+              ? "Save Changes"
+              : "Add Deal"}
         </button>
       </div>
     </form>

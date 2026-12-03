@@ -1,6 +1,7 @@
 import type { PoolClient } from "pg";
 import { ApiError } from "./api";
 import { query, withTransaction } from "./db";
+import { lockDealGraph } from "./deal-locks";
 import {
   STATE_CODES,
   TOTAL_LOSS_CONTACT_METHOD_VALUES,
@@ -433,6 +434,7 @@ async function findOrCreateVehicle(
 
 export async function createTotalLossCase(values: TotalLossValues, userId: string): Promise<string> {
   return withTransaction(async (client) => {
+    await lockDealGraph(client);
     const vehicleId = await findOrCreateVehicle(client, values, userId);
     const dealId = await syncDealForVehicle(client, vehicleId, userId);
     const inserted = await client.query<{ id: string }>(

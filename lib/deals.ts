@@ -1,5 +1,6 @@
 import type { PoolClient } from "pg";
 import { query } from "./db";
+import { lockDealGraph } from "./deal-locks";
 import type { CustomerDeal } from "./customers";
 
 async function detachVehicleFromPrimaryDeal(
@@ -33,6 +34,7 @@ export async function syncDealForVehicle(
   vehicleId: string,
   userId: string | null,
 ): Promise<string | null> {
+  await lockDealGraph(client);
   const vehicleResult = await client.query<{
     id: string;
     deal_number: string | null;
@@ -55,6 +57,39 @@ export async function syncDealForVehicle(
     await client.query("UPDATE vehicles SET deal_id = NULL WHERE id = $1", [vehicleId]);
     await detachVehicleFromPrimaryDeal(client, vehicleId, vehicle.deal_id, null);
     return null;
+  }
+
+  // A vehicle that already points at this deal keeps that deal and its edited
+  // location. The vehicle may sit at a different lot; re-deriving the deal from
+  // the vehicle location would otherwise split it into a second deal.
+  const primaryResult = vehicle.deal_id
+    ? await client.query<{ id: string; deal_number: string; customer_id: string | null }>(
+        "SELECT id, deal_number, customer_id FROM deals WHERE id = $1 FOR UPDATE",
+        [vehicle.deal_id],
+      )
+    : null;
+  const primary = primaryResult?.rows[0] ?? null;
+  if (
+    primary &&
+    primary.deal_number.trim().toLowerCase() === dealNumber.toLowerCase() &&
+    primary.customer_id === vehicle.customer_id
+  ) {
+    await client.query(
+      `UPDATE deals SET
+         vehicle_id = COALESCE(vehicle_id, $2),
+         purchase_date = COALESCE(purchase_date, $3),
+         sale_date = COALESCE(sale_date, $4)
+       WHERE id = $1`,
+      [primary.id, vehicle.id, vehicle.purchase_date, vehicle.sale_date],
+    );
+    await client.query("UPDATE vehicles SET deal_id = $2 WHERE id = $1", [vehicleId, primary.id]);
+    await client.query(
+      `INSERT INTO deal_vehicles (deal_id, vehicle_id, role)
+       VALUES ($1, $2, 'sold')
+       ON CONFLICT (deal_id, vehicle_id) DO NOTHING`,
+      [primary.id, vehicle.id],
+    );
+    return primary.id;
   }
 
   const lockKey = `${vehicle.location_id}|${vehicle.customer_id ?? ""}|${dealNumber.toLowerCase()}`;

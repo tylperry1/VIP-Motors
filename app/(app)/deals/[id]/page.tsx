@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ChevronLeftIcon } from "@/components/Icons";
+import { ChevronLeftIcon, PencilIcon } from "@/components/Icons";
 import { DeleteRecordButton } from "@/components/DeleteRecordButton";
 import { DocumentsSection } from "@/components/DocumentsSection";
 import { getDeal } from "@/lib/deals";
@@ -39,15 +39,20 @@ export default async function DealDetailPage({ params }: Params) {
             {deal.location_name ?? "No dealership location"} · Purchase {formatDate(deal.purchase_date)}
           </p>
         </div>
-        <DeleteRecordButton
-          endpoint={`/api/deals/${deal.id}`}
-          label="Delete Deal"
-          title="Delete deal?"
-          description={`This permanently deletes Deal ${deal.deal_number}. Its vehicle links are removed, and the deal number is cleared from its primary vehicle. Linked vehicles, documents and expenses stay in the system but are unlinked from this deal. This cannot be undone.`}
-          confirmLabel="Delete Deal"
-          redirectTo={deal.customer_id ? `/customers/${deal.customer_id}?tab=deals` : "/customers"}
-          className="btn-secondary text-red-600 hover:bg-red-50 hover:text-red-700"
-        />
+        <div className="flex flex-wrap gap-2">
+          <Link href={`/deals/${deal.id}/edit`} className="btn-secondary">
+            <PencilIcon className="h-4 w-4" /> Edit Deal
+          </Link>
+          <DeleteRecordButton
+            endpoint={`/api/deals/${deal.id}`}
+            label="Delete Deal"
+            title="Delete deal?"
+            description={`This permanently deletes Deal ${deal.deal_number}. Its vehicle links are removed, and the deal number is cleared from its primary vehicle. Linked vehicles, documents and expenses stay in the system but are unlinked from this deal. This cannot be undone.`}
+            confirmLabel="Delete Deal"
+            redirectTo={deal.customer_id ? `/customers/${deal.customer_id}?tab=deals` : "/customers"}
+            className="btn-secondary text-red-600 hover:bg-red-50 hover:text-red-700"
+          />
+        </div>
       </div>
 
       <div className="mt-5 grid grid-cols-1 gap-5 lg:grid-cols-2">

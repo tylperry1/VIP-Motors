@@ -1,6 +1,7 @@
 import { ApiError, apiHandler, readJson } from "@/lib/api";
 import { requireUser } from "@/lib/auth";
 import { query, withTransaction } from "@/lib/db";
+import { lockDealGraph } from "@/lib/deal-locks";
 import { canOverrideDuplicate } from "@/lib/roles";
 import { ensureCustomerForVehicle, linkVehicleToCustomer } from "@/lib/customers";
 import { syncDealForVehicle } from "@/lib/deals";
@@ -72,6 +73,7 @@ export async function POST(request: Request) {
     // Lock this VIN while checking and inserting so two simultaneous saves
     // cannot both create an active title record for it.
     const outcome = await withTransaction<{ conflict: DuplicateVehicle } | { vehicle: Vehicle }>(async (client) => {
+      await lockDealGraph(client);
       await client.query("SELECT pg_advisory_xact_lock(hashtext('vehicle'), hashtext(upper($1)))", [values.vin]);
 
       const duplicates = await client.query<DuplicateVehicle>(

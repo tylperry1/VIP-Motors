@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { DeleteRecordButton } from "@/components/DeleteRecordButton";
 import { PlusIcon } from "@/components/Icons";
 import { StatusBadge } from "@/components/StatusBadge";
 import {
@@ -172,9 +173,20 @@ export default async function TitlesOutPage({ searchParams }: { searchParams: Se
                   </td>
                   <td className="px-3 py-3 text-slate-600">{submission.location_name}</td>
                   <td className="px-3 py-3 text-right">
-                    <Link href={`/vehicles/${submission.vehicle_id}`} className="text-xs font-semibold text-brand-700 hover:text-brand-800">
-                      Open
-                    </Link>
+                    <div className="flex items-center justify-end gap-3">
+                      <Link href={`/vehicles/${submission.vehicle_id}`} className="text-xs font-semibold text-brand-700 hover:text-brand-800">
+                        Open
+                      </Link>
+                      <DeleteRecordButton
+                        endpoint={`/api/vehicles/${submission.vehicle_id}`}
+                        label="Delete Record"
+                        title="Delete title record?"
+                        description={`This permanently deletes the ${submission.year} ${submission.make} ${submission.model} (VIN ${submission.vin}), its documents, Titles Out information and status history. This cannot be undone.`}
+                        confirmLabel="Delete Title Record"
+                        redirectTo="/titles-out"
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-red-600 hover:text-red-700"
+                      />
+                    </div>
                   </td>
                 </tr>
               ))}

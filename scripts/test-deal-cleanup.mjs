@@ -28,6 +28,9 @@ function loadSyncDealForVehicle() {
   const dir = mkdtempSync(path.join(tmpdir(), "vip-deal-cleanup-"));
   try {
     writeFileSync(path.join(dir, "db.js"), "exports.query = async () => [];\n");
+    // This test covers row cleanup, not locking; the transaction already holds
+    // its own client. Keep the lock helper a no-op instead of loading a pool.
+    writeFileSync(path.join(dir, "deal-locks.js"), "exports.lockDealGraph = async () => {};\n");
     writeFileSync(path.join(dir, "deals.js"), compiled);
     return createRequire(path.join(dir, "load.cjs"))("./deals.js").syncDealForVehicle;
   } finally {

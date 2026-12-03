@@ -1,5 +1,6 @@
 import type { PoolClient } from "pg";
 import { withTransaction } from "./db";
+import { lockDealGraph } from "./deal-locks";
 import type { CustomerDeal } from "./customers";
 import { isUuid, optionalDate } from "./validation";
 
@@ -77,6 +78,7 @@ export async function createCustomerDeal(
   userId: string,
 ): Promise<{ deal: CustomerDeal; existing: boolean } | null> {
   return withTransaction(async (client) => {
+    await lockDealGraph(client);
     // Serialize manual deal creation for the same number/customer/location so a
     // double-click cannot create two records.
     await client.query("SELECT pg_advisory_xact_lock(hashtext('deal'), hashtext($1))", [
@@ -133,8 +135,114 @@ export async function createCustomerDeal(
   });
 }
 
+export async function updateCustomerDeal(
+  id: string,
+  values: DealValues,
+): Promise<{ deal: CustomerDeal } | { conflict: string } | null> {
+  return withTransaction(async (client) => {
+    await lockDealGraph(client);
+    const currentResult = await client.query<{
+      customer_id: string | null;
+      vehicle_id: string | null;
+      deal_number: string;
+    }>(
+      "SELECT customer_id, vehicle_id, deal_number FROM deals WHERE id = $1 FOR UPDATE",
+      [id],
+    );
+    const current = currentResult.rows[0];
+    if (!current) return null;
+
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('deal'), hashtext($1))", [
+      `${values.location_id}|${current.customer_id ?? ""}|${values.deal_number.toLowerCase()}`,
+    ]);
+
+    const duplicate = await client.query<{ id: string }>(
+      `SELECT id FROM deals
+        WHERE lower(deal_number) = lower($1)
+          AND customer_id IS NOT DISTINCT FROM $2
+          AND location_id IS NOT DISTINCT FROM $3
+          AND id <> $4
+        LIMIT 1`,
+      [values.deal_number, current.customer_id, values.location_id, id],
+    );
+    const conflict = duplicate.rows[0];
+    if (conflict) return { conflict: conflict.id };
+
+    const previousVehicleId = current.vehicle_id;
+    const nextVehicleId = values.vehicle_id;
+
+    if (previousVehicleId && previousVehicleId !== nextVehicleId) {
+      // The vehicle this deal used to point at stops being its primary deal,
+      // but only when this deal actually owned that primary link.
+      await client.query(
+        `UPDATE vehicles
+            SET deal_number = CASE WHEN deal_id = $1 THEN NULL ELSE deal_number END,
+                deal_id = CASE WHEN deal_id = $1 THEN NULL ELSE deal_id END
+          WHERE id = $2`,
+        [id, previousVehicleId],
+      );
+      await client.query(
+        "DELETE FROM deal_vehicles WHERE deal_id = $1 AND vehicle_id = $2",
+        [id, previousVehicleId],
+      );
+    }
+
+    await client.query(
+      `UPDATE deals
+          SET deal_number = $2, location_id = $3, purchase_date = $4,
+              sale_date = $5, vehicle_id = $6
+        WHERE id = $1`,
+      [
+        id,
+        values.deal_number,
+        values.location_id,
+        values.purchase_date,
+        values.sale_date,
+        nextVehicleId,
+      ],
+    );
+
+    if (nextVehicleId) {
+      await client.query(
+        `INSERT INTO deal_vehicles (deal_id, vehicle_id, role)
+         VALUES ($1, $2, 'sold')
+         ON CONFLICT (deal_id, vehicle_id) DO NOTHING`,
+        [id, nextVehicleId],
+      );
+      await client.query(
+        "UPDATE vehicles SET deal_id = COALESCE(deal_id, $2) WHERE id = $1",
+        [nextVehicleId, id],
+      );
+      // Keep the primary vehicle's source deal number in step with the deal.
+      await client.query(
+        "UPDATE vehicles SET deal_number = $3 WHERE id = $1 AND deal_id = $2",
+        [nextVehicleId, id, values.deal_number],
+      );
+    }
+
+    if (current.deal_number !== values.deal_number) {
+      await client.query("UPDATE vehicles SET deal_number = $2 WHERE deal_id = $1", [
+        id,
+        values.deal_number,
+      ]);
+    }
+
+    const rows = await client.query<CustomerDeal>(
+      `SELECT d.*, l.location_name, v.vin, v.year, v.make, v.model
+         FROM deals d
+         LEFT JOIN locations l ON l.id = d.location_id
+         LEFT JOIN vehicles v ON v.id = d.vehicle_id
+        WHERE d.id = $1 LIMIT 1`,
+      [id],
+    );
+    const deal = rows.rows[0];
+    return deal ? { deal } : null;
+  });
+}
+
 export async function deleteDeal(id: string): Promise<boolean> {
   return withTransaction(async (client) => {
+    await lockDealGraph(client);
     const existing = await client.query<{ id: string }>(
       "SELECT id FROM deals WHERE id = $1 FOR UPDATE",
       [id],

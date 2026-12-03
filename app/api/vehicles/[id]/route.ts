@@ -1,6 +1,7 @@
 import { ApiError, apiHandler, readJson } from "@/lib/api";
 import { requireUser } from "@/lib/auth";
 import { query, withTransaction } from "@/lib/db";
+import { lockDealGraph } from "@/lib/deal-locks";
 import { deleteStoredDocuments } from "@/lib/blob";
 import { getVehicle, type Vehicle } from "@/lib/vehicles";
 import { isUuid, validateVehicle } from "@/lib/validation";
@@ -56,6 +57,7 @@ export async function PATCH(request: Request, { params }: Params) {
     const confirmed = body.confirmDuplicate === true || body.confirmDuplicate === "true";
 
     const outcome = await withTransaction<{ conflict: DuplicateVehicle } | { vehicle: Vehicle }>(async (client) => {
+      await lockDealGraph(client);
       const existing = await client.query<Vehicle>("SELECT * FROM vehicles WHERE id = $1 FOR UPDATE", [id]);
       const current = existing.rows[0];
       if (!current) throw new ApiError(404, "Vehicle not found.");
@@ -218,7 +220,10 @@ export async function DELETE(_request: Request, { params }: Params) {
       );
     }
 
-    await query("DELETE FROM vehicles WHERE id = $1", [id]);
+    await withTransaction(async (client) => {
+      await lockDealGraph(client);
+      await client.query("DELETE FROM vehicles WHERE id = $1", [id]);
+    });
     return Response.json({ ok: true });
   });
 }
