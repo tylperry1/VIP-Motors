@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit",
     "test:deal-cleanup": "node scripts/test-deal-cleanup.mjs",
     "test:deal-admin": "node scripts/test-deal-admin.mjs",
+    "test:file-headers": "node scripts/test-file-headers.mjs",
     "db:migrate": "node scripts/migrate.mjs",
     "resources:import": "node scripts/import-resources.mjs"
   },

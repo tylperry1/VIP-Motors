@@ -196,7 +196,7 @@ Sign-in becomes two-step: a correct password returns a single-use, ten-minute ch
 - All SQL uses parameterised queries.
 - Documents are stored in a **private** Blob store. The browser never receives a storage URL: uploads use short-lived client tokens scoped to one record folder (customer, vehicle, deal, expense, title submission or total-loss case), and previews/downloads stream through `/api/documents/:id/file` after an authorization check.
 - File type and size are re-validated server-side against the stored blob (PDF, JPG, PNG, HEIC, XLSX, XLS, CSV; 25 MB max).
-- Security headers (CSP, HSTS, `X-Frame-Options: DENY`, `nosniff`, referrer and permissions policies) are set in `next.config.ts`.
+- Security headers (CSP, HSTS, `X-Frame-Options: SAMEORIGIN`, `nosniff`, referrer and permissions policies) are set in `next.config.ts`. Same-origin framing is allowed so the app can show its own PDF previews; external framing remains blocked by `frame-ancestors 'self'`.
 - No secrets are committed; `.env*` files are git-ignored.
 
 ## Testing
@@ -215,6 +215,12 @@ Deal creation and editing have a repeatable integration test. It creates and edi
 
 ```bash
 DATABASE_URL="postgres://postgres@127.0.0.1:55432/vipmotors" npm run test:deal-admin
+```
+
+The document and resource file routes have a focused header regression test. It checks that PDF previews omit the route-level CSP `sandbox`, non-PDF inline files keep the restrictive CSP, downloads stay attachments, and the global security headers allow same-origin previews while keeping `frame-ancestors 'self'` and `object-src 'none'`. It needs no database or Blob token.
+
+```bash
+npm run test:file-headers
 ```
 
 `npm run dev` starts the app; `node scripts/e2e-local.mjs` exercises the HTTP surface against a running server.
