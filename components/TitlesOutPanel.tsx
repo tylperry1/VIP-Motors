@@ -8,6 +8,7 @@ import {
   PRIORITY_STATE_CODES,
   STATE_CODES,
   TITLE_OUT_DOCUMENT_CATEGORIES,
+  TITLE_SUBMISSION_ORIGINS,
   TITLE_SUBMISSION_STATUSES,
   US_STATES,
   titleSubmissionStatusLabel,
@@ -19,6 +20,9 @@ import type { TitleSubmission } from "@/lib/titles-out";
 type Props = {
   vehicleId: string;
   vin: string;
+  vehicleTitleSource: string | null;
+  vehicleRepossessionDate: string | null;
+  vehicleRepossessedFrom: string | null;
   submission: TitleSubmission | null;
   documents: DocumentRecord[];
 };
@@ -32,9 +36,17 @@ type FormValues = {
   check_number: string;
   status: string;
   notes: string;
+  origin: string;
+  repossession_date: string;
+  repossessed_from: string;
 };
 
-function initialValues(submission: TitleSubmission | null): FormValues {
+function initialValues(
+  submission: TitleSubmission | null,
+  vehicleTitleSource: string | null,
+  vehicleRepossessionDate: string | null,
+  vehicleRepossessedFrom: string | null,
+): FormValues {
   return {
     bmv_state: submission?.bmv_state ?? "",
     bmv_date: submission?.bmv_date?.slice(0, 10) ?? "",
@@ -44,12 +56,29 @@ function initialValues(submission: TitleSubmission | null): FormValues {
     check_number: submission?.check_number ?? "",
     status: submission?.status ?? "submitted",
     notes: submission?.notes ?? "",
+    // A repossession title starts from the vehicle's repossession record but
+    // stays editable for the submission itself.
+    origin:
+      submission?.origin ?? (vehicleTitleSource === "repossession" ? "repossession" : "standard"),
+    repossession_date:
+      submission?.repossession_date?.slice(0, 10) ?? vehicleRepossessionDate?.slice(0, 10) ?? "",
+    repossessed_from: submission?.repossessed_from ?? vehicleRepossessedFrom ?? "",
   };
 }
 
-export function TitlesOutPanel({ vehicleId, vin, submission, documents }: Props) {
+export function TitlesOutPanel({
+  vehicleId,
+  vin,
+  vehicleTitleSource,
+  vehicleRepossessionDate,
+  vehicleRepossessedFrom,
+  submission,
+  documents,
+}: Props) {
   const router = useRouter();
-  const [values, setValues] = useState<FormValues>(initialValues(submission));
+  const [values, setValues] = useState<FormValues>(
+    initialValues(submission, vehicleTitleSource, vehicleRepossessionDate, vehicleRepossessedFrom),
+  );
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -134,6 +163,61 @@ export function TitlesOutPanel({ vehicleId, vin, submission, documents }: Props)
           ) : null}
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <div>
+              <label htmlFor="to-origin" className="label">
+                Title Origin
+              </label>
+              <select
+                id="to-origin"
+                className={`input ${errors.origin ? "input-error" : ""}`}
+                value={values.origin}
+                onChange={(event) => update("origin", event.target.value)}
+              >
+                {TITLE_SUBMISSION_ORIGINS.map((origin) => (
+                  <option key={origin.value} value={origin.value}>
+                    {origin.label}
+                  </option>
+                ))}
+              </select>
+              {errors.origin ? <p className="field-error">{errors.origin}</p> : null}
+            </div>
+
+            {values.origin === "repossession" ? (
+              <>
+                <div>
+                  <label htmlFor="to-repossession-date" className="label">
+                    Repossession Date <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    id="to-repossession-date"
+                    type="date"
+                    className={`input ${errors.repossession_date ? "input-error" : ""}`}
+                    value={values.repossession_date}
+                    onChange={(event) => update("repossession_date", event.target.value)}
+                  />
+                  {errors.repossession_date ? (
+                    <p className="field-error">{errors.repossession_date}</p>
+                  ) : null}
+                </div>
+
+                <div>
+                  <label htmlFor="to-repossessed-from" className="label">
+                    Repossessed From <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    id="to-repossessed-from"
+                    className={`input ${errors.repossessed_from ? "input-error" : ""}`}
+                    value={values.repossessed_from}
+                    onChange={(event) => update("repossessed_from", event.target.value)}
+                    placeholder="Prior owner or lienholder"
+                  />
+                  {errors.repossessed_from ? (
+                    <p className="field-error">{errors.repossessed_from}</p>
+                  ) : null}
+                </div>
+              </>
+            ) : null}
+
             <div>
               <label htmlFor="to-bmv-state" className="label">
                 BMV State

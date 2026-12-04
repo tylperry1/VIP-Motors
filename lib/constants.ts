@@ -351,4 +351,17 @@ export function titleSubmissionStatusLabel(value: string): string {
   return TITLE_SUBMISSION_STATUSES.find((status) => status.value === value)?.label ?? value;
 }
 
+export const TITLE_SUBMISSION_ORIGINS = [
+  { value: "standard", label: "Standard Title" },
+  { value: "repossession", label: "Repossession" },
+] as const;
+
+export type TitleSubmissionOrigin = (typeof TITLE_SUBMISSION_ORIGINS)[number]["value"];
+
+export const TITLE_SUBMISSION_ORIGIN_VALUES = TITLE_SUBMISSION_ORIGINS.map((origin) => origin.value);
+
+export function titleSubmissionOriginLabel(value: string): string {
+  return TITLE_SUBMISSION_ORIGINS.find((origin) => origin.value === value)?.label ?? value;
+}
+
 export const PAGE_SIZE_DEFAULT = 10;

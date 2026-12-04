@@ -5,6 +5,7 @@ import { PlusIcon } from "@/components/Icons";
 import { StatusBadge } from "@/components/StatusBadge";
 import {
   STATE_CODES,
+  TITLE_SUBMISSION_ORIGINS,
   TITLE_SUBMISSION_STATUSES,
   titleSubmissionStatusLabel,
 } from "@/lib/constants";
@@ -20,6 +21,7 @@ type SearchParams = Promise<{
   search?: string;
   status?: string;
   bmvState?: string;
+  origin?: string;
   location?: string;
   from?: string;
   to?: string;
@@ -32,6 +34,7 @@ export default async function TitlesOutPage({ searchParams }: { searchParams: Se
     search: params.search ?? "",
     status: params.status ?? "",
     bmvState: params.bmvState ?? "",
+    origin: params.origin ?? "",
     locationId: params.location ?? "",
     from: params.from ?? "",
     to: params.to ?? "",
@@ -45,6 +48,7 @@ export default async function TitlesOutPage({ searchParams }: { searchParams: Se
     if (filters.search) query.set("search", filters.search);
     if (filters.status) query.set("status", filters.status);
     if (filters.bmvState) query.set("bmvState", filters.bmvState);
+    if (filters.origin) query.set("origin", filters.origin);
     if (filters.locationId) query.set("location", filters.locationId);
     if (filters.from) query.set("from", filters.from);
     if (filters.to) query.set("to", filters.to);
@@ -81,6 +85,14 @@ export default async function TitlesOutPage({ searchParams }: { searchParams: Se
             {TITLE_SUBMISSION_STATUSES.map((option) => (
               <option key={option.value} value={option.value}>
                 {option.label}
+              </option>
+            ))}
+          </select>
+          <select name="origin" defaultValue={filters.origin} aria-label="Filter by title origin" className="input">
+            <option value="">All origins</option>
+            {TITLE_SUBMISSION_ORIGINS.map((origin) => (
+              <option key={origin.value} value={origin.value}>
+                {origin.label}
               </option>
             ))}
           </select>
@@ -156,8 +168,15 @@ export default async function TitlesOutPage({ searchParams }: { searchParams: Se
                   <td className="px-3 py-3 text-slate-600">{submission.bmv_state ?? "—"}</td>
                   <td className="whitespace-nowrap px-3 py-3 text-slate-600">{formatDate(submission.bmv_date)}</td>
                   <td className="whitespace-nowrap px-3 py-3 text-slate-600">{formatDate(submission.receipt_date)}</td>
-                  <td className="max-w-[180px] truncate px-3 py-3 text-slate-700" title={submission.party_name ?? submission.customer_name ?? ""}>
-                    {submission.party_name ?? submission.customer_name ?? "—"}
+                  <td className="max-w-[180px] px-3 py-3 text-slate-700">
+                    <p className="truncate" title={submission.party_name ?? submission.customer_name ?? ""}>
+                      {submission.party_name ?? submission.customer_name ?? "—"}
+                    </p>
+                    {submission.origin === "repossession" ? (
+                      <span className="mt-1 inline-flex rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800 ring-1 ring-inset ring-amber-200">
+                        Repossession
+                      </span>
+                    ) : null}
                   </td>
                   <td className="max-w-[220px] truncate px-3 py-3 text-slate-500" title={submission.notes ?? ""}>
                     {submission.notes ?? "—"}
