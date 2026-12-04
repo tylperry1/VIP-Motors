@@ -95,8 +95,8 @@ export async function POST(request: Request) {
            customer_phone, customer_email, state, date_added, purchase_date, sale_date,
            title_number, title_source, status, date_title_received, date_submitted,
            date_issued, notes, created_by, deal_number, bmv_state, paid_via,
-           contact_date, complete_by
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)
+           contact_date, complete_by, repossession_date, repossessed_from
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28)
          RETURNING *`,
         [
           values.vin,
@@ -125,6 +125,8 @@ export async function POST(request: Request) {
           values.paid_via,
           values.contact_date,
           values.complete_by,
+          values.repossession_date,
+          values.repossessed_from,
         ],
       );
       const created = inserted.rows[0];

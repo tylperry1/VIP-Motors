@@ -98,7 +98,8 @@ export async function PATCH(request: Request, { params }: Params) {
            sale_date = $14, title_number = $15, title_source = $16, status = $17,
            date_title_received = $18, date_submitted = $19, date_issued = $20,
            notes = $21, deal_number = $22, bmv_state = $23, paid_via = $24,
-           contact_date = $25, complete_by = $26
+           contact_date = $25, complete_by = $26,
+           repossession_date = $27, repossessed_from = $28
          WHERE id = $1
          RETURNING *`,
         [
@@ -128,6 +129,8 @@ export async function PATCH(request: Request, { params }: Params) {
           values.paid_via,
           values.contact_date,
           values.complete_by,
+          values.repossession_date,
+          values.repossessed_from,
         ],
       );
 

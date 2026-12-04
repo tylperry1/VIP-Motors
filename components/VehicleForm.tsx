@@ -33,6 +33,8 @@ export type VehicleFormValues = {
   sale_date: string;
   title_number: string;
   title_source: string;
+  repossession_date: string;
+  repossessed_from: string;
   status: string;
   date_title_received: string;
   date_submitted: string;
@@ -72,6 +74,8 @@ export const EMPTY_VEHICLE: VehicleFormValues = {
   sale_date: "",
   title_number: "",
   title_source: "",
+  repossession_date: "",
+  repossessed_from: "",
   status: "ready_to_process",
   date_title_received: "",
   date_submitted: "",
@@ -725,7 +729,44 @@ export function VehicleForm({ mode, vehicleId, locations, initialValues }: Props
               ))}
             </select>
             {fieldError("title_source")}
+            <p className="mt-1 text-xs text-slate-500">
+              A repossessed vehicle keeps its previous owner in the ownership history when it is sold again.
+            </p>
           </div>
+
+          {values.title_source === "repossession" ? (
+            <>
+              <div>
+                <label htmlFor="repossession_date" className="label">
+                  Repossession Date <span className="text-red-500">*</span>
+                </label>
+                <input
+                  id="repossession_date"
+                  name="repossession_date"
+                  type="date"
+                  className={inputClass("repossession_date")}
+                  value={values.repossession_date}
+                  onChange={(event) => update("repossession_date", event.target.value)}
+                />
+                {fieldError("repossession_date")}
+              </div>
+
+              <div>
+                <label htmlFor="repossessed_from" className="label">
+                  Repossessed From <span className="text-red-500">*</span>
+                </label>
+                <input
+                  id="repossessed_from"
+                  name="repossessed_from"
+                  className={inputClass("repossessed_from")}
+                  value={values.repossessed_from}
+                  onChange={(event) => update("repossessed_from", event.target.value)}
+                  placeholder="Prior owner or lienholder"
+                />
+                {fieldError("repossessed_from")}
+              </div>
+            </>
+          ) : null}
 
           <div>
             <label htmlFor="purchase_date" className="label">

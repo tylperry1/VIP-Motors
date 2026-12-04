@@ -21,6 +21,8 @@ export type VehicleValues = {
   sale_date: string | null;
   title_number: string | null;
   title_source: string | null;
+  repossession_date: string | null;
+  repossessed_from: string | null;
   status: string;
   date_title_received: string | null;
   date_submitted: string | null;
@@ -195,6 +197,20 @@ export function validateVehicle(
     errors.title_source = "Select a valid title source.";
   }
 
+  const repossessionDate = optionalDate(body.repossession_date, "repossession_date", errors);
+  const repossessedFrom = optionalText(body.repossessed_from);
+  if (repossessedFrom && repossessedFrom.length > 200) {
+    errors.repossessed_from = "Repossessed from must be 200 characters or fewer.";
+  }
+  if (titleSource === "repossession") {
+    if (!repossessionDate) {
+      errors.repossession_date = "Repossession date is required when the title source is a repossession.";
+    }
+    if (!repossessedFrom) {
+      errors.repossessed_from = "Enter the prior owner or lienholder the vehicle was repossessed from.";
+    }
+  }
+
   const paidVia = optionalText(body.paid_via);
   if (paidVia && paidVia.length > 80) errors.paid_via = "Paid via must be 80 characters or fewer.";
 
@@ -243,6 +259,8 @@ export function validateVehicle(
       sale_date: saleDate,
       title_number: titleNumber,
       title_source: titleSource,
+      repossession_date: repossessionDate,
+      repossessed_from: repossessedFrom,
       status,
       date_title_received: dateTitleReceived,
       date_submitted: dateSubmitted,

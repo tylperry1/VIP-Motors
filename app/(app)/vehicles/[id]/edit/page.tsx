@@ -59,6 +59,8 @@ export default async function EditVehiclePage({ params }: Params) {
           sale_date: vehicle.sale_date?.slice(0, 10) ?? "",
           title_number: vehicle.title_number ?? "",
           title_source: vehicle.title_source ?? "",
+          repossession_date: vehicle.repossession_date?.slice(0, 10) ?? "",
+          repossessed_from: vehicle.repossessed_from ?? "",
           status: vehicle.status,
           date_title_received: vehicle.date_title_received?.slice(0, 10) ?? "",
           date_submitted: vehicle.date_submitted?.slice(0, 10) ?? "",

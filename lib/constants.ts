@@ -129,6 +129,7 @@ export const TITLE_SOURCES = [
   { value: "auction", label: "Auction" },
   { value: "trade_in", label: "Trade-in" },
   { value: "customer", label: "Customer" },
+  { value: "repossession", label: "Repossession" },
   { value: "other", label: "Other" },
 ] as const;
 
