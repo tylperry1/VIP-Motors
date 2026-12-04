@@ -692,6 +692,7 @@ export async function linkVehicleToCustomer(
   vehicleId: string,
   customerId: string,
   relationship = "current_owner",
+  syncDisplay = false,
 ): Promise<void> {
   await client.query(
     `UPDATE customer_vehicles
@@ -712,6 +713,22 @@ export async function linkVehicleToCustomer(
                    end_date = NULL`,
     [customerId, vehicleId, relationship, relationship === "current_owner"],
   );
+  if (syncDisplay) {
+    // A new sale replaces the legacy display fields too, so the title record
+    // and the ownership history never show different owners.
+    await client.query(
+      `UPDATE vehicles v
+          SET customer_id = $2,
+              customer_name = trim(c.first_name || ' ' || c.last_name),
+              customer_phone = c.phone,
+              customer_email = c.email,
+              sale_status = 'sold'
+         FROM customers c
+        WHERE v.id = $1 AND c.id = $2`,
+      [vehicleId, customerId],
+    );
+    return;
+  }
   await client.query("UPDATE vehicles SET customer_id = $2 WHERE id = $1", [vehicleId, customerId]);
 }
 

@@ -23,6 +23,8 @@ export type Vehicle = {
   sale_date: string | null;
   title_number: string | null;
   title_source: string | null;
+  repossession_date: string | null;
+  repossessed_from: string | null;
   status: string;
   date_title_received: string | null;
   date_submitted: string | null;
@@ -239,6 +241,31 @@ export async function getVehicleDocuments(vehicleId: string): Promise<DocumentRe
      LEFT JOIN users u ON u.id = d.uploaded_by
      WHERE d.vehicle_id = $1
      ORDER BY d.created_at DESC`,
+    [vehicleId],
+  );
+}
+
+export type VehicleOwnership = {
+  customer_id: string;
+  customer_number: string;
+  customer_name: string;
+  relationship: string;
+  is_current: boolean;
+  start_date: string | null;
+  end_date: string | null;
+};
+
+/** Every current and previous owner of a vehicle, newest first. */
+export async function getVehicleOwnershipHistory(vehicleId: string): Promise<VehicleOwnership[]> {
+  return query<VehicleOwnership>(
+    `SELECT cv.customer_id, c.customer_number,
+            trim(c.first_name || ' ' || c.last_name) AS customer_name,
+            cv.relationship, cv.is_current, cv.start_date, cv.end_date
+       FROM customer_vehicles cv
+       JOIN customers c ON c.id = cv.customer_id
+      WHERE cv.vehicle_id = $1
+      ORDER BY cv.is_current DESC,
+               COALESCE(cv.end_date, cv.start_date, cv.created_at) DESC`,
     [vehicleId],
   );
 }

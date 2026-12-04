@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { localConnectionString } from "./test-harness.mjs";
 
 const require = createRequire(import.meta.url);
 const ts = require("typescript");
@@ -36,18 +37,6 @@ function loadSyncDealForVehicle() {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-}
-
-function localConnectionString() {
-  const value = process.env.DATABASE_URL;
-  if (!value) {
-    throw new Error("DATABASE_URL is required and must point to a local development database.");
-  }
-  const host = new URL(value).hostname;
-  if (!["localhost", "127.0.0.1", "[::1]"].includes(host)) {
-    throw new Error(`Refusing to run this integration test against non-local host ${host}.`);
-  }
-  return value;
 }
 
 async function memberships(client, vehicleId) {

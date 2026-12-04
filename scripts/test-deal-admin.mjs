@@ -1,70 +1,17 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { rmSync } from "node:fs";
+import pg from "pg";
+import { loadLibModules, localConnectionString } from "./test-harness.mjs";
 
-const require = createRequire(import.meta.url);
-const ts = require("typescript");
-const { Client, types } = require("pg");
-
-// Match lib/db.ts so DATE columns are plain YYYY-MM-DD values.
-types.setTypeParser(1082, (value) => value);
-
-const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const libRoot = path.join(projectRoot, "lib");
-
-function localConnectionString() {
-  const value = process.env.DATABASE_URL;
-  if (!value) {
-    throw new Error("DATABASE_URL is required and must point to a local development database.");
-  }
-  const host = new URL(value).hostname;
-  if (!["localhost", "127.0.0.1", "[::1]"].includes(host)) {
-    throw new Error(`Refusing to run this integration test against non-local host ${host}.`);
-  }
-  return value;
-}
+const { Client } = pg;
 
 function loadAdminModules() {
-  const dir = mkdtempSync(path.join(tmpdir(), "vip-deal-admin-"));
-  for (const entry of readdirSync(libRoot, { recursive: true, withFileTypes: true })) {
-    if (!entry.isFile() || !entry.name.endsWith(".ts")) continue;
-    const full = path.join(entry.parentPath ?? entry.path, entry.name);
-    const relative = path.relative(libRoot, full);
-    const target = path.join(dir, relative.replace(/\.ts$/, ".js"));
-    mkdirSync(path.dirname(target), { recursive: true });
-    writeFileSync(
-      target,
-      ts.transpileModule(readFileSync(full, "utf8"), {
-        compilerOptions: {
-          target: ts.ScriptTarget.ES2022,
-          module: ts.ModuleKind.CommonJS,
-          esModuleInterop: true,
-        },
-        fileName: relative,
-      }).outputText,
-    );
-  }
-
-  // The test owns one client and transaction. The stub makes the compiled lib
-  // use that client without opening a nested pool connection.
-  writeFileSync(
-    path.join(dir, "db.js"),
-    [
-      "exports.query = (text, params) => global.__dealAdminClient.query(text, params).then((r) => r.rows);",
-      "exports.withTransaction = (fn) => fn(global.__dealAdminClient);",
-      "",
-    ].join("\n"),
-  );
-
-  const load = createRequire(path.join(dir, "load.cjs"));
+  const { dir, load } = loadLibModules("vip-deal-admin-");
   return {
     dir,
-    deals: load("./deals.js"),
-    admin: load("./deal-admin.js"),
-    customers: load("./customers.js"),
+    deals: load("deals"),
+    admin: load("deal-admin"),
+    customers: load("customers"),
   };
 }
 
@@ -89,7 +36,7 @@ async function main() {
   try {
     client = new Client({ connectionString: localConnectionString() });
     await client.connect();
-    global.__dealAdminClient = client;
+    global.__testClient = client;
     await client.query("BEGIN");
     transactionOpen = true;
 

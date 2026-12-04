@@ -217,6 +217,12 @@ Deal creation and editing have a repeatable integration test. It creates and edi
 DATABASE_URL="postgres://postgres@127.0.0.1:55432/vipmotors" npm run test:deal-admin
 ```
 
+Repossession, resale and record notes have a repeatable integration test. It sells a vehicle to a first customer, repossesses it, resells it to a second customer with `recordVehicleSale`, and checks both owners stay on the record with the first owner's end date unchanged. It also adds, lists and deletes vehicle and deal notes, confirms deleting one note leaves the others, refuses a note on a missing record, and enters the first owner's old deal after the resale to confirm the buyer is not demoted. It runs inside a transaction, rolls back every test row and refuses a non-local database.
+
+```bash
+DATABASE_URL="postgres://postgres@127.0.0.1:55432/vipmotors" npm run test:repossession-resale
+```
+
 The document and resource file routes have a focused header regression test. It checks that PDF previews omit the route-level CSP `sandbox`, non-PDF inline files keep the restrictive CSP, downloads stay attachments, and the global security headers allow same-origin previews while keeping `frame-ancestors 'self'` and `object-src 'none'`. It needs no database or Blob token.
 
 ```bash

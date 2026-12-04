@@ -6,7 +6,7 @@ import { deleteStoredDocuments } from "@/lib/blob";
 import { getVehicle, type Vehicle } from "@/lib/vehicles";
 import { isUuid, validateVehicle } from "@/lib/validation";
 import { canOverrideDuplicate } from "@/lib/roles";
-import { ensureCustomerForVehicle, linkVehicleToCustomer, unlinkVehicleCustomer } from "@/lib/customers";
+import { applyVehicleUpdateOwnership } from "@/lib/vehicle-sales";
 import { syncDealForVehicle } from "@/lib/deals";
 
 type Params = { params: Promise<{ id: string }> };
@@ -139,36 +139,21 @@ export async function PATCH(request: Request, { params }: Params) {
         );
       }
 
-      if (values.sale_status === "sold") {
-        const explicitCustomerId = typeof body.customer_id === "string" ? body.customer_id : "";
-        if (explicitCustomerId) {
-          if (!isUuid(explicitCustomerId)) {
-            throw new ApiError(400, "Select a valid customer.", { customer_id: "Select a valid customer." });
-          }
-          const customer = await client.query<{ id: string }>(
-            "SELECT id FROM customers WHERE id = $1 LIMIT 1",
-            [explicitCustomerId],
-          );
-          if (!customer.rows[0]) {
-            throw new ApiError(400, "Selected customer not found.", { customer_id: "Selected customer not found." });
-          }
-          await linkVehicleToCustomer(client, id, explicitCustomerId);
-        } else {
-          await ensureCustomerForVehicle(
-            client,
-            {
-              id,
-              customer_name: values.customer_name,
-              customer_phone: values.customer_phone,
-              customer_email: values.customer_email,
-              state: values.state,
-            },
-            user.id,
-          );
-        }
-      } else {
-        await unlinkVehicleCustomer(client, id);
-      }
+      // Ownership only changes for a new sale; see applyVehicleUpdateOwnership.
+      await applyVehicleUpdateOwnership(
+        client,
+        id,
+        current.sale_status,
+        {
+          sale_status: values.sale_status,
+          customer_name: values.customer_name,
+          customer_phone: values.customer_phone,
+          customer_email: values.customer_email,
+          state: values.state,
+          customer_id: typeof body.customer_id === "string" ? body.customer_id : undefined,
+        },
+        user.id,
+      );
 
       await syncDealForVehicle(client, id, user.id);
       return { vehicle: updated.rows[0] };
