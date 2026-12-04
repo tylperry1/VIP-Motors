@@ -381,8 +381,6 @@ export default async function VehicleDetailPage({ params }: Params) {
             vehicleId={vehicle.id}
             vin={vehicle.vin}
             vehicleTitleSource={vehicle.title_source}
-            vehicleRepossessionDate={vehicle.repossession_date}
-            vehicleRepossessedFrom={vehicle.repossessed_from}
             submission={submission}
             documents={submissionDocumentsForClient}
           />

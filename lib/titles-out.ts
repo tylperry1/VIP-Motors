@@ -20,8 +20,6 @@ export type TitleSubmission = {
   check_number: string | null;
   status: string;
   origin: string;
-  repossession_date: string | null;
-  repossessed_from: string | null;
   source_sheet: string | null;
   source_row: number | null;
   import_batch_id: string | null;
@@ -69,8 +67,6 @@ export type TitleSubmissionValues = {
   check_number: string | null;
   status: string;
   origin: string;
-  repossession_date: string | null;
-  repossessed_from: string | null;
 };
 
 const SELECT = `
@@ -98,7 +94,7 @@ export async function listTitleSubmissions(filters: TitleSubmissionFilters): Pro
       v.vin ILIKE $1 OR regexp_replace(v.vin, '[[:space:]-]', '', 'g') ILIKE $1 OR
       COALESCE(v.customer_name, '') ILIKE $1 OR
       COALESCE(s.tracking_number, '') ILIKE $1 OR COALESCE(s.check_number, '') ILIKE $1 OR
-      COALESCE(s.repossessed_from, '') ILIKE $1 OR
+      COALESCE(v.repossessed_from, '') ILIKE $1 OR
       COALESCE(v.deal_number, '') ILIKE $1 OR l.location_name ILIKE $1
     ))
     AND ($2 = '' OR s.status = $2)
@@ -162,9 +158,8 @@ export async function saveSubmission(
     await client.query(
       `INSERT INTO title_submissions
          (vehicle_id, bmv_state, bmv_date, receipt_date, party_type, party_name, notes,
-          tracking_number, check_number, status, origin, repossession_date,
-          repossessed_from, created_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+          tracking_number, check_number, status, origin, created_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
        ON CONFLICT (vehicle_id) DO UPDATE SET
          bmv_state = EXCLUDED.bmv_state,
          bmv_date = EXCLUDED.bmv_date,
@@ -176,8 +171,6 @@ export async function saveSubmission(
          check_number = EXCLUDED.check_number,
          status = EXCLUDED.status,
          origin = EXCLUDED.origin,
-         repossession_date = EXCLUDED.repossession_date,
-         repossessed_from = EXCLUDED.repossessed_from,
          updated_at = now()`,
       [
         vehicleId,
@@ -191,8 +184,6 @@ export async function saveSubmission(
         values.check_number,
         values.status,
         values.origin,
-        values.repossession_date,
-        values.repossessed_from,
         userId,
       ],
     );
@@ -266,19 +257,6 @@ export function validateTitleSubmission(body: Record<string, unknown>): Submissi
   if (!isTitleSubmissionOrigin(origin)) {
     errors.origin = "Select a valid title origin.";
   }
-  const repossessionDate = optionalDate(body.repossession_date, "repossession_date", errors);
-  const repossessedFrom = optionalText(body.repossessed_from);
-  if (repossessedFrom && repossessedFrom.length > 200) {
-    errors.repossessed_from = "Repossessed from must be 200 characters or fewer.";
-  }
-  if (origin === "repossession") {
-    if (!repossessionDate) {
-      errors.repossession_date = "Repossession date is required for a repossession title.";
-    }
-    if (!repossessedFrom) {
-      errors.repossessed_from = "Enter the prior owner or lienholder.";
-    }
-  }
 
   if (Object.keys(errors).length > 0) return { ok: false, errors };
 
@@ -295,8 +273,6 @@ export function validateTitleSubmission(body: Record<string, unknown>): Submissi
       check_number: check,
       status,
       origin,
-      repossession_date: repossessionDate,
-      repossessed_from: repossessedFrom,
     },
   };
 }
