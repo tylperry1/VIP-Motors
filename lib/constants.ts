@@ -358,10 +358,13 @@ export const TITLE_SUBMISSION_ORIGINS = [
 
 export type TitleSubmissionOrigin = (typeof TITLE_SUBMISSION_ORIGINS)[number]["value"];
 
-export const TITLE_SUBMISSION_ORIGIN_VALUES = TITLE_SUBMISSION_ORIGINS.map((origin) => origin.value);
+export const TITLE_SUBMISSION_ORIGIN_VALUES: TitleSubmissionOrigin[] = TITLE_SUBMISSION_ORIGINS.map(
+  (origin) => origin.value,
+);
 
-export function titleSubmissionOriginLabel(value: string): string {
-  return TITLE_SUBMISSION_ORIGINS.find((origin) => origin.value === value)?.label ?? value;
+/** Narrows a request value before it reaches the origin check constraint. */
+export function isTitleSubmissionOrigin(value: unknown): value is TitleSubmissionOrigin {
+  return TITLE_SUBMISSION_ORIGIN_VALUES.some((origin) => origin === value);
 }
 
 export const PAGE_SIZE_DEFAULT = 10;

@@ -1,7 +1,7 @@
 import { query, withTransaction } from "./db";
 import {
+  isTitleSubmissionOrigin,
   STATE_CODES,
-  TITLE_SUBMISSION_ORIGIN_VALUES,
   TITLE_SUBMISSION_STATUS_VALUES,
 } from "./constants";
 import { isUuid, optionalDate, validDateParam } from "./validation";
@@ -85,11 +85,7 @@ export async function listTitleSubmissions(filters: TitleSubmissionFilters): Pro
   const search = (filters.search ?? "").trim().slice(0, 100);
   const status = filters.status ?? "";
   const bmvState = (filters.bmvState ?? "").trim().toUpperCase();
-  const origin = TITLE_SUBMISSION_ORIGIN_VALUES.includes(
-    (filters.origin ?? "") as (typeof TITLE_SUBMISSION_ORIGIN_VALUES)[number],
-  )
-    ? (filters.origin as string)
-    : "";
+  const origin = isTitleSubmissionOrigin(filters.origin) ? filters.origin : "";
   const locationId = isUuid(filters.locationId ?? "") ? (filters.locationId as string) : "";
   const from = validDateParam(filters.from);
   const to = validDateParam(filters.to);
@@ -267,7 +263,7 @@ export function validateTitleSubmission(body: Record<string, unknown>): Submissi
   if (notes && notes.length > 5000) errors.notes = "Notes must be 5000 characters or fewer.";
 
   const origin = text(body.origin) || "standard";
-  if (!TITLE_SUBMISSION_ORIGIN_VALUES.includes(origin as (typeof TITLE_SUBMISSION_ORIGIN_VALUES)[number])) {
+  if (!isTitleSubmissionOrigin(origin)) {
     errors.origin = "Select a valid title origin.";
   }
   const repossessionDate = optionalDate(body.repossession_date, "repossession_date", errors);

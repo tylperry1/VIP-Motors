@@ -415,6 +415,15 @@ export async function addCustomerNote(
   return { ...inserted[0], created_by_name: user[0]?.name ?? null };
 }
 
+export async function deleteCustomerNote(customerId: string, noteId: string): Promise<boolean> {
+  if (!isUuid(customerId) || !isUuid(noteId)) return false;
+  const deleted = await query<{ id: string }>(
+    "DELETE FROM customer_notes WHERE id = $2 AND customer_id = $1 RETURNING id",
+    [customerId, noteId],
+  );
+  return deleted.length > 0;
+}
+
 export async function getCustomerVehicles(customerId: string): Promise<CustomerVehicle[]> {
   return query<CustomerVehicle>(
     `SELECT v.*, l.location_name,
@@ -437,12 +446,14 @@ export async function getCustomerDeals(customerId: string): Promise<CustomerDeal
        LEFT JOIN locations l ON l.id = d.location_id
        LEFT JOIN vehicles v ON v.id = d.vehicle_id
       WHERE (d.customer_id = $1
-         OR d.vehicle_id IN (SELECT id FROM vehicles WHERE customer_id = $1)
-         OR d.id IN (
-           SELECT dv.deal_id FROM deal_vehicles dv
-           JOIN vehicles v ON v.id = dv.vehicle_id
-           WHERE v.customer_id = $1
-         ))
+         OR (d.customer_id IS NULL
+             AND d.vehicle_id IN (SELECT id FROM vehicles WHERE customer_id = $1))
+         OR (d.customer_id IS NULL
+             AND d.id IN (
+               SELECT dv.deal_id FROM deal_vehicles dv
+               JOIN vehicles v ON v.id = dv.vehicle_id
+               WHERE v.customer_id = $1
+             )))
         AND (d.vehicle_id IS NOT NULL OR EXISTS (SELECT 1 FROM deal_vehicles dv WHERE dv.deal_id = d.id))
       ORDER BY COALESCE(d.purchase_date, d.created_at::date) DESC, d.created_at DESC`,
     [customerId],
@@ -692,7 +703,6 @@ export async function linkVehicleToCustomer(
   vehicleId: string,
   customerId: string,
   relationship = "current_owner",
-  syncDisplay = false,
 ): Promise<void> {
   await client.query(
     `UPDATE customer_vehicles
@@ -713,22 +723,6 @@ export async function linkVehicleToCustomer(
                    end_date = NULL`,
     [customerId, vehicleId, relationship, relationship === "current_owner"],
   );
-  if (syncDisplay) {
-    // A new sale replaces the legacy display fields too, so the title record
-    // and the ownership history never show different owners.
-    await client.query(
-      `UPDATE vehicles v
-          SET customer_id = $2,
-              customer_name = trim(c.first_name || ' ' || c.last_name),
-              customer_phone = c.phone,
-              customer_email = c.email,
-              sale_status = 'sold'
-         FROM customers c
-        WHERE v.id = $1 AND c.id = $2`,
-      [vehicleId, customerId],
-    );
-    return;
-  }
   await client.query("UPDATE vehicles SET customer_id = $2 WHERE id = $1", [vehicleId, customerId]);
 }
 

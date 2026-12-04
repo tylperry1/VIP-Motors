@@ -2,7 +2,6 @@ import { ApiError, apiHandler, readJson } from "@/lib/api";
 import { requireUser } from "@/lib/auth";
 import { isUuid } from "@/lib/validation";
 import { recordVehicleSale, validateVehicleSale } from "@/lib/vehicle-sales";
-import { getVehicleOwnershipHistory } from "@/lib/vehicles";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -35,6 +34,6 @@ export async function POST(request: Request, { params }: Params) {
       );
     }
 
-    return Response.json({ owners: await getVehicleOwnershipHistory(id) }, { status: 201 });
+    return Response.json({ ok: true }, { status: 201 });
   });
 }

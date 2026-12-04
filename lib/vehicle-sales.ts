@@ -35,11 +35,7 @@ export type VehicleSaleResult =
   | { ok: true }
   | { ok: false; reason: "vehicle" | "customer" };
 
-/**
- * The one explicit way to change a vehicle's current owner. Recording a sale
- * promotes the buyer to current_owner, demotes the prior owner to
- * previous_owner with an end date, and keeps every earlier owner in history.
- */
+/** The saved vehicle fields that decide whether a save also records a sale. */
 export type VehicleOwnershipUpdate = {
   sale_status: string;
   customer_name: string | null;
@@ -100,6 +96,11 @@ export async function applyVehicleUpdateOwnership(
   );
 }
 
+/**
+ * The one explicit way to change a vehicle's current owner. Recording a sale
+ * promotes the buyer to current_owner, demotes the prior owner to
+ * previous_owner with an end date, and keeps every earlier owner in history.
+ */
 export async function recordVehicleSale(
   vehicleId: string,
   values: VehicleSaleValues,
@@ -118,10 +119,20 @@ export async function recordVehicleSale(
     );
     if (!customers.rows[0]) return { ok: false, reason: "customer" };
 
-    await linkVehicleToCustomer(client, vehicleId, values.customer_id, "current_owner", true);
+    await linkVehicleToCustomer(client, vehicleId, values.customer_id);
+    // The title record's display fields follow the sale, so the record and the
+    // ownership history never name different buyers.
     await client.query(
-      "UPDATE vehicles SET sale_status = 'sold', sale_date = $2 WHERE id = $1",
-      [vehicleId, values.sale_date],
+      `UPDATE vehicles v
+          SET customer_id = $2,
+              customer_name = trim(c.first_name || ' ' || c.last_name),
+              customer_phone = c.phone,
+              customer_email = c.email,
+              sale_status = 'sold',
+              sale_date = $3
+         FROM customers c
+        WHERE v.id = $1 AND c.id = $2`,
+      [vehicleId, values.customer_id, values.sale_date],
     );
     return { ok: true };
   });
