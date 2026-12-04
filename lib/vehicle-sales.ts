@@ -1,8 +1,7 @@
 import type { PoolClient } from "pg";
 import { withTransaction } from "./db";
 import { lockDealGraph } from "./deal-locks";
-import { ensureCustomerForVehicle, linkVehicleToCustomer, unlinkVehicleCustomer } from "./customers";
-import { ApiError } from "./api";
+import { linkVehicleToCustomer } from "./customers";
 import { isUuid, validDateParam } from "./validation";
 
 export type VehicleSaleValues = {
@@ -35,71 +34,36 @@ export type VehicleSaleResult =
   | { ok: true }
   | { ok: false; reason: "vehicle" | "customer" };
 
-/** The saved vehicle fields that decide whether a save also records a sale. */
-export type VehicleOwnershipUpdate = {
-  sale_status: string;
-  customer_name: string | null;
-  customer_phone: string | null;
-  customer_email: string | null;
-  state: string;
-  /** The customer explicitly picked on the edit form, if any. */
-  customer_id?: string;
-};
-
 /**
- * Ownership only changes for a new sale: a save that marks the record sold for
- * the first time, or an explicit customer picked in that save. Resaving an
- * already-sold record must not demote a newer owner.
+ * The one way a vehicle gets an owner: demote the current owner, link this
+ * customer as the current owner and copy their details onto the title record,
+ * which marks it sold. Call it inside the caller's transaction.
  */
-export async function applyVehicleUpdateOwnership(
+export async function recordVehicleOwner(
   client: PoolClient,
   vehicleId: string,
-  currentSaleStatus: string | null,
-  values: VehicleOwnershipUpdate,
-  userId: string,
+  customerId: string,
+  saleDate: string | null = null,
 ): Promise<void> {
-  const explicitCustomerId = values.customer_id ?? "";
-  const newlySold = values.sale_status === "sold" && currentSaleStatus !== "sold";
-  if (values.sale_status !== "sold") {
-    await unlinkVehicleCustomer(client, vehicleId);
-    return;
-  }
-  if (!newlySold && !explicitCustomerId) return;
-
-  if (explicitCustomerId) {
-    if (!isUuid(explicitCustomerId)) {
-      throw new ApiError(400, "Select a valid customer.", { customer_id: "Select a valid customer." });
-    }
-    const customer = await client.query<{ id: string }>(
-      "SELECT id FROM customers WHERE id = $1 LIMIT 1",
-      [explicitCustomerId],
-    );
-    if (!customer.rows[0]) {
-      throw new ApiError(400, "Selected customer not found.", {
-        customer_id: "Selected customer not found.",
-      });
-    }
-    await linkVehicleToCustomer(client, vehicleId, explicitCustomerId);
-    return;
-  }
-
-  await ensureCustomerForVehicle(
-    client,
-    {
-      id: vehicleId,
-      customer_name: values.customer_name,
-      customer_phone: values.customer_phone,
-      customer_email: values.customer_email,
-      state: values.state,
-    },
-    userId,
+  await linkVehicleToCustomer(client, vehicleId, customerId);
+  await client.query(
+    `UPDATE vehicles v
+        SET customer_id = $2,
+            customer_name = trim(c.first_name || ' ' || c.last_name),
+            customer_phone = c.phone,
+            customer_email = c.email,
+            sale_status = 'sold',
+            sale_date = COALESCE($3::date, CURRENT_DATE)
+       FROM customers c
+      WHERE v.id = $1 AND c.id = $2`,
+    [vehicleId, customerId, saleDate],
   );
 }
 
 /**
- * The one explicit way to change a vehicle's current owner. Recording a sale
- * promotes the buyer to current_owner, demotes the prior owner to
- * previous_owner with an end date, and keeps every earlier owner in history.
+ * The one explicit way to change a vehicle's current owner. The prior owner
+ * moves to previous_owner with an end date and every earlier owner stays in the
+ * history, which is why a resale can follow a repossession.
  */
 export async function recordVehicleSale(
   vehicleId: string,
@@ -119,21 +83,7 @@ export async function recordVehicleSale(
     );
     if (!customers.rows[0]) return { ok: false, reason: "customer" };
 
-    await linkVehicleToCustomer(client, vehicleId, values.customer_id);
-    // The title record's display fields follow the sale, so the record and the
-    // ownership history never name different buyers.
-    await client.query(
-      `UPDATE vehicles v
-          SET customer_id = $2,
-              customer_name = trim(c.first_name || ' ' || c.last_name),
-              customer_phone = c.phone,
-              customer_email = c.email,
-              sale_status = 'sold',
-              sale_date = $3
-         FROM customers c
-        WHERE v.id = $1 AND c.id = $2`,
-      [vehicleId, values.customer_id, values.sale_date],
-    );
+    await recordVehicleOwner(client, vehicleId, values.customer_id, values.sale_date);
     return { ok: true };
   });
 }

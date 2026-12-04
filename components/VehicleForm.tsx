@@ -4,15 +4,12 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   PRIORITY_STATE_CODES,
-  SALE_STATUSES,
   TITLE_SOURCES,
   TITLE_STATUSES,
   US_STATES,
 } from "@/lib/constants";
 import { AlertIcon } from "./Icons";
-import { CustomerPicker } from "./CustomerPicker";
 import { LocationPicker, type LocationOption } from "./LocationPicker";
-import type { Customer } from "@/lib/customers";
 
 export type { LocationOption } from "./LocationPicker";
 
@@ -22,15 +19,9 @@ export type VehicleFormValues = {
   make: string;
   model: string;
   location_id: string;
-  sale_status: string;
-  customer_id: string;
-  customer_name: string;
-  customer_phone: string;
-  customer_email: string;
   state: string;
   date_added: string;
   purchase_date: string;
-  sale_date: string;
   title_number: string;
   title_source: string;
   repossession_date: string;
@@ -50,6 +41,8 @@ export type VehicleFormValues = {
 type Props = {
   mode: "create" | "edit";
   vehicleId?: string;
+  /** The customer a new title is being created for; the sale is recorded on save. */
+  customerId?: string;
   locations: LocationOption[];
   initialValues?: Partial<VehicleFormValues>;
 };
@@ -63,15 +56,9 @@ export const EMPTY_VEHICLE: VehicleFormValues = {
   make: "",
   model: "",
   location_id: "",
-  sale_status: "sold",
-  customer_id: "",
-  customer_name: "",
-  customer_phone: "",
-  customer_email: "",
   state: "",
   date_added: today(),
   purchase_date: "",
-  sale_date: "",
   title_number: "",
   title_source: "",
   repossession_date: "",
@@ -90,7 +77,7 @@ export const EMPTY_VEHICLE: VehicleFormValues = {
 
 type DecodeState = "idle" | "loading" | "success" | "error";
 
-export function VehicleForm({ mode, vehicleId, locations, initialValues }: Props) {
+export function VehicleForm({ mode, vehicleId, customerId, locations, initialValues }: Props) {
   const router = useRouter();
   const [values, setValues] = useState<VehicleFormValues>({ ...EMPTY_VEHICLE, ...initialValues });
   const [nonstandardVin, setNonstandardVin] = useState(false);
@@ -222,8 +209,7 @@ export function VehicleForm({ mode, vehicleId, locations, initialValues }: Props
       : "Not 17 characters — confirm below if this is a historical or unusual record."
     : "17 characters. Letters I, O and Q are not used.";
 
-  const isSold = values.sale_status === "sold";
-  const requiresNewTitleFields = isSold && mode === "create";
+  const requiresNewTitleFields = mode === "create";
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -235,7 +221,12 @@ export function VehicleForm({ mode, vehicleId, locations, initialValues }: Props
       const response = await fetch(mode === "create" ? "/api/vehicles" : `/api/vehicles/${vehicleId}`, {
         method: mode === "create" ? "POST" : "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...values, nonstandardVin, confirmDuplicate }),
+        body: JSON.stringify({
+          ...values,
+          ...(mode === "create" && customerId ? { customer_id: customerId } : {}),
+          nonstandardVin,
+          confirmDuplicate,
+        }),
       });
       const payload = (await response.json().catch(() => ({}))) as {
         error?: string;
@@ -424,116 +415,6 @@ export function VehicleForm({ mode, vehicleId, locations, initialValues }: Props
               required
               error={errors.location_id}
             />
-          </div>
-
-          <div className="sm:col-span-2">
-            <span className="label">Sale Status</span>
-            <div className="inline-flex rounded-lg border border-slate-300 bg-slate-50 p-1" role="group" aria-label="Sale status">
-              {SALE_STATUSES.map((option) => {
-                const active = values.sale_status === option.value;
-                return (
-                  <button
-                    key={option.value}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => update("sale_status", option.value)}
-                    className={`rounded-md px-3.5 py-1.5 text-sm font-semibold transition-colors ${
-                      active ? "bg-white text-brand-700 shadow-sm" : "text-slate-500 hover:text-slate-700"
-                    }`}
-                  >
-                    {option.label}
-                  </button>
-                );
-              })}
-            </div>
-            {fieldError("sale_status")}
-            <p className="mt-1 text-xs text-slate-500">
-              {isSold
-                ? mode === "create"
-                  ? "Customer, deal, BMV, purchase and phone details are required for a new title."
-                  : "Customer name is required. Older records can be saved without a deal number, BMV state, purchase date or phone."
-                : "Inventory vehicles do not need customer details."}
-            </p>
-          </div>
-
-          <div className="sm:col-span-2 lg:col-span-3">
-            <CustomerPicker
-              value={values.customer_id}
-              onChange={(customerId, customer: Customer | null) => {
-                setValues((current) => ({
-                  ...current,
-                  customer_id: customerId,
-                  customer_name: customer
-                    ? `${customer.first_name} ${customer.last_name}`.trim()
-                    : current.customer_name,
-                  customer_phone: customer?.phone ?? current.customer_phone,
-                  customer_email: customer?.email ?? current.customer_email,
-                  state: customer?.state ?? current.state,
-                }));
-                setErrors((current) => {
-                  const next = { ...current };
-                  delete next.customer_name;
-                  delete next.customer_phone;
-                  delete next.customer_email;
-                  delete next.state;
-                  return next;
-                });
-              }}
-              helpText="Select an existing customer to fill their contact details, or add a new customer without leaving this form."
-              error={errors.customer_id}
-            />
-          </div>
-
-          <div>
-            <label htmlFor="customer_name" className="label">
-              Customer Name {isSold ? <span className="text-red-500">*</span> : <span className="text-slate-400">(optional)</span>}
-            </label>
-            <input
-              id="customer_name"
-              name="customer_name"
-              className={inputClass("customer_name")}
-              value={values.customer_name}
-              onChange={(event) => update("customer_name", event.target.value)}
-              placeholder={isSold ? "Customer Name" : "Optional until sold"}
-            />
-            {fieldError("customer_name")}
-          </div>
-
-          <div>
-            <label htmlFor="customer_phone" className="label">
-              Customer Phone{" "}
-              {requiresNewTitleFields ? (
-                <span className="text-red-500">*</span>
-              ) : (
-                <span className="text-slate-400">(optional)</span>
-              )}
-            </label>
-            <input
-              id="customer_phone"
-              name="customer_phone"
-              type="tel"
-              className={inputClass("customer_phone")}
-              value={values.customer_phone}
-              onChange={(event) => update("customer_phone", event.target.value)}
-              placeholder="(317) 555-0134"
-            />
-            {fieldError("customer_phone")}
-          </div>
-
-          <div>
-            <label htmlFor="customer_email" className="label">
-              Customer Email <span className="text-slate-400">(optional)</span>
-            </label>
-            <input
-              id="customer_email"
-              name="customer_email"
-              type="email"
-              className={inputClass("customer_email")}
-              value={values.customer_email}
-              onChange={(event) => update("customer_email", event.target.value)}
-              placeholder="customer@email.com"
-            />
-            {fieldError("customer_email")}
           </div>
 
           <div>
@@ -782,21 +663,6 @@ export function VehicleForm({ mode, vehicleId, locations, initialValues }: Props
               onChange={(event) => update("purchase_date", event.target.value)}
             />
             {fieldError("purchase_date")}
-          </div>
-
-          <div>
-            <label htmlFor="sale_date" className="label">
-              Sale Date <span className="text-slate-400">(optional)</span>
-            </label>
-            <input
-              id="sale_date"
-              name="sale_date"
-              type="date"
-              className={inputClass("sale_date")}
-              value={values.sale_date}
-              onChange={(event) => update("sale_date", event.target.value)}
-            />
-            {fieldError("sale_date")}
           </div>
 
           <div>

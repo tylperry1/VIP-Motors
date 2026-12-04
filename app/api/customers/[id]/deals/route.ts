@@ -49,16 +49,12 @@ export async function POST(request: Request, { params }: Params) {
       );
     }
 
-    const vehicles = await query<{ id: string; customer_id: string | null; linked: boolean }>(
-      `SELECT v.id, v.customer_id,
-              EXISTS (
-                SELECT 1 FROM customer_vehicles cv
-                 WHERE cv.vehicle_id = v.id AND cv.customer_id = $2
-              ) AS linked
-         FROM vehicles v
-        WHERE v.id = $1
-        LIMIT 1`,
-      [values.vehicle_id, id],
+    // Any vehicle in inventory can be linked to this customer. The deal only
+    // records the paperwork; the current owner changes only when the sale is
+    // recorded on the vehicle, so an old deal cannot demote the real owner.
+    const vehicles = await query<{ id: string }>(
+      "SELECT id FROM vehicles WHERE id = $1 LIMIT 1",
+      [values.vehicle_id],
     );
     const vehicle = vehicles[0];
     if (!vehicle) {
@@ -70,16 +66,6 @@ export async function POST(request: Request, { params }: Params) {
         { status: 400 },
       );
     }
-    if (vehicle.customer_id !== id && !vehicle.linked) {
-      return Response.json(
-        {
-          error: "That vehicle is not linked to this customer.",
-          fields: { vehicle_id: "Link the vehicle to this customer first." },
-        },
-        { status: 400 },
-      );
-    }
-
     const outcome = await createCustomerDeal(id, values, user.id);
     if (!outcome) throw new ApiError(500, "Could not save the deal. Please try again.");
     return Response.json(

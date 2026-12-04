@@ -65,16 +65,9 @@ export async function PATCH(request: Request, { params }: Params) {
       );
     }
 
-    const vehicles = await query<{ id: string; customer_id: string | null; linked: boolean }>(
-      `SELECT v.id, v.customer_id,
-              EXISTS (
-                SELECT 1 FROM customer_vehicles cv
-                 WHERE cv.vehicle_id = v.id AND cv.customer_id = $2
-              ) AS linked
-         FROM vehicles v
-        WHERE v.id = $1
-        LIMIT 1`,
-      [values.vehicle_id, current.customer_id],
+    const vehicles = await query<{ id: string }>(
+      "SELECT id FROM vehicles WHERE id = $1 LIMIT 1",
+      [values.vehicle_id],
     );
     const vehicle = vehicles[0];
     if (!vehicle) {
@@ -86,20 +79,6 @@ export async function PATCH(request: Request, { params }: Params) {
         { status: 400 },
       );
     }
-    if (
-      current.customer_id &&
-      vehicle.customer_id !== current.customer_id &&
-      !vehicle.linked
-    ) {
-      return Response.json(
-        {
-          error: "That vehicle is not linked to this customer.",
-          fields: { vehicle_id: "Link the vehicle to this customer first." },
-        },
-        { status: 400 },
-      );
-    }
-
     const outcome = await updateCustomerDeal(id, values);
     if (!outcome) throw new ApiError(404, "Deal not found.");
     if ("conflict" in outcome) {

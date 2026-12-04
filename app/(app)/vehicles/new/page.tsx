@@ -29,26 +29,18 @@ export default async function NewVehiclePage({
       </Link>
       <h1 className="mt-3 text-2xl font-bold tracking-tight text-slate-900">New Title</h1>
       <p className="mt-1 text-sm text-slate-500">
-        Enter the newly sold vehicle. A title record is created when you save.
+        Enter the vehicle this title record is for. A new title is created when you save;
+        a customer chosen here becomes its owner.
       </p>
       <VehicleForm
         mode="create"
+        customerId={customer?.id}
         locations={locations.map((location) => ({
           id: location.id,
           location_name: location.location_name,
           active: location.active,
         }))}
-        initialValues={
-          customer
-            ? {
-                customer_id: customer.id,
-                customer_name: `${customer.first_name} ${customer.last_name}`.trim(),
-                customer_phone: customer.phone ?? "",
-                customer_email: customer.email ?? "",
-                state: customer.state ?? "",
-              }
-            : undefined
-        }
+        initialValues={customer?.state ? { state: customer.state } : undefined}
       />
     </div>
   );

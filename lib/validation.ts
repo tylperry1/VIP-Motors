@@ -1,5 +1,4 @@
 import {
-  SALE_STATUS_VALUES,
   STATE_CODES,
   TITLE_SOURCE_VALUES,
   TITLE_STATUS_VALUES,
@@ -11,14 +10,9 @@ export type VehicleValues = {
   make: string;
   model: string;
   location_id: string;
-  sale_status: string;
-  customer_name: string | null;
-  customer_phone: string | null;
-  customer_email: string | null;
   state: string;
   date_added: string;
   purchase_date: string | null;
-  sale_date: string | null;
   title_number: string | null;
   title_source: string | null;
   repossession_date: string | null;
@@ -137,51 +131,21 @@ export function validateVehicle(
   if (!locationId) errors.location_id = "Select a dealership location.";
   else if (!UUID.test(locationId)) errors.location_id = "Select a valid dealership location.";
 
-  const saleStatus = text(body.sale_status) || "in_inventory";
-  if (!SALE_STATUS_VALUES.includes(saleStatus as (typeof SALE_STATUS_VALUES)[number])) {
-    errors.sale_status = "Select In Inventory or Sold.";
-  }
-  const isSale = saleStatus === "sold";
-
-  const customerName = text(body.customer_name);
-  if (isSale && !customerName) {
-    errors.customer_name = "Customer name is required for a sold vehicle.";
-  } else if (customerName.length > 200) {
-    errors.customer_name = "Customer name must be 200 characters or fewer.";
-  }
-
-  const email = optionalText(body.customer_email);
-  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    errors.customer_email = "Enter a valid email address.";
-  }
-  if (email && email.length > 200) errors.customer_email = "Email must be 200 characters or fewer.";
-
-  const phone = optionalText(body.customer_phone);
-  if (isSale && requireNewTitleFields && !phone) {
-    errors.customer_phone = "Customer phone is required for a new title.";
-  } else if (phone && phone.length > 40) {
-    errors.customer_phone = "Phone must be 40 characters or fewer.";
-  } else if (requireNewTitleFields && phone && (phone.match(/\d/g) ?? []).length < 7) {
-    // Older records may contain notes such as "N/A"; only new titles are held
-    // to the seven-digit rule.
-    errors.customer_phone = "Enter a phone number with at least 7 digits.";
-  }
-
   const state = text(body.state).toUpperCase();
-  if (!state) errors.state = "Customer state is required.";
+  if (!state) errors.state = "State is required.";
   else if (!STATE_CODES.includes(state as (typeof STATE_CODES)[number])) {
     errors.state = "Select a valid US state.";
   }
 
   const bmvState = text(body.bmv_state).toUpperCase();
-  if (isSale && requireNewTitleFields && !bmvState) {
+  if (requireNewTitleFields && !bmvState) {
     errors.bmv_state = "BMV state is required for a new title.";
   } else if (bmvState && !STATE_CODES.includes(bmvState as (typeof STATE_CODES)[number])) {
     errors.bmv_state = "Select a valid BMV state.";
   }
 
   const dealNumber = optionalText(body.deal_number);
-  if (isSale && requireNewTitleFields && !dealNumber) {
+  if (requireNewTitleFields && !dealNumber) {
     errors.deal_number = "Deal number is required for a new title.";
   } else if (dealNumber && dealNumber.length > 60) {
     errors.deal_number = "Deal number must be 60 characters or fewer.";
@@ -216,18 +180,14 @@ export function validateVehicle(
 
   const dateAdded = optionalDate(body.date_added, "date_added", errors) ?? new Date().toISOString().slice(0, 10);
   const purchaseDate = optionalDate(body.purchase_date, "purchase_date", errors);
-  const saleDate = optionalDate(body.sale_date, "sale_date", errors);
   const dateTitleReceived = optionalDate(body.date_title_received, "date_title_received", errors);
   const dateSubmitted = optionalDate(body.date_submitted, "date_submitted", errors);
   const dateIssued = optionalDate(body.date_issued, "date_issued", errors);
   const contactDate = optionalDate(body.contact_date, "contact_date", errors);
   const completeBy = optionalDate(body.complete_by, "complete_by", errors);
 
-  if (isSale && requireNewTitleFields && !purchaseDate && !errors.purchase_date) {
+  if (requireNewTitleFields && !purchaseDate && !errors.purchase_date) {
     errors.purchase_date = "Purchase date is required for a new title.";
-  }
-  if (purchaseDate && saleDate && saleDate < purchaseDate) {
-    errors.sale_date = "Sale date cannot be before the purchase date.";
   }
   if (purchaseDate && completeBy && completeBy < purchaseDate) {
     errors.complete_by = "Completion deadline cannot be before the purchase date.";
@@ -249,14 +209,9 @@ export function validateVehicle(
       make,
       model,
       location_id: locationId,
-      sale_status: saleStatus,
-      customer_name: customerName || null,
-      customer_phone: phone,
-      customer_email: email,
       state,
       date_added: dateAdded,
       purchase_date: purchaseDate,
-      sale_date: saleDate,
       title_number: titleNumber,
       title_source: titleSource,
       repossession_date: repossessionDate,

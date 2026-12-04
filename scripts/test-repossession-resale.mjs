@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { rmSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import pg from "pg";
 import { loadLibModules, localConnectionString } from "./test-harness.mjs";
 
@@ -122,75 +122,48 @@ async function main() {
     assert.equal(resold.rows[0].sale_status, "sold");
     assert.equal(resold.rows[0].sale_date, "2026-05-01");
 
-    // A vehicle still in inventory can be marked sold for the first time, which
-    // links the buyer as the current owner.
-    const newlySoldVehicle = await client.query(
-      `INSERT INTO vehicles (vin, year, make, model, state, location_id, sale_status)
-       VALUES ($1, 2019, 'Test', 'First Sale', 'IN', $2, 'in_inventory')
+    // Creating a title record for a customer goes through the same ownership
+    // writer as a sale, so the buyer is the recorded owner from the start.
+    const createdVehicle = await client.query(
+      `INSERT INTO vehicles (vin, year, make, model, state, location_id)
+       VALUES ($1, 2019, 'Test', 'First Sale', 'IN', $2)
        RETURNING id`,
       [`${vin}F`, locationId],
     );
-    const newlySoldId = newlySoldVehicle.rows[0].id;
-    await modules.sales.applyVehicleUpdateOwnership(
-      client,
-      newlySoldId,
-      "in_inventory",
-      {
-        sale_status: "sold",
-        customer_name: "",
-        customer_phone: null,
-        customer_email: null,
-        state: "IN",
-        customer_id: customerBId,
-      },
-      userId,
+    const createdVehicleId = createdVehicle.rows[0].id;
+    await modules.sales.recordVehicleOwner(client, createdVehicleId, customerBId, "2026-03-02");
+    const createdOwners = await modules.vehicles.getVehicleOwnershipHistory(createdVehicleId);
+    assert.equal(createdOwners.length, 1, "creating a title for a customer records one owner");
+    assert.equal(createdOwners[0].customer_id, customerBId);
+    assert.equal(createdOwners[0].is_current, true);
+    const createdRecord = await client.query(
+      "SELECT customer_id, customer_name, sale_status, sale_date FROM vehicles WHERE id = $1",
+      [createdVehicleId],
     );
-    const firstSaleOwners = await modules.vehicles.getVehicleOwnershipHistory(newlySoldId);
-    assert.equal(firstSaleOwners.length, 1, "the first sale records one owner");
-    assert.equal(firstSaleOwners[0].customer_id, customerBId);
-    const firstSaleVehicle = await client.query(
-      "SELECT customer_id FROM vehicles WHERE id = $1",
-      [newlySoldId],
-    );
-    assert.equal(
-      firstSaleVehicle.rows[0].customer_id,
-      customerBId,
-      "marking a vehicle sold for the first time links the buyer",
-    );
+    assert.equal(createdRecord.rows[0].customer_id, customerBId);
+    assert.equal(createdRecord.rows[0].customer_name, "Repossession Buyer B");
+    assert.equal(createdRecord.rows[0].sale_status, "sold");
+    assert.equal(createdRecord.rows[0].sale_date, "2026-03-02");
 
-    // Resaving the already-sold vehicle without picking a customer must not
-    // demote the current owner or rewrite the ownership history.
-    await modules.sales.applyVehicleUpdateOwnership(
-      client,
-      vehicleId,
-      "sold",
-      {
-        sale_status: "sold",
-        customer_name: "Repossession Seller A",
-        customer_phone: null,
-        customer_email: null,
-        state: "IN",
-      },
-      userId,
+    // Saving the title record itself must not be able to change the owner.
+    const vehicleRoute = readFileSync(
+      new URL("../app/api/vehicles/[id]/route.ts", import.meta.url),
+      "utf8",
     );
-    owners = await modules.vehicles.getVehicleOwnershipHistory(vehicleId);
-    assert.equal(owners.length, 2, "resaving a sold record adds no owner");
-    assert.equal(
-      owners[0].customer_id,
-      customerBId,
-      "resaving a sold vehicle does not demote the current owner",
-    );
-    assert.equal(owners[1].customer_id, customerAId);
-    assert.equal(
-      owners[1].end_date,
-      priorOwnerEndDate,
-      "resaving a sold vehicle keeps the prior owner's end date",
-    );
-    const resavedVehicle = await client.query(
-      "SELECT customer_id FROM vehicles WHERE id = $1",
-      [vehicleId],
-    );
-    assert.equal(resavedVehicle.rows[0].customer_id, customerBId);
+    const updateStatement = vehicleRoute.match(/`UPDATE vehicles SET[\s\S]*?RETURNING \*`/)[0];
+    for (const column of [
+      "sale_status",
+      "sale_date",
+      "customer_id",
+      "customer_name",
+      "customer_phone",
+      "customer_email",
+    ]) {
+      assert.ok(
+        !new RegExp(`\\b${column}\\s*=`).test(updateStatement),
+        `a vehicle save must not write ${column}`,
+      );
+    }
 
     // Record notes on both the vehicle and its resale deal, then delete them.
     const deal = await client.query(
@@ -285,8 +258,8 @@ async function main() {
     console.log("PASS a repossessed vehicle has no current owner");
     console.log("PASS a repossession can be sold to a second customer");
     console.log("PASS the resale keeps both owners and the prior owner's end date");
-    console.log("PASS marking a vehicle sold for the first time links the buyer");
-    console.log("PASS resaving a sold vehicle cannot demote the current owner");
+    console.log("PASS creating a title for a customer records the sale");
+    console.log("PASS a vehicle save cannot change the owner");
     console.log("PASS record notes can be added, listed and deleted");
     console.log("PASS deleting one note leaves other notes untouched");
     console.log("PASS notes cannot be added to a missing record");

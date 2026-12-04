@@ -138,11 +138,7 @@ export function VehiclePicker({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           ...draft,
-          sale_status: customer?.id ? "sold" : "in_inventory",
           customer_id: customer?.id,
-          customer_name: customer?.name,
-          customer_phone: customer?.phone,
-          customer_email: customer?.email,
           quickCreate: true,
         }),
       });

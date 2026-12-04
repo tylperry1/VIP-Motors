@@ -3,7 +3,7 @@ import { requireUser } from "@/lib/auth";
 import { query, withTransaction } from "@/lib/db";
 import { lockDealGraph } from "@/lib/deal-locks";
 import { canOverrideDuplicate } from "@/lib/roles";
-import { ensureCustomerForVehicle, linkVehicleToCustomer } from "@/lib/customers";
+import { recordVehicleOwner } from "@/lib/vehicle-sales";
 import { syncDealForVehicle } from "@/lib/deals";
 import { getVehicle, listVehicles, type Vehicle } from "@/lib/vehicles";
 import { isUuid, validateVehicle } from "@/lib/validation";
@@ -91,12 +91,11 @@ export async function POST(request: Request) {
 
       const inserted = await client.query<Vehicle>(
         `INSERT INTO vehicles (
-           vin, year, make, model, location_id, sale_status, customer_name,
-           customer_phone, customer_email, state, date_added, purchase_date, sale_date,
+           vin, year, make, model, location_id, state, date_added, purchase_date,
            title_number, title_source, status, date_title_received, date_submitted,
            date_issued, notes, created_by, deal_number, bmv_state, paid_via,
            contact_date, complete_by, repossession_date, repossessed_from
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28)
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)
          RETURNING *`,
         [
           values.vin,
@@ -104,14 +103,9 @@ export async function POST(request: Request) {
           values.make,
           values.model,
           values.location_id,
-          values.sale_status,
-          values.customer_name,
-          values.customer_phone,
-          values.customer_email,
           values.state,
           values.date_added,
           values.purchase_date,
-          values.sale_date,
           values.title_number,
           values.title_source,
           values.status,
@@ -135,12 +129,34 @@ export async function POST(request: Request) {
          VALUES ($1, NULL, $2, $3)`,
         [created.id, created.status, user.id],
       );
-      if (quickCreate && values.sale_status === "sold") {
+      // Creating a title record for a customer is a sale: one ownership writer
+      // records the buyer, demotes any prior owner and marks the vehicle sold.
+      const customerId = typeof body.customer_id === "string" ? body.customer_id.trim() : "";
+      if (customerId) {
+        if (!isUuid(customerId)) {
+          throw new ApiError(400, "Select a valid customer.", {
+            customer_id: "Select a valid customer.",
+          });
+        }
+        const customer = await client.query<{ id: string }>(
+          "SELECT id FROM customers WHERE id = $1 LIMIT 1",
+          [customerId],
+        );
+        if (!customer.rows[0]) {
+          throw new ApiError(400, "Selected customer not found.", {
+            customer_id: "Selected customer not found.",
+          });
+        }
+        await recordVehicleOwner(client, created.id, customerId);
+      }
+
+      // A vehicle created from another form only carries what that form knew;
+      // flag the title details staff still have to fill in.
+      if (quickCreate && customerId) {
         const missingTitleDetails = [
           !values.deal_number ? "deal number" : null,
           !values.bmv_state ? "BMV state" : null,
           !values.purchase_date ? "purchase date" : null,
-          !values.customer_phone ? "phone" : null,
         ].filter((value): value is string => Boolean(value));
         if (missingTitleDetails.length > 0) {
           await client.query(
@@ -151,36 +167,6 @@ export async function POST(request: Request) {
             [created.id, `Created from an expense; complete the ${missingTitleDetails.join(", ")}.`],
           );
         }
-      }
-      if (values.sale_status === "sold") {
-        const explicitCustomerId = typeof body.customer_id === "string" ? body.customer_id : "";
-        if (explicitCustomerId) {
-          if (!isUuid(explicitCustomerId)) {
-            throw new ApiError(400, "Select a valid customer.", { customer_id: "Select a valid customer." });
-          }
-          const customer = await client.query<{ id: string }>(
-            "SELECT id FROM customers WHERE id = $1 LIMIT 1",
-            [explicitCustomerId],
-          );
-          if (!customer.rows[0]) {
-            throw new ApiError(400, "Selected customer not found.", { customer_id: "Selected customer not found." });
-          }
-          await linkVehicleToCustomer(client, created.id, explicitCustomerId);
-        } else {
-          await ensureCustomerForVehicle(
-            client,
-            {
-              id: created.id,
-              customer_name: values.customer_name,
-              customer_phone: values.customer_phone,
-              customer_email: values.customer_email,
-              state: values.state,
-            },
-            user.id,
-          );
-        }
-      } else {
-        await client.query("UPDATE vehicles SET customer_id = NULL WHERE id = $1", [created.id]);
       }
 
       await syncDealForVehicle(client, created.id, user.id);

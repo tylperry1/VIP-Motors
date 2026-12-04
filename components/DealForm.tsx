@@ -279,7 +279,9 @@ export function DealForm({
             )}
             {fieldError("vehicle_id")}
             <p className="mt-1 text-xs text-slate-500">
-              Only vehicles already linked to {customerName} can be used. Add the vehicle first if it is missing.
+              Search any vehicle in inventory. A deal only links the records — it does not change the
+              vehicle&apos;s owner. Record the sale on the vehicle to make {customerName} the current
+              owner.
             </p>
           </div>
 

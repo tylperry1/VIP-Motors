@@ -119,6 +119,9 @@ export async function createCustomerDeal(
     }
 
     if (values.vehicle_id) {
+      // A deal only links the vehicle. The current owner changes only when a
+      // sale is recorded, so entering an old deal cannot demote the real owner
+      // or replace the title record's primary deal.
       await attachVehicleToDeal(client, dealId, values.vehicle_id, values.deal_number);
     }
 
@@ -218,6 +221,10 @@ export async function updateCustomerDeal(
         "UPDATE vehicles SET deal_number = $3 WHERE id = $1 AND deal_id = $2",
         [nextVehicleId, id, values.deal_number],
       );
+
+      // Editing a deal never changes ownership. Re-pointing an old deal or
+      // resaving it leaves the newer owner (for example after a repossession
+      // resale) untouched; record the sale on the vehicle instead.
     }
 
     if (current.deal_number !== values.deal_number) {

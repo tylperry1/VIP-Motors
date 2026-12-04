@@ -6,7 +6,6 @@ import { deleteStoredDocuments } from "@/lib/blob";
 import { getVehicle, type Vehicle } from "@/lib/vehicles";
 import { isUuid, validateVehicle } from "@/lib/validation";
 import { canOverrideDuplicate } from "@/lib/roles";
-import { applyVehicleUpdateOwnership } from "@/lib/vehicle-sales";
 import { syncDealForVehicle } from "@/lib/deals";
 
 type Params = { params: Promise<{ id: string }> };
@@ -91,15 +90,15 @@ export async function PATCH(request: Request, { params }: Params) {
       }
 
       const updated = await client.query<Vehicle>(
+        // A save edits the title record only. The owner, sale date and sale
+        // status are written by recordVehicleSale, never by this update.
         `UPDATE vehicles SET
            vin = $2, year = $3, make = $4, model = $5, location_id = $6,
-           sale_status = $7, customer_name = $8, customer_phone = $9,
-           customer_email = $10, state = $11, date_added = $12, purchase_date = $13,
-           sale_date = $14, title_number = $15, title_source = $16, status = $17,
-           date_title_received = $18, date_submitted = $19, date_issued = $20,
-           notes = $21, deal_number = $22, bmv_state = $23, paid_via = $24,
-           contact_date = $25, complete_by = $26,
-           repossession_date = $27, repossessed_from = $28
+           state = $7, date_added = $8, purchase_date = $9, title_number = $10,
+           title_source = $11, status = $12, date_title_received = $13,
+           date_submitted = $14, date_issued = $15, notes = $16, deal_number = $17,
+           bmv_state = $18, paid_via = $19, contact_date = $20, complete_by = $21,
+           repossession_date = $22, repossessed_from = $23
          WHERE id = $1
          RETURNING *`,
         [
@@ -109,14 +108,9 @@ export async function PATCH(request: Request, { params }: Params) {
           values.make,
           values.model,
           values.location_id,
-          values.sale_status,
-          values.customer_name,
-          values.customer_phone,
-          values.customer_email,
           values.state,
           values.date_added,
           values.purchase_date,
-          values.sale_date,
           values.title_number,
           values.title_source,
           values.status,
@@ -141,22 +135,6 @@ export async function PATCH(request: Request, { params }: Params) {
           [id, current.status, values.status, user.id],
         );
       }
-
-      // Ownership only changes for a new sale; see applyVehicleUpdateOwnership.
-      await applyVehicleUpdateOwnership(
-        client,
-        id,
-        current.sale_status,
-        {
-          sale_status: values.sale_status,
-          customer_name: values.customer_name,
-          customer_phone: values.customer_phone,
-          customer_email: values.customer_email,
-          state: values.state,
-          customer_id: typeof body.customer_id === "string" ? body.customer_id : undefined,
-        },
-        user.id,
-      );
 
       await syncDealForVehicle(client, id, user.id);
       return { vehicle: updated.rows[0] };
