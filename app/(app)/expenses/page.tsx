@@ -96,7 +96,7 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Sea
           <input
             name="search"
             defaultValue={filters.search}
-            placeholder="Description, VIN, customer, notes…"
+            placeholder="Description, VIN or customer…"
             aria-label="Search expenses"
             className="input lg:col-span-2"
           />

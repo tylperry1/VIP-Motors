@@ -92,7 +92,7 @@ async function main() {
       [vehicleExpense, vehicleOne, otherCustomerExpense],
     );
     const note = await client.query(
-      "INSERT INTO customer_notes (customer_id, body) VALUES ($1, 'note') RETURNING id",
+      "INSERT INTO record_notes (record_type, record_id, body) VALUES ('customer', $1, 'note') RETURNING id",
       [customerAId],
     );
 
@@ -269,7 +269,7 @@ async function main() {
       "another customer's expense name is not cleared",
     );
 
-    const noteAfter = await client.query("SELECT 1 FROM customer_notes WHERE id = $1", [
+    const noteAfter = await client.query("SELECT 1 FROM record_notes WHERE id = $1", [
       note.rows[0].id,
     ]);
     assert.equal(noteAfter.rowCount, 0, "customer notes are deleted");

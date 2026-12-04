@@ -38,7 +38,6 @@ export async function GET(request: Request) {
       { header: "Dealership Location", key: "location_name", width: 20 },
       { header: "Reimbursement Status", key: "reimbursement_status", width: 20 },
       { header: "Reimbursement Date", key: "reimbursement_date", width: 16 },
-      { header: "Notes", key: "notes", width: 36 },
       { header: "Receipt Attached", key: "receipt", width: 14 },
       { header: "Source Sheet", key: "source_sheet", width: 20 },
     ];
@@ -54,7 +53,6 @@ export async function GET(request: Request) {
         location_name: row.location_name ?? "",
         reimbursement_status: reimbursementStatusLabel(row.reimbursement_status),
         reimbursement_date: row.reimbursement_date ?? "",
-        notes: row.notes ?? "",
         receipt: row.receipt_count > 0 ? "Yes" : "No",
         source_sheet: row.source_sheet ?? "",
       });

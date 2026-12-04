@@ -48,7 +48,7 @@ Total-loss cases link to an existing title record, so the customer and vehicle a
 | --- | --- |
 | `users` | id, name, email (unique, case-insensitive), password_hash, role (`admin`/`user`), is_active |
 | `customers` | unique `CUS-######` number, name, phone, email, address, city/state/ZIP, notes, review flag and timestamps |
-| `customer_notes` | note type (note, phone, email, text, meeting, other), subject, body, contact date, author |
+| `record_notes` | one notes table for every record (vehicle, deal, total-loss case, expense, customer): note type (note, phone, email, text, meeting, other), subject, body, contact date, author |
 | `customer_vehicles` | ownership history: customer, vehicle, relationship (current/previous/co-owner), current flag and dates |
 | `deals` | deal number, customer, vehicle, dealership location, purchase/sale dates and review flag |
 | `deal_vehicles` | join table for the vehicles on a deal |
@@ -56,7 +56,7 @@ Total-loss cases link to an existing title record, so the customer and vehicle a
 | `documents` | metadata for each stored file: optional customer, vehicle, deal, expense, title-submission and total-loss links, original filename, storage path, category, MIME type, size, uploader |
 | `status_history` | previous/new status, changed_by, changed_at |
 | `title_submissions` | Titles Out: one row per title record with BMV state/date, receipt date, party, tracking number, check, notes and status |
-| `expenses` | expense date, description, category, amount, payment method, customer, VIN text, location, reimbursement status/date, notes and source sheet |
+| `expenses` | expense date, description, category, amount, payment method, customer, VIN text, location, reimbursement status/date and source sheet |
 | `expense_vehicles` | links an expense to one or more title records (VINs) |
 | `total_loss_cases` | one case per linked vehicle: insurance/claim/adjuster, accident and total-loss dates, settlement/payoff amounts, payment flags, title/BMV handoff, status and notes |
 | `total_loss_followups` | customer contact date, method, person, discussion, next follow-up date and outstanding requirements |
@@ -85,7 +85,7 @@ Migration 009 adds customer, deal, ownership-history and document/expense relati
 - `vehicles.customer_id`/`deal_id`, `total_loss_cases.deal_id` and `expenses.customer_id`/`deal_id`/`total_loss_case_id` are additive nullable links. Existing vehicle, title, total-loss, expense and document rows stay intact.
 - Existing documents inherit customer/deal links from their vehicle, expense, title submission or total-loss case.
 - New vehicle and total-loss records automatically find or create the matching customer and sync the deal record. New expenses can link to a customer, deal, total-loss case and one or more vehicles; all links remain optional.
-- Migration 010 flags sold vehicles with no customer and deal numbers without a deal record. Migration 011 clears expense customer/deal links that came from vehicles pointing at more than one customer or deal, flags expenses whose linked vehicles have incomplete customer/deal links, and leaves those expenses for review. Flags are review notes only; no record is merged or deleted.
+- Migration 015 merges `customer_notes` into `record_notes` (adding note type, subject and contact date) and drops the single `notes` column on vehicles and expenses, so notes live in one place. Migration 010 flags sold vehicles with no customer and deal numbers without a deal record. Migration 011 clears expense customer/deal links that came from vehicles pointing at more than one customer or deal, flags expenses whose linked vehicles have incomplete customer/deal links, and leaves those expenses for review. Flags are review notes only; no record is merged or deleted.
 - The global header search finds customers by name/phone/email, vehicles by VIN/vehicle/customer/deal, deals by number/VIN/customer and total-loss cases by claim/insurer/customer/VIN.
 
 ## Environment variables
@@ -217,7 +217,7 @@ Deal creation and editing have a repeatable integration test. It creates and edi
 DATABASE_URL="postgres://postgres@127.0.0.1:55432/vipmotors" npm run test:deal-admin
 ```
 
-Repossession, resale and record notes have a repeatable integration test. It sells a vehicle to a first customer, repossesses it, resells it to a second customer with `recordVehicleSale`, and checks both owners stay on the record with the first owner's end date unchanged. It also adds, lists and deletes vehicle and deal notes, confirms deleting one note leaves the others, refuses a note on a missing record, and enters the first owner's old deal after the resale to confirm the buyer is not demoted. It runs inside a transaction, rolls back every test row and refuses a non-local database.
+Repossession, resale and record notes have a repeatable integration test. It sells a vehicle to a first customer, repossesses it, resells it to a second customer with `recordVehicleSale`, and checks both owners stay on the record with the first owner's end date unchanged. It also adds, lists and deletes vehicle, deal and customer notes (checking a customer note keeps its type, subject and contact date), confirms deleting one note leaves the others, refuses a note on a missing record, and enters the first owner's old deal after the resale to confirm the buyer is not demoted. It runs inside a transaction, rolls back every test row and refuses a non-local database.
 
 ```bash
 DATABASE_URL="postgres://postgres@127.0.0.1:55432/vipmotors" npm run test:repossession-resale

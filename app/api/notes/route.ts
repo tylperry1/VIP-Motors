@@ -14,12 +14,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const note = await addRecordNote(
-      result.values.record_type,
-      result.values.record_id,
-      result.values.body,
-      user.id,
-    );
+    const note = await addRecordNote(result.values, user.id);
     return Response.json({ note }, { status: 201 });
   });
 }

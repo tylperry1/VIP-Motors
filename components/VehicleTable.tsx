@@ -468,7 +468,6 @@ export function VehicleTable({ initialData, initialFilters, locations, titleQueu
                   <SortHeader column="complete_by" label="Complete By" />
                   <th scope="col" className="px-3 py-3 font-semibold">Contact</th>
                   <th scope="col" className="px-3 py-3 font-semibold">Paid Via</th>
-                  <th scope="col" className="px-3 py-3 font-semibold">Notes</th>
                   <th scope="col" className="px-3 py-3 text-right font-semibold">Actions</th>
                 </tr>
               </thead>
@@ -519,9 +518,6 @@ export function VehicleTable({ initialData, initialFilters, locations, titleQueu
                     </td>
                     <td className="max-w-[110px] truncate px-3 py-3 text-slate-600" title={vehicle.paid_via ?? ""}>
                       {vehicle.paid_via ?? "—"}
-                    </td>
-                    <td className="max-w-[180px] truncate px-3 py-3 text-slate-500" title={vehicle.notes ?? ""}>
-                      {vehicle.notes ?? "—"}
                     </td>
                     <td className="px-3 py-3">
                       <div className="flex items-center justify-end gap-0.5">

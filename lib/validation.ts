@@ -21,7 +21,6 @@ export type VehicleValues = {
   date_title_received: string | null;
   date_submitted: string | null;
   date_issued: string | null;
-  notes: string | null;
   deal_number: string | null;
   bmv_state: string | null;
   paid_via: string | null;
@@ -196,9 +195,6 @@ export function validateVehicle(
   const titleNumber = optionalText(body.title_number);
   if (titleNumber && titleNumber.length > 60) errors.title_number = "Title number must be 60 characters or fewer.";
 
-  const notes = optionalText(body.notes);
-  if (notes && notes.length > 5000) errors.notes = "Notes must be 5000 characters or fewer.";
-
   if (Object.keys(errors).length > 0) return { ok: false, errors };
 
   return {
@@ -220,7 +216,6 @@ export function validateVehicle(
       date_title_received: dateTitleReceived,
       date_submitted: dateSubmitted,
       date_issued: dateIssued,
-      notes,
       deal_number: dealNumber,
       bmv_state: bmvState || null,
       paid_via: paidVia,

@@ -59,7 +59,6 @@ export default async function EditVehiclePage({ params }: Params) {
           date_title_received: vehicle.date_title_received?.slice(0, 10) ?? "",
           date_submitted: vehicle.date_submitted?.slice(0, 10) ?? "",
           date_issued: vehicle.date_issued?.slice(0, 10) ?? "",
-          notes: vehicle.notes ?? "",
           deal_number: vehicle.deal_number ?? "",
           bmv_state: vehicle.bmv_state ?? "",
           paid_via: vehicle.paid_via ?? "",

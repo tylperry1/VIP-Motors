@@ -93,9 +93,9 @@ export async function POST(request: Request) {
         `INSERT INTO vehicles (
            vin, year, make, model, location_id, state, date_added, purchase_date,
            title_number, title_source, status, date_title_received, date_submitted,
-           date_issued, notes, created_by, deal_number, bmv_state, paid_via,
+           date_issued, created_by, deal_number, bmv_state, paid_via,
            contact_date, complete_by, repossession_date, repossessed_from
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)
          RETURNING *`,
         [
           values.vin,
@@ -112,7 +112,6 @@ export async function POST(request: Request) {
           values.date_title_received,
           values.date_submitted,
           values.date_issued,
-          values.notes,
           user.id,
           values.deal_number,
           values.bmv_state,

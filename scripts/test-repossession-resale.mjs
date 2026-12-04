@@ -175,18 +175,49 @@ async function main() {
     const dealId = deal.rows[0].id;
 
     const vehicleNote = await modules.notes.addRecordNote(
-      "vehicle",
-      vehicleId,
-      "Repossession packet received from the lienholder.",
+      {
+        record_type: "vehicle",
+        record_id: vehicleId,
+        note_type: "note",
+        subject: null,
+        contacted_on: null,
+        body: "Repossession packet received from the lienholder.",
+      },
       userId,
     );
     assert.equal(vehicleNote.created_by_name, "Repossession Test");
 
     const dealNote = await modules.notes.addRecordNote(
-      "deal",
-      dealId,
-      "Resale buyer signed the bill of sale.",
+      {
+        record_type: "deal",
+        record_id: dealId,
+        note_type: "note",
+        subject: null,
+        contacted_on: null,
+        body: "Resale buyer signed the bill of sale.",
+      },
       userId,
+    );
+
+    // Customer notes are the same notes system, with a contact type and date.
+    const customerNote = await modules.notes.addRecordNote(
+      {
+        record_type: "customer",
+        record_id: customerBId,
+        note_type: "phone",
+        subject: "Resale follow-up",
+        contacted_on: "2026-05-03",
+        body: "Called the buyer about the title paperwork.",
+      },
+      userId,
+    );
+    assert.equal(customerNote.note_type, "phone");
+    assert.equal(customerNote.contacted_on, "2026-05-03");
+    const customerNotes = await modules.notes.listRecordNotes("customer", customerBId);
+    assert.deepEqual(
+      customerNotes.map((note) => note.subject),
+      ["Resale follow-up"],
+      "customer notes keep their type, subject and contact date",
     );
 
     assert.deepEqual(
@@ -227,9 +258,14 @@ async function main() {
     await assert.rejects(
       () =>
         modules.notes.addRecordNote(
-          "deal",
-          "00000000-0000-4000-8000-000000000000",
-          "Orphaned note",
+          {
+            record_type: "deal",
+            record_id: "00000000-0000-4000-8000-000000000000",
+            note_type: "note",
+            subject: null,
+            contacted_on: null,
+            body: "Orphaned note",
+          },
           userId,
         ),
       /could not be found/,
@@ -261,6 +297,7 @@ async function main() {
     console.log("PASS creating a title for a customer records the sale");
     console.log("PASS a vehicle save cannot change the owner");
     console.log("PASS record notes can be added, listed and deleted");
+    console.log("PASS customer notes keep their type, subject and contact date");
     console.log("PASS deleting one note leaves other notes untouched");
     console.log("PASS notes cannot be added to a missing record");
     console.log("PASS entering an old deal after the resale does not demote the buyer");

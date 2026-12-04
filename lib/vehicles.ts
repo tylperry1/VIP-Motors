@@ -29,7 +29,6 @@ export type Vehicle = {
   date_title_received: string | null;
   date_submitted: string | null;
   date_issued: string | null;
-  notes: string | null;
   deal_number: string | null;
   bmv_state: string | null;
   paid_via: string | null;
@@ -156,7 +155,6 @@ const WHERE = `
     COALESCE(v.customer_name, '') ILIKE $1 OR v.make ILIKE $1 OR
     v.model ILIKE $1 OR COALESCE(v.title_number, '') ILIKE $1 OR v.year::text ILIKE $1 OR
     COALESCE(v.deal_number, '') ILIKE $1 OR COALESCE(v.customer_phone, '') ILIKE $1 OR
-    COALESCE(v.notes, '') ILIKE $1 OR
     l.location_name ILIKE $1 OR CONCAT(v.year, ' ', v.make, ' ', v.model) ILIKE $1
   ))
   AND ($2 = '' OR v.status = $2)

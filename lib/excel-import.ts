@@ -599,10 +599,10 @@ export async function importWorkbook(
         const inserted = await client.query<{ id: string }>(
           `INSERT INTO vehicles (
              vin, year, make, model, location_id, sale_status, customer_name, customer_phone,
-             state, date_added, purchase_date, status, notes, created_by, deal_number,
+             state, date_added, purchase_date, status, created_by, deal_number,
              bmv_state, paid_via, contact_date, complete_by, source_sheet, source_row,
              import_batch_id, needs_review, review_note
-           ) VALUES ($1,$2,$3,$4,$5,'sold',$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)
+           ) VALUES ($1,$2,$3,$4,$5,'sold',$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)
            RETURNING id`,
           [
             vin,
@@ -616,7 +616,6 @@ export async function importWorkbook(
             purchaseDate ?? new Date().toISOString().slice(0, 10),
             purchaseDate,
             status,
-            clean(text(map.get("notes"))),
             userId,
             clean(text(map.get("deal")), 60),
             bmvState,
@@ -864,9 +863,9 @@ export async function importWorkbook(
           const inserted = await client.query<{ id: string }>(
             `INSERT INTO expenses
                (expense_date, description, category, amount, payment_method, customer_name, vin_text,
-                location_id, reimbursement_status, reimbursement_date, notes, source_sheet, source_row,
+                location_id, reimbursement_status, reimbursement_date, source_sheet, source_row,
                 import_batch_id, needs_review, review_note, created_by)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
              RETURNING id`,
             [
               expenseDate,
@@ -879,7 +878,6 @@ export async function importWorkbook(
               location?.locationId ?? null,
               mappedReimbursement.status,
               toDate(map.get("reimbursementDate")),
-              clean(text(map.get("notes"))),
               sheetName,
               row.rowNumber,
               batchId,

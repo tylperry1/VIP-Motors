@@ -42,7 +42,6 @@ export function ExpenseForm({ mode, expenseId, locations, initial }: Props) {
     location_id: initial?.location_id ?? "",
     reimbursement_status: initial?.reimbursement_status ?? "not_requested",
     reimbursement_date: initial?.reimbursement_date?.slice(0, 10) ?? "",
-    notes: initial?.notes ?? "",
     vin_text: initial?.vin_text ?? "",
   });
   const [vehicles, setVehicles] = useState<PickedVehicle[]>(initial?.vehicles ?? []);

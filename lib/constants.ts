@@ -108,6 +108,7 @@ export const RECORD_NOTE_LABELS = {
   deal: "Deal",
   total_loss: "Total-loss case",
   expense: "Expense",
+  customer: "Customer",
 } as const;
 
 export const CUSTOMER_NOTE_TYPES = [

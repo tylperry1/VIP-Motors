@@ -2,7 +2,8 @@ import type { PoolClient } from "pg";
 import { query, withTransaction } from "./db";
 import { lockDealGraph } from "./deal-locks";
 import { CUSTOMER_NOTE_TYPES, STATE_CODES } from "./constants";
-import { isUuid, optionalDate } from "./validation";
+import { listRecordNotes, type RecordNote } from "./record-notes";
+import { isUuid } from "./validation";
 import type { Vehicle, DocumentRecord } from "./vehicles";
 import type { Expense } from "./expenses";
 import type { TotalLossCase } from "./total-loss";
@@ -38,18 +39,6 @@ export type CustomerValues = {
   state: string | null;
   zip: string | null;
   notes: string | null;
-};
-
-export type CustomerNote = {
-  id: string;
-  customer_id: string;
-  note_type: string;
-  subject: string | null;
-  body: string;
-  contacted_on: string;
-  created_by: string | null;
-  created_by_name: string | null;
-  created_at: string;
 };
 
 export type CustomerVehicle = Vehicle & {
@@ -350,78 +339,16 @@ export async function deleteCustomer(id: string): Promise<boolean> {
       [id],
     );
 
-    // Customer notes and ownership links cascade. Vehicles, deals, expenses and
-    // documents keep their records; their customer link is cleared instead.
+    // Notes are polymorphic, so they do not cascade with the customer; the
+    // ownership links do. Vehicles, deals, expenses and documents keep their
+    // records; their customer link is cleared instead.
+    await client.query(
+      "DELETE FROM record_notes WHERE record_type = 'customer' AND record_id = $1",
+      [id],
+    );
     await client.query("DELETE FROM customers WHERE id = $1", [id]);
     return true;
   });
-}
-
-export function validateCustomerNote(body: Record<string, unknown>):
-  | { ok: true; values: { note_type: string; subject: string | null; body: string; contacted_on: string } }
-  | { ok: false; errors: Record<string, string> } {
-  const errors: Record<string, string> = {};
-  const noteType = text(body.note_type) || "note";
-  if (!CUSTOMER_NOTE_TYPES.some((entry) => entry.value === noteType)) {
-    errors.note_type = "Select a valid note type.";
-  }
-  const subject = optionalText(body.subject);
-  if (subject && subject.length > 200) errors.subject = "Subject must be 200 characters or fewer.";
-  const bodyText = text(body.body);
-  if (!bodyText) errors.body = "Enter the note or communication details.";
-  else if (bodyText.length > 5000) errors.body = "Details must be 5000 characters or fewer.";
-  const contactedOn = optionalDate(body.contacted_on, "contacted_on", errors);
-  if (!contactedOn && !errors.contacted_on) errors.contacted_on = "Contact date is required.";
-  if (Object.keys(errors).length > 0) return { ok: false, errors };
-  return {
-    ok: true,
-    values: {
-      note_type: noteType,
-      subject,
-      body: bodyText,
-      contacted_on: contactedOn as string,
-    },
-  };
-}
-
-export async function getCustomerNotes(customerId: string): Promise<CustomerNote[]> {
-  return query<CustomerNote>(
-    `SELECT n.*, u.name AS created_by_name
-       FROM customer_notes n
-       LEFT JOIN users u ON u.id = n.created_by
-      WHERE n.customer_id = $1
-      ORDER BY n.contacted_on DESC, n.created_at DESC`,
-    [customerId],
-  );
-}
-
-export async function addCustomerNote(
-  customerId: string,
-  values: {
-    note_type: string;
-    subject: string | null;
-    body: string;
-    contacted_on: string;
-  },
-  userId: string,
-): Promise<CustomerNote> {
-  const inserted = await query<CustomerNote>(
-    `INSERT INTO customer_notes (customer_id, note_type, subject, body, contacted_on, created_by)
-     VALUES ($1,$2,$3,$4,$5,$6)
-     RETURNING *`,
-    [customerId, values.note_type, values.subject, values.body, values.contacted_on, userId],
-  );
-  const user = await query<{ name: string }>("SELECT name FROM users WHERE id = $1", [userId]);
-  return { ...inserted[0], created_by_name: user[0]?.name ?? null };
-}
-
-export async function deleteCustomerNote(customerId: string, noteId: string): Promise<boolean> {
-  if (!isUuid(customerId) || !isUuid(noteId)) return false;
-  const deleted = await query<{ id: string }>(
-    "DELETE FROM customer_notes WHERE id = $2 AND customer_id = $1 RETURNING id",
-    [customerId, noteId],
-  );
-  return deleted.length > 0;
 }
 
 export async function getCustomerVehicles(customerId: string): Promise<CustomerVehicle[]> {
@@ -560,7 +487,7 @@ export type CustomerProfile = {
   customer: Customer;
   vehicles: CustomerVehicle[];
   deals: CustomerDeal[];
-  notes: CustomerNote[];
+  notes: RecordNote[];
   totalLossCases: TotalLossCase[];
   documents: DocumentRecord[];
   expenses: Expense[];
@@ -574,7 +501,7 @@ export async function getCustomerProfile(customerId: string): Promise<CustomerPr
   const [vehicles, deals, notes, totalLossCases, documents, expenses] = await Promise.all([
     getCustomerVehicles(customerId),
     getCustomerDeals(customerId),
-    getCustomerNotes(customerId),
+    listRecordNotes("customer", customerId),
     getCustomerTotalLossCases(customerId),
     getCustomerDocuments(customerId),
     getCustomerExpenses(customerId),

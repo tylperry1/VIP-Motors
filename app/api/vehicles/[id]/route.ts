@@ -96,9 +96,9 @@ export async function PATCH(request: Request, { params }: Params) {
            vin = $2, year = $3, make = $4, model = $5, location_id = $6,
            state = $7, date_added = $8, purchase_date = $9, title_number = $10,
            title_source = $11, status = $12, date_title_received = $13,
-           date_submitted = $14, date_issued = $15, notes = $16, deal_number = $17,
-           bmv_state = $18, paid_via = $19, contact_date = $20, complete_by = $21,
-           repossession_date = $22, repossessed_from = $23
+           date_submitted = $14, date_issued = $15, deal_number = $16,
+           bmv_state = $17, paid_via = $18, contact_date = $19, complete_by = $20,
+           repossession_date = $21, repossessed_from = $22
          WHERE id = $1
          RETURNING *`,
         [
@@ -117,7 +117,6 @@ export async function PATCH(request: Request, { params }: Params) {
           values.date_title_received,
           values.date_submitted,
           values.date_issued,
-          values.notes,
           values.deal_number,
           values.bmv_state,
           values.paid_via,

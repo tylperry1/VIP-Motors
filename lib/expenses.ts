@@ -34,7 +34,6 @@ export type Expense = {
   location_name: string | null;
   reimbursement_status: string;
   reimbursement_date: string | null;
-  notes: string | null;
   source_sheet: string | null;
   source_row: number | null;
   import_batch_id: string | null;
@@ -80,7 +79,6 @@ export type ExpenseValues = {
   location_id: string | null;
   reimbursement_status: string;
   reimbursement_date: string | null;
-  notes: string | null;
   vehicle_ids: string[];
 };
 
@@ -119,7 +117,7 @@ function buildWhere(filters: ExpenseFilters) {
   ];
   const where = `
     WHERE ($1 = '' OR (
-      e.description ILIKE $1 OR COALESCE(e.notes, '') ILIKE $1 OR
+      e.description ILIKE $1 OR
       COALESCE(e.customer_name, '') ILIKE $1 OR COALESCE(e.vin_text, '') ILIKE $1 OR
       COALESCE(l.location_name, '') ILIKE $1 OR e.amount::text ILIKE $1 OR
       EXISTS (
@@ -240,8 +238,8 @@ export async function createExpense(values: ExpenseValues, userId: string): Prom
       `INSERT INTO expenses
          (expense_date, description, category, amount, payment_method, customer_name,
           customer_id, deal_id, total_loss_case_id, vin_text, location_id,
-          reimbursement_status, reimbursement_date, notes, created_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+          reimbursement_status, reimbursement_date, created_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
        RETURNING id`,
       [
         values.expense_date,
@@ -257,7 +255,6 @@ export async function createExpense(values: ExpenseValues, userId: string): Prom
         values.location_id,
         values.reimbursement_status,
         values.reimbursement_date,
-        values.notes,
         userId,
       ],
     );
@@ -286,7 +283,7 @@ export async function updateExpense(id: string, values: ExpenseValues): Promise<
          expense_date = $2, description = $3, category = $4, amount = $5,
          payment_method = $6, customer_name = $7, customer_id = $8, deal_id = $9,
          total_loss_case_id = $10, vin_text = $11, location_id = $12,
-         reimbursement_status = $13, reimbursement_date = $14, notes = $15
+         reimbursement_status = $13, reimbursement_date = $14
        WHERE id = $1
        RETURNING id`,
       [
@@ -304,7 +301,6 @@ export async function updateExpense(id: string, values: ExpenseValues): Promise<
         values.location_id,
         values.reimbursement_status,
         values.reimbursement_date,
-        values.notes,
       ],
     );
     if (!updated.rows[0]) throw new ApiError(404, "Expense not found.");
@@ -390,9 +386,6 @@ export function validateExpense(body: Record<string, unknown>): ExpenseValidatio
   const vinText = optionalText(body.vin_text);
   if (vinText && vinText.length > 500) errors.vin_text = "VIN must be 500 characters or fewer.";
 
-  const notes = optionalText(body.notes);
-  if (notes && notes.length > 5000) errors.notes = "Notes must be 5000 characters or fewer.";
-
   const rawVehicleIds = Array.isArray(body.vehicle_ids) ? body.vehicle_ids : [];
   const allVehicleIdsValid = rawVehicleIds.every(
     (value): value is string => typeof value === "string" && UUID.test(value),
@@ -420,7 +413,6 @@ export function validateExpense(body: Record<string, unknown>): ExpenseValidatio
       location_id: locationId,
       reimbursement_status: reimbursementStatus,
       reimbursement_date: reimbursementDate,
-      notes,
       vehicle_ids: vehicleIds,
     },
   };

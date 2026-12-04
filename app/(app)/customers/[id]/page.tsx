@@ -13,7 +13,7 @@ import {
   TotalLossIcon,
   UserIcon,
 } from "@/components/Icons";
-import { CustomerNotes } from "@/components/CustomerNotes";
+import { RecordNotes } from "@/components/RecordNotes";
 import { DeleteRecordButton } from "@/components/DeleteRecordButton";
 import { DocumentsSection } from "@/components/DocumentsSection";
 import { MarkCustomerReviewed } from "@/components/MarkCustomerReviewed";
@@ -498,7 +498,7 @@ export default async function CustomerDetailPage({ params, searchParams }: Param
           )
         ) : null}
 
-        {tab === "notes" ? <CustomerNotes customerId={id} notes={notes} /> : null}
+        {tab === "notes" ? <RecordNotes recordType="customer" recordId={customer.id} notes={notes} /> : null}
 
         {tab === "activity" ? (
           activity.length === 0 ? (

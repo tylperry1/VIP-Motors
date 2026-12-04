@@ -30,7 +30,6 @@ export type VehicleFormValues = {
   date_title_received: string;
   date_submitted: string;
   date_issued: string;
-  notes: string;
   deal_number: string;
   bmv_state: string;
   paid_via: string;
@@ -67,7 +66,6 @@ export const EMPTY_VEHICLE: VehicleFormValues = {
   date_title_received: "",
   date_submitted: "",
   date_issued: "",
-  notes: "",
   deal_number: "",
   bmv_state: "",
   paid_via: "",
