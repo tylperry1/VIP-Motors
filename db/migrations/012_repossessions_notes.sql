@@ -35,13 +35,15 @@ CREATE INDEX IF NOT EXISTS record_notes_record_idx
   ON record_notes (record_type, record_id, created_at DESC);
 
 -- The single notes field on older vehicles and expenses becomes the first
--- entry in the new note history instead of being lost.
+-- entry in the new note history instead of being lost. Spreadsheet imports were
+-- never held to the panel's 5000-character limit, so the copy is cut to fit
+-- rather than failing the whole migration on one long row.
 INSERT INTO record_notes (record_type, record_id, body, created_by, created_at)
-SELECT 'vehicle', v.id, v.notes, v.created_by, v.updated_at
+SELECT 'vehicle', v.id, left(v.notes, 5000), v.created_by, v.updated_at
   FROM vehicles v
  WHERE trim(coalesce(v.notes, '')) <> '';
 
 INSERT INTO record_notes (record_type, record_id, body, created_by, created_at)
-SELECT 'expense', e.id, e.notes, e.created_by, e.updated_at
+SELECT 'expense', e.id, left(e.notes, 5000), e.created_by, e.updated_at
   FROM expenses e
  WHERE trim(coalesce(e.notes, '')) <> '';
