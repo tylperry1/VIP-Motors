@@ -5,7 +5,8 @@ import { useState } from "react";
 import { TOTAL_LOSS_CONTACT_METHODS, totalLossContactMethodLabel } from "@/lib/constants";
 import { formatDate } from "@/lib/format";
 import type { TotalLossFollowUp } from "@/lib/total-loss";
-import { AlertIcon, PlusIcon } from "./Icons";
+import { AlertIcon, PlusIcon, TrashIcon } from "./Icons";
+import { ConfirmDialog } from "./ConfirmDialog";
 
 const today = () => new Date().toISOString().slice(0, 10);
 
@@ -40,6 +41,9 @@ export function TotalLossFollowUps({
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [formOpen, setFormOpen] = useState(followUps.length === 0);
+  const [target, setTarget] = useState<TotalLossFollowUp | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   function update<K extends keyof Values>(key: K, value: Values[K]) {
     setValues((current) => ({ ...current, [key]: value }));
@@ -78,6 +82,28 @@ export function TotalLossFollowUps({
       setFormError("Network error. Please try again.");
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function confirmDelete() {
+    if (!target) return;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      const response = await fetch(`/api/total-loss/${caseId}/follow-ups/${target.id}`, {
+        method: "DELETE",
+      });
+      if (!response.ok) {
+        const payload = (await response.json().catch(() => ({}))) as { error?: string };
+        setDeleteError(payload.error ?? "Unable to delete the follow-up.");
+        return;
+      }
+      setTarget(null);
+      router.refresh();
+    } catch {
+      setDeleteError("Network error. Please try again.");
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -237,6 +263,18 @@ export function TotalLossFollowUps({
                 {followUp.outstanding_requirements}
               </div>
             ) : null}
+            <div className="mt-2 flex justify-end">
+              <button
+                type="button"
+                className="inline-flex items-center gap-1 text-xs font-semibold text-slate-500 hover:text-red-600"
+                onClick={() => {
+                  setDeleteError(null);
+                  setTarget(followUp);
+                }}
+              >
+                <TrashIcon className="h-3.5 w-3.5" /> Delete
+              </button>
+            </div>
           </li>
         ))}
         {followUps.length === 0 ? (
@@ -246,6 +284,21 @@ export function TotalLossFollowUps({
           </li>
         ) : null}
       </ul>
+
+      <ConfirmDialog
+        open={Boolean(target)}
+        title="Delete follow-up?"
+        description="This removes the follow-up from the case history and recalculates the next follow-up date. It cannot be undone."
+        confirmLabel="Delete Follow-Up"
+        busy={deleting}
+        error={deleteError}
+        onCancel={() => {
+          if (deleting) return;
+          setTarget(null);
+          setDeleteError(null);
+        }}
+        onConfirm={confirmDelete}
+      />
     </section>
   );
 }

@@ -578,6 +578,37 @@ export async function addTotalLossFollowUp(
   });
 }
 
+export async function deleteTotalLossFollowUp(caseId: string, followUpId: string): Promise<boolean> {
+  return withTransaction(async (client) => {
+    const existing = await client.query<{ id: string }>(
+      "SELECT id FROM total_loss_cases WHERE id = $1 FOR UPDATE",
+      [caseId],
+    );
+    if (!existing.rows[0]) return false;
+
+    const deleted = await client.query<{ id: string }>(
+      "DELETE FROM total_loss_followups WHERE id = $2 AND case_id = $1 RETURNING id",
+      [caseId, followUpId],
+    );
+    if (!deleted.rows[0]) return false;
+
+    // Recalculate the case's next follow-up date from the remaining history.
+    await client.query(
+      `UPDATE total_loss_cases c
+          SET next_follow_up_date = (
+            SELECT f.next_follow_up_date
+              FROM total_loss_followups f
+             WHERE f.case_id = c.id AND f.next_follow_up_date IS NOT NULL
+             ORDER BY f.contacted_on DESC, f.created_at DESC
+             LIMIT 1
+          )
+        WHERE c.id = $1`,
+      [caseId],
+    );
+    return true;
+  });
+}
+
 function text(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }

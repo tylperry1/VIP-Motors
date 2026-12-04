@@ -2,7 +2,8 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { AlertIcon, PlusIcon } from "./Icons";
+import { AlertIcon, PlusIcon, TrashIcon } from "./Icons";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { CUSTOMER_NOTE_TYPES } from "@/lib/constants";
 import type { CustomerNote } from "@/lib/customers";
 import { formatDate, formatDateTime } from "@/lib/format";
@@ -18,6 +19,9 @@ export function CustomerNotes({ customerId, notes }: { customerId: string; notes
   const [contactedOn, setContactedOn] = useState(today());
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [target, setTarget] = useState<CustomerNote | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   async function save(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -49,6 +53,28 @@ export function CustomerNotes({ customerId, notes }: { customerId: string; notes
       setError("Network error. Please try again.");
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function confirmDelete() {
+    if (!target) return;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      const response = await fetch(`/api/customers/${customerId}/notes/${target.id}`, {
+        method: "DELETE",
+      });
+      if (!response.ok) {
+        const payload = (await response.json().catch(() => ({}))) as { error?: string };
+        setDeleteError(payload.error ?? "Unable to delete the note.");
+        return;
+      }
+      setTarget(null);
+      router.refresh();
+    } catch {
+      setDeleteError("Network error. Please try again.");
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -145,18 +171,34 @@ export function CustomerNotes({ customerId, notes }: { customerId: string; notes
         <ul className="divide-y divide-slate-100">
           {notes.map((note) => (
             <li key={note.id} className="px-5 py-4">
-              <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
-                <div className="flex items-center gap-2">
-                  <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-600">
-                    {CUSTOMER_NOTE_TYPES.find((type) => type.value === note.note_type)?.label ?? note.note_type}
-                  </span>
-                  <span className="text-sm font-semibold text-slate-900">{note.subject ?? "No subject"}</span>
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="flex items-center gap-2">
+                      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-600">
+                        {CUSTOMER_NOTE_TYPES.find((type) => type.value === note.note_type)?.label ?? note.note_type}
+                      </span>
+                      <span className="text-sm font-semibold text-slate-900">{note.subject ?? "No subject"}</span>
+                    </div>
+                    <p className="text-xs text-slate-500">
+                      {formatDate(note.contacted_on)} · {note.created_by_name ?? "System"} · {formatDateTime(note.created_at)}
+                    </p>
+                  </div>
+                  <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-slate-700">{note.body}</p>
                 </div>
-                <p className="text-xs text-slate-500">
-                  {formatDate(note.contacted_on)} · {note.created_by_name ?? "System"} · {formatDateTime(note.created_at)}
-                </p>
+                <button
+                  type="button"
+                  className="shrink-0 rounded-md p-1.5 text-slate-400 transition-colors hover:bg-red-50 hover:text-red-600"
+                  aria-label="Delete note"
+                  title="Delete note"
+                  onClick={() => {
+                    setDeleteError(null);
+                    setTarget(note);
+                  }}
+                >
+                  <TrashIcon className="h-4 w-4" />
+                </button>
               </div>
-              <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-slate-700">{note.body}</p>
             </li>
           ))}
           {notes.length === 0 ? (
@@ -167,6 +209,21 @@ export function CustomerNotes({ customerId, notes }: { customerId: string; notes
           ) : null}
         </ul>
       </div>
+
+      <ConfirmDialog
+        open={Boolean(target)}
+        title="Delete note?"
+        description="This permanently removes the note from the customer record. It cannot be undone."
+        confirmLabel="Delete Note"
+        busy={deleting}
+        error={deleteError}
+        onCancel={() => {
+          if (deleting) return;
+          setTarget(null);
+          setDeleteError(null);
+        }}
+        onConfirm={confirmDelete}
+      />
     </div>
   );
 }
