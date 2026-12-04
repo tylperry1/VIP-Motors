@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { CalendarIcon, ChevronLeftIcon, MapPinIcon, PencilIcon, UserIcon } from "@/components/Icons";
 import { DocumentsSection } from "@/components/DocumentsSection";
+import { RecordVehicleSale } from "@/components/RecordVehicleSale";
 import { MarkReviewedButton } from "@/components/MarkReviewedButton";
 import { RegistrationHistoryPanel } from "@/components/registration/RegistrationHistoryPanel";
 import { VehicleResourcesPanel } from "@/components/resources/VehicleResourcesPanel";
@@ -210,6 +211,12 @@ export default async function VehicleDetailPage({ params }: Params) {
             }
           />
         </dl>
+      </section>
+
+      <section className="card">
+        <div className="px-5 py-5">
+          <RecordVehicleSale vehicleId={vehicle.id} />
+        </div>
       </section>
 
       <section className="card">
