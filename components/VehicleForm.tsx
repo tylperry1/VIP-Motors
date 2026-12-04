@@ -859,21 +859,6 @@ export function VehicleForm({ mode, vehicleId, locations, initialValues }: Props
             {fieldError("date_issued")}
           </div>
 
-          <div className="sm:col-span-2 lg:col-span-3">
-            <label htmlFor="notes" className="label">
-              Notes
-            </label>
-            <textarea
-              id="notes"
-              name="notes"
-              rows={4}
-              className={inputClass("notes")}
-              value={values.notes}
-              onChange={(event) => update("notes", event.target.value)}
-              placeholder="Add any notes…"
-            />
-            {fieldError("notes")}
-          </div>
         </div>
       </div>
 

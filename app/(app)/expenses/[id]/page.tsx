@@ -4,9 +4,11 @@ import { notFound } from "next/navigation";
 import { ChevronLeftIcon } from "@/components/Icons";
 import { DocumentsSection } from "@/components/DocumentsSection";
 import { ExpenseForm } from "@/components/ExpenseForm";
+import { RecordNotes } from "@/components/RecordNotes";
 import { EXPENSE_DOCUMENT_CATEGORIES } from "@/lib/constants";
 import { getExpense, getExpenseDocuments } from "@/lib/expenses";
 import { listLocations } from "@/lib/locations";
+import { listRecordNotes } from "@/lib/record-notes";
 import { isUuid } from "@/lib/validation";
 
 export const dynamic = "force-dynamic";
@@ -24,10 +26,11 @@ export default async function ExpenseDetailPage({ params }: Params) {
   const { id } = await params;
   if (!isUuid(id)) notFound();
 
-  const [expense, locations, documents] = await Promise.all([
+  const [expense, locations, documents, notes] = await Promise.all([
     getExpense(id),
     listLocations(),
     getExpenseDocuments(id),
+    listRecordNotes("expense", id),
   ]);
   if (!expense) notFound();
 
@@ -85,6 +88,10 @@ export default async function ExpenseDetailPage({ params }: Params) {
           ) : null}
         </div>
       </section>
+
+      <div className="mt-6">
+        <RecordNotes recordType="expense" recordId={id} notes={notes} />
+      </div>
 
       <ExpenseForm
         mode="edit"

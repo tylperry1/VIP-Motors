@@ -210,6 +210,7 @@ export async function DELETE(_request: Request, { params }: Params) {
 
     await withTransaction(async (client) => {
       await lockDealGraph(client);
+      await client.query("DELETE FROM record_notes WHERE record_type = 'vehicle' AND record_id = $1", [id]);
       await client.query("DELETE FROM vehicles WHERE id = $1", [id]);
     });
     return Response.json({ ok: true });

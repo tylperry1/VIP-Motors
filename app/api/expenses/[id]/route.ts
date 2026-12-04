@@ -57,6 +57,7 @@ export async function DELETE(_request: Request, { params }: Params) {
       );
     }
 
+    await query("DELETE FROM record_notes WHERE record_type = 'expense' AND record_id = $1", [id]);
     await query("DELETE FROM expenses WHERE id = $1", [id]);
     return Response.json({ ok: true });
   });

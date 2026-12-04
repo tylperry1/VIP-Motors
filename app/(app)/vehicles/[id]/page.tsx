@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { CalendarIcon, ChevronLeftIcon, MapPinIcon, PencilIcon, UserIcon } from "@/components/Icons";
 import { DocumentsSection } from "@/components/DocumentsSection";
+import { RecordNotes } from "@/components/RecordNotes";
 import { RecordVehicleSale } from "@/components/RecordVehicleSale";
 import { MarkReviewedButton } from "@/components/MarkReviewedButton";
 import { RegistrationHistoryPanel } from "@/components/registration/RegistrationHistoryPanel";
@@ -14,6 +15,7 @@ import { VehicleTabs } from "@/components/VehicleTabs";
 import { saleStatusLabel, statusLabel, titleSourceLabel } from "@/lib/constants";
 import { formatDate, formatDateTime } from "@/lib/format";
 import { getStatusHistory, getVehicle, getVehicleDocuments } from "@/lib/vehicles";
+import { listRecordNotes } from "@/lib/record-notes";
 import { getSubmissionDocuments, getSubmissionForVehicle } from "@/lib/titles-out";
 import { getTotalLossForVehicle } from "@/lib/total-loss";
 import { isUuid } from "@/lib/validation";
@@ -67,11 +69,12 @@ export default async function VehicleDetailPage({ params }: Params) {
   const vehicle = await getVehicle(id);
   if (!vehicle) notFound();
 
-  const [documents, history, submission, totalLoss] = await Promise.all([
+  const [documents, history, submission, totalLoss, notes] = await Promise.all([
     getVehicleDocuments(id),
     getStatusHistory(id),
     getSubmissionForVehicle(id),
     getTotalLossForVehicle(id),
+    listRecordNotes("vehicle", id),
   ]);
   const submissionDocuments = submission ? await getSubmissionDocuments(submission.id) : [];
 
@@ -231,16 +234,7 @@ export default async function VehicleDetailPage({ params }: Params) {
         </dl>
       </section>
 
-      <section className="card">
-        <h2 className="border-b border-slate-200 px-5 py-4 text-base font-semibold text-slate-900">Notes</h2>
-        <div className="px-5 py-5">
-          {vehicle.notes ? (
-            <p className="whitespace-pre-wrap text-sm leading-relaxed text-slate-700">{vehicle.notes}</p>
-          ) : (
-            <p className="text-sm text-slate-500">No notes have been added.</p>
-          )}
-        </div>
-      </section>
+      <RecordNotes recordType="vehicle" recordId={vehicle.id} notes={notes} />
 
       <section className="card">
         <h2 className="border-b border-slate-200 px-5 py-4 text-base font-semibold text-slate-900">Status History</h2>

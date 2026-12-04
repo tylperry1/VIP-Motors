@@ -255,6 +255,7 @@ export async function deleteDeal(id: string): Promise<boolean> {
       "UPDATE vehicles SET deal_id = NULL, deal_number = NULL WHERE deal_id = $1",
       [id],
     );
+    await client.query("DELETE FROM record_notes WHERE record_type = 'deal' AND record_id = $1", [id]);
     await client.query("DELETE FROM deals WHERE id = $1", [id]);
     return true;
   });

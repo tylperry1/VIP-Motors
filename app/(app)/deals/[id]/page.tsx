@@ -4,7 +4,9 @@ import { notFound } from "next/navigation";
 import { ChevronLeftIcon, PencilIcon } from "@/components/Icons";
 import { DeleteRecordButton } from "@/components/DeleteRecordButton";
 import { DocumentsSection } from "@/components/DocumentsSection";
+import { RecordNotes } from "@/components/RecordNotes";
 import { getDeal } from "@/lib/deals";
+import { listRecordNotes } from "@/lib/record-notes";
 import { listDocuments } from "@/lib/documents";
 import { formatDate } from "@/lib/format";
 import { isUuid } from "@/lib/validation";
@@ -19,7 +21,10 @@ export default async function DealDetailPage({ params }: Params) {
   if (!isUuid(id)) notFound();
   const deal = await getDeal(id);
   if (!deal) notFound();
-  const documents = await listDocuments({ dealId: id, pageSize: 100 });
+  const [documents, notes] = await Promise.all([
+    listDocuments({ dealId: id, pageSize: 100 }),
+    listRecordNotes("deal", id),
+  ]);
   const documentsForClient = documents.documents.map((document) => ({
     ...document,
     created_at: new Date(document.created_at).toISOString(),
@@ -108,6 +113,10 @@ export default async function DealDetailPage({ params }: Params) {
             </div>
           </dl>
         </section>
+      </div>
+
+      <div className="mt-5">
+        <RecordNotes recordType="deal" recordId={deal.id} notes={notes} />
       </div>
 
       <div className="mt-5">

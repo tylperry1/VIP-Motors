@@ -103,6 +103,13 @@ export function totalLossContactMethodLabel(value: string): string {
   return TOTAL_LOSS_CONTACT_METHODS.find((method) => method.value === value)?.label ?? value;
 }
 
+export const RECORD_NOTE_LABELS = {
+  vehicle: "Vehicle",
+  deal: "Deal",
+  total_loss: "Total-loss case",
+  expense: "Expense",
+} as const;
+
 export const CUSTOMER_NOTE_TYPES = [
   { value: "note", label: "Note" },
   { value: "phone", label: "Phone Call" },

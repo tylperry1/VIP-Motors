@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { DocumentsSection } from "@/components/DocumentsSection";
+import { RecordNotes } from "@/components/RecordNotes";
 import { StatusBadge } from "@/components/StatusBadge";
 import { TotalLossFollowUps } from "@/components/TotalLossFollowUps";
 import { TotalLossForm } from "@/components/TotalLossForm";
@@ -10,6 +11,7 @@ import { TotalLossStatusSelect } from "@/components/TotalLossStatusSelect";
 import { TOTAL_LOSS_DOCUMENT_CATEGORIES, titleSubmissionStatusLabel } from "@/lib/constants";
 import { formatDate, formatDateTime } from "@/lib/format";
 import { listLocations } from "@/lib/locations";
+import { listRecordNotes } from "@/lib/record-notes";
 import { getSubmissionForVehicle } from "@/lib/titles-out";
 import {
   getTotalLossCase,
@@ -35,12 +37,13 @@ export default async function TotalLossDetailPage({ params }: { params: Promise<
   const totalLossCase = await getTotalLossCase(id);
   if (!totalLossCase) notFound();
 
-  const [followUps, documents, expenses, submission, locations] = await Promise.all([
+  const [followUps, documents, expenses, submission, locations, notes] = await Promise.all([
     getTotalLossFollowUps(id),
     getTotalLossDocuments(id),
     getTotalLossExpenses(totalLossCase.vehicle_id),
     getSubmissionForVehicle(totalLossCase.vehicle_id),
     listLocations(),
+    listRecordNotes("total_loss", id),
   ]);
 
   const settlement =
@@ -252,6 +255,10 @@ export default async function TotalLossDetailPage({ params }: { params: Promise<
             </ul>
           </section>
         </div>
+      </div>
+
+      <div className="mt-6">
+        <RecordNotes recordType="total_loss" recordId={totalLossCase.id} notes={notes} />
       </div>
 
       <div className="mt-6">

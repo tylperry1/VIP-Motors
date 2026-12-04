@@ -444,20 +444,6 @@ export function ExpenseForm({ mode, expenseId, locations, initial }: Props) {
             />
           </div>
 
-          <div className="sm:col-span-2 lg:col-span-3">
-            <label htmlFor="notes" className="label">
-              Notes
-            </label>
-            <textarea
-              id="notes"
-              rows={4}
-              className={`input ${errors.notes ? "input-error" : ""}`}
-              value={values.notes}
-              onChange={(event) => update("notes", event.target.value)}
-              placeholder="Add any notes…"
-            />
-            {errors.notes ? <p className="field-error">{errors.notes}</p> : null}
-          </div>
         </div>
 
         {mode === "edit" ? (
