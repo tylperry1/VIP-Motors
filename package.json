@@ -5,15 +5,12 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
-    "vercel-build": "node scripts/migrate.mjs && node scripts/import-resources.mjs && node scripts/seed-checklists.mjs && next build",
+    "vercel-build": "node scripts/migrate.mjs && next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "test:deal-cleanup": "node scripts/test-deal-cleanup.mjs",
-    "test:deal-admin": "node scripts/test-deal-admin.mjs",
-    "test:repossession-resale": "node scripts/test-repossession-resale.mjs",
     "test:file-headers": "node scripts/test-file-headers.mjs",
     "db:migrate": "node scripts/migrate.mjs",
-    "resources:import": "node scripts/import-resources.mjs"
+    "db:backup": "node scripts/backup.mjs"
   },
   "dependencies": {
     "@vercel/blob": "2.9.0",

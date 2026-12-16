@@ -1,0 +1,149 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { ChevronDownIcon, XIcon } from "./Icons";
+import type { Dealer } from "@/lib/dealers";
+
+export function DealerPicker({
+  value,
+  initialLabel,
+  onChange,
+  placeholder = "Search dealers…",
+}: {
+  value: string;
+  initialLabel?: string;
+  onChange: (dealer: Dealer | null) => void;
+  placeholder?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [dealers, setDealers] = useState<Dealer[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [selectedLabel, setSelectedLabel] = useState(initialLabel ?? "");
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setSelectedLabel(initialLabel ?? "");
+  }, [initialLabel]);
+
+  useEffect(() => {
+    function onDocClick(event: MouseEvent) {
+      if (!containerRef.current?.contains(event.target as Node)) setOpen(false);
+    }
+    document.addEventListener("mousedown", onDocClick);
+    return () => document.removeEventListener("mousedown", onDocClick);
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      setLoading(true);
+      try {
+        const response = await fetch(`/api/dealers?search=${encodeURIComponent(query.trim())}`, {
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        if (response.ok) {
+          const data = (await response.json()) as { dealers: Dealer[] };
+          setDealers(data.dealers ?? []);
+        }
+      } catch (error) {
+        if ((error as Error).name !== "AbortError") setDealers([]);
+      } finally {
+        setLoading(false);
+      }
+    }, 200);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [open, query]);
+
+  function choose(dealer: Dealer) {
+    setSelectedLabel(dealer.name);
+    onChange(dealer);
+    setOpen(false);
+    setQuery("");
+  }
+
+  function clear() {
+    setSelectedLabel("");
+    onChange(null);
+  }
+
+  return (
+    <div ref={containerRef} className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen((current) => !current)}
+        className="input flex items-center justify-between gap-2 text-left"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+      >
+        <span className={`truncate ${value && selectedLabel ? "" : "text-slate-400"}`}>
+          {value && selectedLabel ? selectedLabel : placeholder}
+        </span>
+        <span className="flex shrink-0 items-center gap-1">
+          {value ? (
+            <span
+              role="button"
+              tabIndex={0}
+              aria-label="Clear dealer"
+              onClick={(event) => {
+                event.stopPropagation();
+                clear();
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault();
+                  clear();
+                }
+              }}
+              className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+            >
+              <XIcon className="h-3.5 w-3.5" />
+            </span>
+          ) : null}
+          <ChevronDownIcon className="h-4 w-4 text-slate-400" />
+        </span>
+      </button>
+
+      {open ? (
+        <div className="absolute left-0 right-0 z-40 mt-1 overflow-hidden rounded-lg border border-slate-200 bg-white shadow-xl">
+          <div className="border-b border-slate-100 p-2">
+            <input
+              autoFocus
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Search by dealer, contact, phone or city…"
+              className="input py-2"
+            />
+          </div>
+          <div className="max-h-60 overflow-y-auto">
+            {loading ? <p className="px-3 py-2 text-sm text-slate-400">Searching…</p> : null}
+            {!loading && dealers.length === 0 ? (
+              <p className="px-3 py-2 text-sm text-slate-400">No dealers found.</p>
+            ) : (
+              dealers.map((dealer) => (
+                <button
+                  key={dealer.id}
+                  type="button"
+                  onClick={() => choose(dealer)}
+                  className={`block w-full px-3 py-2 text-left text-sm hover:bg-slate-50 ${
+                    dealer.id === value ? "bg-brand-50 font-semibold" : ""
+                  }`}
+                >
+                  <span className="block truncate text-slate-800">{dealer.name}</span>
+                  <span className="block truncate text-xs text-slate-500">
+                    {[dealer.contact_name, dealer.phone, dealer.city, dealer.state].filter(Boolean).join(" · ")}
+                  </span>
+                </button>
+              ))
+            )}
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}

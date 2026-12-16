@@ -242,6 +242,15 @@ export function CheckCircleIcon({ className }: IconProps) {
   );
 }
 
+export function SettingsIcon({ className }: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" className={base(className)} aria-hidden="true">
+      <circle cx="12" cy="12" r="3.2" />
+      <path d="M19.4 13.5a7.6 7.6 0 0 0 0-3l1.6-1.3-1.8-3.1-1.9.8a7.7 7.7 0 0 0-2.6-1.5L14.4 3h-3.6l-.3 2.4A7.7 7.7 0 0 0 7.9 6.9l-1.9-.8-1.8 3.1L5.8 10.5a7.6 7.6 0 0 0 0 3l-1.6 1.3 1.8 3.1 1.9-.8a7.7 7.7 0 0 0 2.6 1.5l.3 2.4h3.6l.3-2.4a7.7 7.7 0 0 0 2.6-1.5l1.9.8 1.8-3.1-1.6-1.3Z" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
 export function AlertIcon({ className }: IconProps) {
   return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className={base(className)} aria-hidden="true">

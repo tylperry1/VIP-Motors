@@ -1,25 +1,19 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { GlobalSearch } from "./GlobalSearch";
 import { InstallApp } from "./InstallApp";
 import { Logo } from "./Logo";
 import {
-  AlertIcon,
+  CalendarIcon,
   CarIcon,
-  CheckCircleIcon,
-  ChevronDownIcon,
   DashboardIcon,
-  DownloadIcon,
-  FileIcon,
   LogoutIcon,
-  MapPinIcon,
   MenuIcon,
   ReceiptIcon,
   SendIcon,
-  TotalLossIcon,
+  SettingsIcon,
   UserIcon,
   UsersIcon,
   XIcon,
@@ -37,27 +31,17 @@ type ShellUser = {
 type NavItem = {
   href: string;
   label: string;
-  icon: typeof DashboardIcon;
+  icon: ({ className }: { className?: string }) => React.ReactNode;
   exact?: boolean;
 };
 
-type NavSection = {
-  label: string;
-  items: NavItem[];
-};
-
-const TITLE_OPERATIONS: NavItem[] = [
-  { href: "/vehicles?view=title", label: "Title Tracker", icon: CarIcon },
-  { href: "/titles-out", label: "Titles Out", icon: SendIcon },
-  { href: "/total-loss", label: "Total Loss Tracker", icon: TotalLossIcon },
-];
+function isAdmin(role: string): boolean {
+  return role === "admin" || role === "master_admin";
+}
 
 export function AppShell({ user, children }: { user: ShellUser; children: React.ReactNode }) {
   const pathname = usePathname();
-  const searchParams = useSearchParams();
   const router = useRouter();
-  const titleTracker = pathname === "/vehicles" && searchParams.get("view") === "title";
-  const searchKey = searchParams.toString();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
@@ -65,7 +49,7 @@ export function AppShell({ user, children }: { user: ShellUser; children: React.
   useEffect(() => {
     setMobileOpen(false);
     setMenuOpen(false);
-  }, [pathname, searchKey]);
+  }, [pathname]);
 
   async function signOut() {
     setSigningOut(true);
@@ -77,66 +61,36 @@ export function AppShell({ user, children }: { user: ShellUser; children: React.
     }
   }
 
-  const sections: NavSection[] = [
-    {
-      label: "Main",
-      items: [
-        { href: "/dashboard", label: "Dashboard", icon: DashboardIcon, exact: true },
-        { href: "/customers", label: "Customers", icon: UsersIcon },
-        { href: "/vehicles", label: "Vehicles", icon: CarIcon },
-      ],
-    },
-    {
-      label: "Title Work",
-      items: TITLE_OPERATIONS,
-    },
-    {
-      label: "Documents & Finances",
-      items: [
-        { href: "/documents", label: "Documents & Receipts", icon: FileIcon },
-        { href: "/expenses", label: "Expenses & Reimbursements", icon: ReceiptIcon },
-        { href: "/reports", label: "Reports & Exports", icon: DownloadIcon },
-      ],
-    },
-    {
-      label: "Dealer Tools",
-      items: [
-        { href: "/resources", label: "BMV Forms", icon: FileIcon },
-        { href: "/bmv-locations", label: "BMV Locations", icon: MapPinIcon },
-      ],
-    },
-    {
-      label: "Administration",
-      items: [
-        { href: "/settings", label: "Settings", icon: CheckCircleIcon },
-        { href: "/account/security", label: "Security & 2FA", icon: AlertIcon },
-        ...(user.role === "master_admin"
-          ? [{ href: "/system-health", label: "System Health", icon: DashboardIcon }]
-          : []),
-      ],
-    },
+  const mainItems: NavItem[] = [
+    { href: "/dashboard", label: "Dashboard", icon: DashboardIcon, exact: true },
+    { href: "/vehicles", label: "Vehicles & Titles", icon: CarIcon },
+    { href: "/transfers", label: "Customer Title Transfers", icon: SendIcon },
+    { href: "/dealers", label: "Dealers", icon: UsersIcon },
+    { href: "/timesheet", label: "Timesheet", icon: CalendarIcon },
+    { href: "/expenses", label: "Expenses", icon: ReceiptIcon },
+  ];
+
+  const settingsItems: NavItem[] = [
+    { href: "/settings/account", label: "Account Settings", icon: UserIcon },
+    ...(isAdmin(user.role) ? [{ href: "/settings/admin", label: "Administration", icon: SettingsIcon }] : []),
   ];
 
   function isActive(href: string, exact = false) {
-    if (href === "/") return pathname === "/";
-    if (href === "/vehicles?view=title") return titleTracker;
-    if (href === "/vehicles") {
-      return pathname.startsWith("/vehicles/") || (pathname === "/vehicles" && !titleTracker);
-    }
-    return exact ? pathname === href : pathname === href || pathname.startsWith(`${href}/`);
+    if (exact) return pathname === href;
+    return pathname === href || pathname.startsWith(`${href}/`);
   }
 
-  function NavLink({ item, nested = false }: { item: NavItem; nested?: boolean }) {
+  function NavLink({ item }: { item: NavItem }) {
     const Icon = item.icon;
     const active = isActive(item.href, item.exact);
     return (
       <Link
         href={item.href}
         onClick={() => setMobileOpen(false)}
-        className={`nav-link ${active ? "nav-link-active" : ""} ${nested ? "pl-9 text-[13px]" : ""}`}
+        className={`nav-link ${active ? "nav-link-active" : ""}`}
         aria-current={active ? "page" : undefined}
       >
-        <Icon className={nested ? "h-4 w-4" : "h-[18px] w-[18px]"} />
+        <Icon className="h-[18px] w-[18px]" />
         {item.label}
       </Link>
     );
@@ -151,20 +105,23 @@ export function AppShell({ user, children }: { user: ShellUser; children: React.
       </div>
 
       <nav className="flex-1 overflow-y-auto px-3 py-4">
-        {sections.map((section, index) => (
-          <div key={section.label} className={index === 0 ? "" : "mt-5"}>
-            <p className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-widest text-slate-400/70">
-              {section.label}
-            </p>
-            <div className="space-y-0.5">
-              {section.items.map((item) => (
-                <NavLink key={item.href} item={item} />
-              ))}
-            </div>
-          </div>
-        ))}
+        <p className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-widest text-slate-400/70">Main</p>
+        <div className="space-y-0.5">
+          {mainItems.map((item) => (
+            <NavLink key={item.href} item={item} />
+          ))}
+        </div>
 
-        <button type="button" onClick={signOut} disabled={signingOut} className="nav-link mt-3 w-full disabled:opacity-60">
+        <p className="mt-6 px-3 pb-1 text-[10px] font-semibold uppercase tracking-widest text-slate-400/70">
+          Settings
+        </p>
+        <div className="space-y-0.5">
+          {settingsItems.map((item) => (
+            <NavLink key={item.href} item={item} />
+          ))}
+        </div>
+
+        <button type="button" onClick={signOut} disabled={signingOut} className="nav-link mt-4 w-full disabled:opacity-60">
           <LogoutIcon className="h-[18px] w-[18px]" />
           {signingOut ? "Logging out…" : "Logout"}
         </button>
@@ -215,10 +172,6 @@ export function AppShell({ user, children }: { user: ShellUser; children: React.
               <span className="hidden text-sm font-medium text-slate-500 md:inline">VIP Motors</span>
             </div>
 
-            <div className="hidden min-w-0 flex-1 justify-center md:flex">
-              <GlobalSearch />
-            </div>
-
             <div className="relative">
               <button
                 type="button"
@@ -231,7 +184,6 @@ export function AppShell({ user, children }: { user: ShellUser; children: React.
                   {initials(user.name)}
                 </span>
                 <span className="hidden font-medium sm:inline">{user.name}</span>
-                <ChevronDownIcon className="h-4 w-4 text-slate-400" />
               </button>
 
               {menuOpen ? (
@@ -252,12 +204,12 @@ export function AppShell({ user, children }: { user: ShellUser; children: React.
                     </div>
                     <InstallApp />
                     <Link
-                      href="/settings"
+                      href="/settings/account"
                       className="flex w-full items-center gap-2 px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
                       onClick={() => setMenuOpen(false)}
                     >
                       <UserIcon className="h-4 w-4" />
-                      Settings
+                      Account Settings
                     </Link>
                     <button
                       type="button"
@@ -272,10 +224,6 @@ export function AppShell({ user, children }: { user: ShellUser; children: React.
                 </>
               ) : null}
             </div>
-          </div>
-
-          <div className="pb-3 md:hidden">
-            <GlobalSearch />
           </div>
         </header>
 

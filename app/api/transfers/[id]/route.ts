@@ -1,0 +1,29 @@
+import { ApiError, apiHandler, readJson } from "@/lib/api";
+import { requireUser } from "@/lib/auth";
+import { getTransfer, updateTransfer, validateTransferInput } from "@/lib/transfers";
+
+export const dynamic = "force-dynamic";
+
+type Params = { params: Promise<{ id: string }> };
+
+export async function GET(_request: Request, { params }: Params) {
+  return apiHandler(async () => {
+    await requireUser();
+    const { id } = await params;
+    const transfer = await getTransfer(id);
+    if (!transfer) throw new ApiError(404, "Transfer not found.");
+    return Response.json({ transfer });
+  });
+}
+
+export async function PATCH(request: Request, { params }: Params) {
+  return apiHandler(async () => {
+    const user = await requireUser();
+    const { id } = await params;
+    const body = await readJson(request);
+    const result = validateTransferInput(body);
+    if (!result.ok) throw new ApiError(400, "Please correct the highlighted fields.", result.errors);
+    await updateTransfer(id, result.values, user.id);
+    return Response.json({ ok: true });
+  });
+}

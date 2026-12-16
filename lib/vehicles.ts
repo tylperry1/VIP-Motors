@@ -1,6 +1,8 @@
-import { query } from "./db";
-import { PAGE_SIZE_DEFAULT } from "./constants";
-import { isUuid, validDateParam } from "./validation";
+import type { PoolClient } from "pg";
+import { ApiError } from "./api";
+import { VEHICLE_STATUSES } from "./constants";
+import { query, withTransaction } from "./db";
+import { isUuid, normalizeVin, optionalText, text, validateVin } from "./validation";
 
 export type Vehicle = {
   id: string;
@@ -8,274 +10,318 @@ export type Vehicle = {
   year: number;
   make: string;
   model: string;
-  location_id: string;
-  location_name: string;
+  trim: string | null;
+  body_style: string | null;
+  exterior_color: string | null;
+  deal_number: string | null;
   customer_id: string | null;
-  customer_number?: string | null;
-  deal_id: string | null;
-  sale_status: string;
   customer_name: string | null;
   customer_phone: string | null;
-  customer_email: string | null;
-  state: string;
-  date_added: string;
-  purchase_date: string | null;
-  sale_date: string | null;
-  title_number: string | null;
-  title_source: string | null;
-  repossession_date: string | null;
-  repossessed_from: string | null;
+  dealership_location: string;
+  vehicle_location: string;
   status: string;
-  date_title_received: string | null;
-  date_submitted: string | null;
-  date_issued: string | null;
-  deal_number: string | null;
-  bmv_state: string | null;
-  paid_via: string | null;
-  contact_date: string | null;
-  complete_by: string | null;
-  source_sheet: string | null;
-  source_row: number | null;
-  import_batch_id: string | null;
-  needs_review: boolean;
-  review_note: string | null;
+  notes: string | null;
+  title_record_id: string;
+  title_status: string;
+  title_state: string | null;
+  title_number: string | null;
+  title_holder: string | null;
+  title_location: string | null;
+  date_received: string | null;
+  date_sent: string | null;
+  date_returned: string | null;
+  title_tracking_number: string | null;
+  title_notes: string | null;
   created_by: string | null;
   created_at: string;
   updated_at: string;
 };
 
-export type DocumentRecord = {
+export type VehicleOption = {
   id: string;
+  vin: string;
+  year: number;
+  make: string;
+  model: string;
+  label: string;
+  deal_number?: string | null;
+  title_state?: string | null;
+};
+
+export type VehicleValues = {
+  vin: string;
+  year: number;
+  make: string;
+  model: string;
+  trim: string | null;
+  body_style: string | null;
+  exterior_color: string | null;
+  deal_number: string | null;
   customer_id: string | null;
-  vehicle_id: string | null;
-  deal_id: string | null;
-  expense_id: string | null;
-  title_submission_id: string | null;
-  total_loss_id: string | null;
-  original_filename: string;
-  storage_path: string;
-  document_category: string;
-  mime_type: string;
-  file_size: number;
-  uploaded_by: string | null;
-  uploaded_by_name: string | null;
-  created_at: string;
+  dealership_location: string;
+  vehicle_location: string;
+  status: string;
+  notes: string | null;
 };
 
-export type StatusHistoryEntry = {
-  id: string;
-  previous_status: string | null;
-  new_status: string;
-  changed_by_name: string | null;
-  changed_at: string;
-};
+const SELECT = `
+  SELECT v.id, v.vin, v.year, v.make, v.model, v.trim, v.body_style, v.exterior_color,
+         v.deal_number, v.customer_id,
+         NULLIF(trim(concat_ws(' ', c.first_name, c.last_name)), '') AS customer_name,
+         c.phone AS customer_phone,
+         v.dealership_location, v.vehicle_location, v.status, v.notes,
+         v.created_by, v.created_at, v.updated_at,
+         t.id AS title_record_id, t.title_status, t.title_state, t.title_number,
+         t.title_holder, t.title_location, t.date_received, t.date_sent, t.date_returned,
+         t.tracking_number AS title_tracking_number, t.notes AS title_notes
+    FROM vehicles v
+    LEFT JOIN customers c ON c.id = v.customer_id
+    JOIN title_records t ON t.vehicle_id = v.id
+`;
 
-export type VehicleSort =
-  | "date_added"
-  | "deal_number"
-  | "customer_name"
-  | "purchase_date"
-  | "complete_by"
-  | "status"
-  | "vin"
-  | "year"
-  | "updated_at";
-
-export type VehicleListFilters = {
+export type VehicleFilters = {
   search?: string;
   status?: string;
-  state?: string;
-  locationId?: string;
-  saleStatus?: string;
-  bmvState?: string;
-  purchaseFrom?: string;
-  purchaseTo?: string;
-  sort?: string;
-  dir?: string;
+  holder?: string;
+  titleStatus?: string;
+  location?: string;
   page?: number;
   pageSize?: number;
-  titleQueue?: boolean;
 };
 
-export type VehicleListResult = {
+function buildWhere(filters: VehicleFilters) {
+  const search = (filters.search ?? "").trim().slice(0, 100);
+  const status = filters.status && VEHICLE_STATUSES.values.includes(filters.status) ? filters.status : "";
+  const holder = (filters.holder ?? "").trim();
+  const titleStatus = (filters.titleStatus ?? "").trim();
+  const location = (filters.location ?? "").trim().slice(0, 100);
+  const page = Number.isFinite(filters.page ?? 1) ? Math.max(Math.floor(filters.page ?? 1), 1) : 1;
+  const pageSize = Math.min(Math.max(filters.pageSize ?? 25, 1), 100);
+  const params = [search ? `%${search}%` : "", status, holder, titleStatus, location ? `%${location}%` : ""];
+  const where = `
+    WHERE ($1 = '' OR
+      v.vin ILIKE $1 OR regexp_replace(v.vin, '[[:space:]-]', '', 'g') ILIKE $1 OR
+      v.make ILIKE $1 OR v.model ILIKE $1 OR COALESCE(v.trim, '') ILIKE $1 OR
+      v.year::text ILIKE $1 OR COALESCE(v.deal_number, '') ILIKE $1 OR
+      CONCAT(v.year, ' ', v.make, ' ', v.model) ILIKE $1 OR
+      COALESCE(c.first_name || ' ' || c.last_name, '') ILIKE $1 OR
+      COALESCE(c.phone, '') ILIKE $1 OR COALESCE(t.title_number, '') ILIKE $1 OR
+      COALESCE(t.title_location, '') ILIKE $1 OR COALESCE(t.title_holder, '') ILIKE $1 OR
+      COALESCE(v.notes, '') ILIKE $1)
+    AND ($2 = '' OR v.status = $2)
+    AND ($3 = '' OR t.title_holder = $3)
+    AND ($4 = '' OR t.title_status = $4)
+    AND ($5 = '' OR v.dealership_location ILIKE $5 OR v.vehicle_location ILIKE $5)
+  `;
+  return { params, where, page, pageSize };
+}
+
+export async function listVehicles(filters: VehicleFilters): Promise<{
   vehicles: Vehicle[];
   total: number;
   page: number;
   pageSize: number;
   totalPages: number;
-};
-
-const SORT_COLUMNS: Record<VehicleSort, string> = {
-  date_added: "v.date_added",
-  deal_number: "v.deal_number",
-  customer_name: "v.customer_name",
-  purchase_date: "v.purchase_date",
-  complete_by: "v.complete_by",
-  status: "v.status",
-  vin: "v.vin",
-  year: "v.year",
-  updated_at: "v.updated_at",
-};
-
-function normalizeFilters(filters: VehicleListFilters) {
-  const search = (filters.search ?? "").trim().slice(0, 100);
-  const status = filters.status ?? "";
-  const state = filters.state ?? "";
-  const locationId = isUuid(filters.locationId ?? "") ? (filters.locationId as string) : "";
-  const saleStatus = filters.saleStatus ?? "";
-  const bmvState = (filters.bmvState ?? "").trim().toUpperCase();
-  const purchaseFrom = validDateParam(filters.purchaseFrom);
-  const purchaseTo = validDateParam(filters.purchaseTo);
-  const pageSize = Math.min(Math.max(filters.pageSize ?? PAGE_SIZE_DEFAULT, 1), 100);
-  const page = Number.isFinite(filters.page ?? 1) ? Math.max(Math.floor(filters.page ?? 1), 1) : 1;
-  const sort: VehicleSort = (
-    filters.sort && Object.hasOwn(SORT_COLUMNS, filters.sort) ? filters.sort : "date_added"
-  ) as VehicleSort;
-  const dir = filters.dir === "asc" ? "ASC" : "DESC";
-  return {
-    search: search ? `%${search}%` : "",
-    status,
-    state,
-    locationId,
-    saleStatus,
-    bmvState,
-    purchaseFrom,
-    purchaseTo,
-    pageSize,
-    page,
-    sort,
-    dir,
-    titleQueue: filters.titleQueue === true,
-  };
-}
-
-const WHERE = `
-  WHERE ($1 = '' OR (
-    v.vin ILIKE $1 OR regexp_replace(v.vin, '[[:space:]-]', '', 'g') ILIKE $1 OR
-    COALESCE(v.customer_name, '') ILIKE $1 OR v.make ILIKE $1 OR
-    v.model ILIKE $1 OR COALESCE(v.title_number, '') ILIKE $1 OR v.year::text ILIKE $1 OR
-    COALESCE(v.deal_number, '') ILIKE $1 OR COALESCE(v.customer_phone, '') ILIKE $1 OR
-    l.location_name ILIKE $1 OR CONCAT(v.year, ' ', v.make, ' ', v.model) ILIKE $1
-  ))
-  AND ($2 = '' OR v.status = $2)
-  AND ($3 = '' OR v.state = $3)
-  AND (NULLIF($4, '') IS NULL OR v.location_id = NULLIF($4, '')::uuid)
-  AND ($5 = '' OR v.sale_status = $5)
-  AND ($6 = '' OR v.bmv_state = $6)
-  AND (NULLIF($7, '') IS NULL OR v.purchase_date >= NULLIF($7, '')::date)
-  AND (NULLIF($8, '') IS NULL OR v.purchase_date <= NULLIF($8, '')::date)
-  AND ($9 = false OR v.status NOT IN ('completed', 'title_issued'))
-`;
-
-export async function listVehicles(filters: VehicleListFilters): Promise<VehicleListResult> {
-  const { search, status, state, locationId, saleStatus, bmvState, purchaseFrom, purchaseTo, pageSize, page, sort, dir, titleQueue } =
-    normalizeFilters(filters);
-  const offset = (page - 1) * pageSize;
-  const params = [search, status, state, locationId, saleStatus, bmvState, purchaseFrom, purchaseTo, titleQueue];
-
+}> {
+  const { params, where, page, pageSize } = buildWhere(filters);
   const [rows, countRows] = await Promise.all([
     query<Vehicle>(
-      `SELECT v.*, l.location_name, c.customer_number
-         FROM vehicles v
-         JOIN locations l ON l.id = v.location_id
-         LEFT JOIN customers c ON c.id = v.customer_id
-        ${WHERE}
-        ORDER BY ${SORT_COLUMNS[sort]} ${dir} NULLS LAST, v.created_at DESC
-        LIMIT $10 OFFSET $11`,
-      [...params, pageSize, offset],
+      `${SELECT} ${where} ORDER BY v.created_at DESC LIMIT $6 OFFSET $7`,
+      [...params, pageSize, (page - 1) * pageSize],
     ),
     query<{ total: number }>(
       `SELECT COUNT(*)::int AS total
          FROM vehicles v
-         JOIN locations l ON l.id = v.location_id
-        ${WHERE}`,
+         LEFT JOIN customers c ON c.id = v.customer_id
+         JOIN title_records t ON t.vehicle_id = v.id
+         ${where}`,
       params,
     ),
   ]);
-
   const total = countRows[0]?.total ?? 0;
-  return {
-    vehicles: rows,
-    total,
-    page,
-    pageSize,
-    totalPages: Math.max(1, Math.ceil(total / pageSize)),
-  };
-}
-
-/** Every record matching the filters, capped for a spreadsheet export. */
-export async function listVehiclesForExport(filters: VehicleListFilters): Promise<Vehicle[]> {
-  const { search, status, state, locationId, saleStatus, bmvState, purchaseFrom, purchaseTo, sort, dir, titleQueue } =
-    normalizeFilters(filters);
-  return query<Vehicle>(
-          `SELECT v.*, l.location_name, c.customer_number
-       FROM vehicles v
-       JOIN locations l ON l.id = v.location_id
-       LEFT JOIN customers c ON c.id = v.customer_id
-      ${WHERE}
-      ORDER BY ${SORT_COLUMNS[sort]} ${dir} NULLS LAST, v.created_at DESC
-      LIMIT 50000`,
-    [search, status, state, locationId, saleStatus, bmvState, purchaseFrom, purchaseTo, titleQueue],
-  );
+  return { vehicles: rows, total, page, pageSize, totalPages: Math.max(1, Math.ceil(total / pageSize)) };
 }
 
 export async function getVehicle(id: string): Promise<Vehicle | null> {
-  const rows = await query<Vehicle>(
-    `SELECT v.*, l.location_name, c.customer_number
-       FROM vehicles v
-       JOIN locations l ON l.id = v.location_id
-       LEFT JOIN customers c ON c.id = v.customer_id
-      WHERE v.id = $1
-      LIMIT 1`,
-    [id],
-  );
+  if (!isUuid(id)) return null;
+  const rows = await query<Vehicle>(`${SELECT} WHERE v.id = $1 LIMIT 1`, [id]);
   return rows[0] ?? null;
 }
 
-export async function getVehicleDocuments(vehicleId: string): Promise<DocumentRecord[]> {
-  return query<DocumentRecord>(
-    `SELECT d.*, u.name AS uploaded_by_name
-     FROM documents d
-     LEFT JOIN users u ON u.id = d.uploaded_by
-     WHERE d.vehicle_id = $1
-     ORDER BY d.created_at DESC`,
-    [vehicleId],
+export async function searchVehicleOptions(search = ""): Promise<VehicleOption[]> {
+  const term = search.trim().slice(0, 100);
+  const rows = await query<VehicleOption>(
+    `SELECT v.id, v.vin, v.year, v.make, v.model, concat_ws(' ', v.year, v.make, v.model) AS label,
+            v.deal_number, t.title_state
+       FROM vehicles v
+       JOIN title_records t ON t.vehicle_id = v.id
+      WHERE ($1 = ''
+        OR v.vin ILIKE $1
+        OR v.make ILIKE $1 OR v.model ILIKE $1 OR v.year::text ILIKE $1
+        OR COALESCE(v.deal_number, '') ILIKE $1)
+      ORDER BY v.created_at DESC
+      LIMIT 100`,
+    [term ? `%${term}%` : ""],
   );
+  return rows;
 }
 
-export type VehicleOwnership = {
-  customer_id: string;
-  customer_number: string;
-  customer_name: string;
-  relationship: string;
-  is_current: boolean;
-  start_date: string | null;
-  end_date: string | null;
-};
+export function validateVehicleInput(body: Record<string, unknown>): {
+  ok: boolean;
+  errors: Record<string, string>;
+  values: VehicleValues;
+} {
+  const errors: Record<string, string> = {};
 
-/** Every current and previous owner of a vehicle, newest first. */
-export async function getVehicleOwnershipHistory(vehicleId: string): Promise<VehicleOwnership[]> {
-  return query<VehicleOwnership>(
-    `SELECT cv.customer_id, c.customer_number,
-            trim(c.first_name || ' ' || c.last_name) AS customer_name,
-            cv.relationship, cv.is_current, cv.start_date, cv.end_date
-       FROM customer_vehicles cv
-       JOIN customers c ON c.id = cv.customer_id
-      WHERE cv.vehicle_id = $1
-      ORDER BY cv.is_current DESC,
-               COALESCE(cv.end_date, cv.start_date, cv.created_at) DESC`,
-    [vehicleId],
-  );
+  const rawVin = text(body.vin);
+  const allowNonstandard = body.nonstandardVin === true || body.nonstandardVin === "true";
+  const vinProblem = validateVin(rawVin, allowNonstandard);
+  if (vinProblem) errors.vin = vinProblem;
+
+  const yearNumber = Number(text(body.year));
+  if (!text(body.year)) errors.year = "Year is required.";
+  else if (!Number.isInteger(yearNumber) || yearNumber < 1885 || yearNumber > 2100) {
+    errors.year = "Year must be a whole number between 1885 and 2100.";
+  }
+
+  const make = text(body.make);
+  if (!make) errors.make = "Make is required.";
+  else if (make.length > 80) errors.make = "Make must be 80 characters or fewer.";
+
+  const model = text(body.model);
+  if (!model) errors.model = "Model is required.";
+  else if (model.length > 80) errors.model = "Model must be 80 characters or fewer.";
+
+  const limit = (value: unknown, field: string, label: string, max: number): string | null => {
+    const result = optionalText(value);
+    if (result && result.length > max) errors[field] = `${label} must be ${max} characters or fewer.`;
+    return result;
+  };
+
+  const trim = limit(body.trim, "trim", "Trim", 80);
+  const body_style = limit(body.body_style, "body_style", "Body style", 80);
+  const exterior_color = limit(body.exterior_color, "exterior_color", "Exterior color", 60);
+  const deal_number = limit(body.deal_number, "deal_number", "Deal number", 60);
+
+  const customer_id = optionalText(body.customer_id);
+  if (customer_id && !isUuid(customer_id)) errors.customer_id = "Select a valid customer.";
+
+  const dealership_location = text(body.dealership_location).slice(0, 120);
+  if (!dealership_location) errors.dealership_location = "Dealership location is required.";
+
+  const vehicle_location = text(body.vehicle_location).slice(0, 120);
+  if (!vehicle_location) errors.vehicle_location = "Vehicle location is required.";
+
+  const status = text(body.status) || "in_inventory";
+  if (!VEHICLE_STATUSES.values.includes(status)) errors.status = "Select a valid vehicle status.";
+
+  const notes = limit(body.notes, "notes", "Notes", 5000);
+
+  return {
+    ok: Object.keys(errors).length === 0,
+    errors,
+    values: {
+      vin: normalizeVin(rawVin),
+      year: Number.isFinite(yearNumber) ? yearNumber : 0,
+      make,
+      model,
+      trim,
+      body_style,
+      exterior_color,
+      deal_number,
+      customer_id,
+      dealership_location,
+      vehicle_location,
+      status,
+      notes,
+    },
+  };
 }
 
-export async function getStatusHistory(vehicleId: string): Promise<StatusHistoryEntry[]> {
-  return query<StatusHistoryEntry>(
-    `SELECT h.id, h.previous_status, h.new_status, h.changed_at, u.name AS changed_by_name
-     FROM status_history h
-     LEFT JOIN users u ON u.id = h.changed_by
-     WHERE h.vehicle_id = $1
-     ORDER BY h.changed_at DESC
-     LIMIT 50`,
-    [vehicleId],
-  );
+async function assertCustomer(client: PoolClient, customerId: string | null) {
+  if (!customerId) return;
+  const found = await client.query<{ id: string }>("SELECT id FROM customers WHERE id = $1 LIMIT 1", [customerId]);
+  if (!found.rows[0]) throw new ApiError(400, "Selected customer not found.", { customer_id: "Customer not found." });
+}
+
+export async function createVehicle(values: VehicleValues, userId: string): Promise<string> {
+  try {
+    return await withTransaction(async (client) => {
+      await assertCustomer(client, values.customer_id);
+      const inserted = await client.query<{ id: string }>(
+        `INSERT INTO vehicles
+           (vin, year, make, model, trim, body_style, exterior_color, deal_number, customer_id,
+            dealership_location, vehicle_location, status, notes, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+         RETURNING id`,
+        [
+          values.vin,
+          values.year,
+          values.make,
+          values.model,
+          values.trim,
+          values.body_style,
+          values.exterior_color,
+          values.deal_number,
+          values.customer_id,
+          values.dealership_location,
+          values.vehicle_location,
+          values.status,
+          values.notes,
+          userId,
+        ],
+      );
+      const id = inserted.rows[0].id;
+      await client.query(
+        `INSERT INTO title_records (vehicle_id, title_status, title_location)
+         VALUES ($1, 'waiting_to_receive', $2)`,
+        [id, values.dealership_location],
+      );
+      return id;
+    });
+  } catch (error) {
+    if ((error as { code?: string }).code === "23505") {
+      throw new ApiError(409, "A vehicle with this VIN already exists.", { vin: "This VIN is already on file." });
+    }
+    throw error;
+  }
+}
+
+export async function updateVehicle(id: string, values: VehicleValues): Promise<void> {
+  if (!isUuid(id)) throw new ApiError(404, "Vehicle not found.");
+  try {
+    await withTransaction(async (client) => {
+      const existing = await client.query<{ id: string }>("SELECT id FROM vehicles WHERE id = $1 FOR UPDATE", [id]);
+      if (!existing.rows[0]) throw new ApiError(404, "Vehicle not found.");
+      await assertCustomer(client, values.customer_id);
+      await client.query(
+        `UPDATE vehicles
+            SET vin = $2, year = $3, make = $4, model = $5, trim = $6, body_style = $7,
+                exterior_color = $8, deal_number = $9, customer_id = $10,
+                dealership_location = $11, vehicle_location = $12, status = $13, notes = $14
+          WHERE id = $1`,
+        [
+          id,
+          values.vin,
+          values.year,
+          values.make,
+          values.model,
+          values.trim,
+          values.body_style,
+          values.exterior_color,
+          values.deal_number,
+          values.customer_id,
+          values.dealership_location,
+          values.vehicle_location,
+          values.status,
+          values.notes,
+        ],
+      );
+    });
+  } catch (error) {
+    if ((error as { code?: string }).code === "23505") {
+      throw new ApiError(409, "Another vehicle already uses this VIN.", { vin: "This VIN is already on file." });
+    }
+    throw error;
+  }
 }

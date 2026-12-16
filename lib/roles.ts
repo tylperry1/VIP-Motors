@@ -36,6 +36,11 @@ export function canOverrideDuplicate(role: string): boolean {
   return role === "manager" || isAdminRole(role);
 }
 
+/** Managers and administrators may correct timesheets and delete expenses. */
+export function canSupervise(role: string): boolean {
+  return role === "manager" || isAdminRole(role);
+}
+
 /** True when `actor` may create or change an account holding `target`. */
 export function canManageRole(actor: string, target: string): boolean {
   if (isMasterAdminRole(actor)) return true;

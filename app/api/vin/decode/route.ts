@@ -9,8 +9,11 @@ type DecodedVehicle = {
   year: string;
   make: string;
   model: string;
+  trim: string;
+  bodyStyle: string;
   decoded: boolean;
   message: string;
+  details: { label: string; value: string }[];
 };
 
 /**
@@ -25,6 +28,18 @@ const STANDARD_VIN = /^[A-HJ-NPR-Z0-9]{17}$/;
 function pick(value: unknown, max: number): string {
   return typeof value === "string" ? value.trim().slice(0, max) : "";
 }
+
+const DETAIL_FIELDS: { key: string; label: string }[] = [
+  { key: "VehicleType", label: "Vehicle type" },
+  { key: "DriveType", label: "Drive type" },
+  { key: "FuelTypePrimary", label: "Fuel type" },
+  { key: "DisplacementL", label: "Engine size (L)" },
+  { key: "EngineCylinders", label: "Cylinders" },
+  { key: "Doors", label: "Doors" },
+  { key: "Series", label: "Series" },
+  { key: "Manufacturer", label: "Manufacturer" },
+  { key: "PlantCountry", label: "Plant country" },
+];
 
 export async function POST(request: Request) {
   return apiHandler(async () => {
@@ -66,17 +81,27 @@ export async function POST(request: Request) {
     const year = pick(row.ModelYear, 4);
     const make = pick(row.Make, 80);
     const model = pick(row.Model, 80);
+    const trim = pick(row.Trim, 80);
+    const bodyStyle = pick(row.BodyClass, 80);
     const decoded = Boolean(year || make || model);
+
+    const details = DETAIL_FIELDS.map((field) => ({
+      label: field.label,
+      value: pick(row[field.key], 100),
+    })).filter((entry) => entry.value.length > 0);
 
     const result: DecodedVehicle = {
       vin,
       year: /^\d{4}$/.test(year) ? year : "",
       make,
       model,
+      trim,
+      bodyStyle,
       decoded,
       message: decoded
         ? `Decoded ${[year, make, model].filter(Boolean).join(" ")} from NHTSA.`
         : "NHTSA could not decode this VIN. Enter the details manually.",
+      details,
     };
 
     if (cache.size >= CACHE_LIMIT) {

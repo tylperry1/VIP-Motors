@@ -1,40 +1,35 @@
-/** All documents live under a record-scoped prefix inside the private store. */
-export const DOCUMENT_PREFIX = "vip-motors/documents";
-export const EXPENSE_DOCUMENT_PREFIX = "vip-motors/expenses";
-export const SUBMISSION_DOCUMENT_PREFIX = "vip-motors/title-submissions";
-export const TOTAL_LOSS_DOCUMENT_PREFIX = "vip-motors/total-loss";
-export const CUSTOMER_DOCUMENT_PREFIX = "vip-motors/customers";
-export const DEAL_DOCUMENT_PREFIX = "vip-motors/deals";
+/** Every attachment lives under a record-scoped prefix inside the private store. */
+export const ATTACHMENT_PREFIX = "vip-motors/attachments";
 
-export type DocumentOwnerType = "vehicle" | "expense" | "submission" | "total_loss" | "customer" | "deal";
+export type AttachmentEntityType =
+  | "vehicle"
+  | "title_record"
+  | "title_transaction"
+  | "customer_transfer"
+  | "expense";
 
-const PREFIXES: Record<DocumentOwnerType, string> = {
-  vehicle: DOCUMENT_PREFIX,
-  expense: EXPENSE_DOCUMENT_PREFIX,
-  submission: SUBMISSION_DOCUMENT_PREFIX,
-  total_loss: TOTAL_LOSS_DOCUMENT_PREFIX,
-  customer: CUSTOMER_DOCUMENT_PREFIX,
-  deal: DEAL_DOCUMENT_PREFIX,
-};
+const ENTITY_TYPES: AttachmentEntityType[] = [
+  "vehicle",
+  "title_record",
+  "title_transaction",
+  "customer_transfer",
+  "expense",
+];
 
-export function isDocumentOwnerType(value: unknown): value is DocumentOwnerType {
-  return typeof value === "string" && Object.hasOwn(PREFIXES, value);
+export function isAttachmentEntityType(value: unknown): value is AttachmentEntityType {
+  return typeof value === "string" && (ENTITY_TYPES as string[]).includes(value);
 }
 
-export function vehicleDocumentPrefix(vehicleId: string): string {
-  return `${DOCUMENT_PREFIX}/${vehicleId}/`;
+export function attachmentPrefix(entityType: AttachmentEntityType, entityId: string): string {
+  return `${ATTACHMENT_PREFIX}/${entityType}/${entityId}/`;
 }
 
-export function documentPrefix(ownerType: DocumentOwnerType, ownerId: string): string {
-  return `${PREFIXES[ownerType]}/${ownerId}/`;
-}
-
-export function isDocumentPath(ownerType: DocumentOwnerType, ownerId: string, pathname: string): boolean {
-  return pathname.startsWith(documentPrefix(ownerType, ownerId)) && !pathname.includes("..");
-}
-
-export function isVehicleDocumentPath(vehicleId: string, pathname: string): boolean {
-  return isDocumentPath("vehicle", vehicleId, pathname);
+export function isAttachmentPath(
+  entityType: AttachmentEntityType,
+  entityId: string,
+  pathname: string,
+): boolean {
+  return pathname.startsWith(attachmentPrefix(entityType, entityId)) && !pathname.includes("..");
 }
 
 export function sanitizeFilename(name: string): string {

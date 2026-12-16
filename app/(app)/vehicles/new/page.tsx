@@ -1,47 +1,26 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { ChevronLeftIcon } from "@/components/Icons";
 import { VehicleForm } from "@/components/VehicleForm";
-import { getCustomer } from "@/lib/customers";
-import { listLocations } from "@/lib/locations";
-import { isUuid } from "@/lib/validation";
+import { requirePageUser } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
+export const metadata: Metadata = { title: "Add Vehicle" };
 
-export const metadata: Metadata = { title: "New Title" };
-
-export default async function NewVehiclePage({
-  searchParams,
-}: {
-  searchParams: Promise<{ customer_id?: string }>;
-}) {
-  const params = await searchParams;
-  const [locations, customer] = await Promise.all([
-    listLocations(),
-    params.customer_id && isUuid(params.customer_id) ? getCustomer(params.customer_id) : Promise.resolve(null),
-  ]);
-
+export default async function NewVehiclePage() {
+  await requirePageUser();
   return (
-    <div className="mx-auto max-w-6xl">
-      <Link href="/vehicles" className="inline-flex items-center gap-1 text-sm font-medium text-slate-500 hover:text-slate-700">
-        <ChevronLeftIcon className="h-4 w-4" />
-        Back to Title Tracker
+    <div className="mx-auto max-w-4xl">
+      <Link href="/vehicles" className="text-sm font-medium text-brand-700 hover:text-brand-600">
+        ← Back to Vehicles &amp; Titles
       </Link>
-      <h1 className="mt-3 text-2xl font-bold tracking-tight text-slate-900">New Title</h1>
+      <h1 className="mt-3 text-2xl font-bold tracking-tight text-slate-900">Add Vehicle</h1>
       <p className="mt-1 text-sm text-slate-500">
-        Enter the vehicle this title record is for. A new title is created when you save;
-        a customer chosen here becomes its owner.
+        Enter a VIN to decode the vehicle. Correct or complete any field before saving. A title record is created
+        automatically.
       </p>
-      <VehicleForm
-        mode="create"
-        customerId={customer?.id}
-        locations={locations.map((location) => ({
-          id: location.id,
-          location_name: location.location_name,
-          active: location.active,
-        }))}
-        initialValues={customer?.state ? { state: customer.state } : undefined}
-      />
+      <div className="card mt-6 p-5 sm:p-6">
+        <VehicleForm mode="create" />
+      </div>
     </div>
   );
 }

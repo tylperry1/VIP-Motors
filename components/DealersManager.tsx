@@ -1,0 +1,325 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import { AlertIcon, PencilIcon, PlusIcon, SearchIcon, XIcon } from "./Icons";
+import { US_STATES } from "@/lib/constants";
+import type { Dealer } from "@/lib/dealers";
+
+type DealerDraft = {
+  name: string;
+  contact_name: string;
+  phone: string;
+  email: string;
+  address: string;
+  city: string;
+  state: string;
+  zip: string;
+  notes: string;
+};
+
+const EMPTY: DealerDraft = {
+  name: "",
+  contact_name: "",
+  phone: "",
+  email: "",
+  address: "",
+  city: "",
+  state: "",
+  zip: "",
+  notes: "",
+};
+
+function draftFrom(dealer: Dealer): DealerDraft {
+  return {
+    name: dealer.name,
+    contact_name: dealer.contact_name ?? "",
+    phone: dealer.phone ?? "",
+    email: dealer.email ?? "",
+    address: dealer.address ?? "",
+    city: dealer.city ?? "",
+    state: dealer.state ?? "",
+    zip: dealer.zip ?? "",
+    notes: dealer.notes ?? "",
+  };
+}
+
+export function DealersManager({ initialDealers }: { initialDealers: Dealer[] }) {
+  const [dealers, setDealers] = useState<Dealer[]>(initialDealers);
+  const [search, setSearch] = useState("");
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [draft, setDraft] = useState<DealerDraft>(EMPTY);
+  const [open, setOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+
+  const filtered = useMemo(() => {
+    const term = search.trim().toLowerCase();
+    if (!term) return dealers;
+    return dealers.filter((dealer) =>
+      [dealer.name, dealer.contact_name, dealer.phone, dealer.email, dealer.city, dealer.state]
+        .filter(Boolean)
+        .some((value) => (value as string).toLowerCase().includes(term)),
+    );
+  }, [dealers, search]);
+
+  function openAdd() {
+    setEditingId(null);
+    setDraft(EMPTY);
+    setError(null);
+    setFieldErrors({});
+    setOpen(true);
+  }
+
+  function openEdit(dealer: Dealer) {
+    setEditingId(dealer.id);
+    setDraft(draftFrom(dealer));
+    setError(null);
+    setFieldErrors({});
+    setOpen(true);
+  }
+
+  async function save(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setSaving(true);
+    setError(null);
+    setFieldErrors({});
+    try {
+      const url = editingId ? `/api/dealers/${editingId}` : "/api/dealers";
+      const response = await fetch(url, {
+        method: editingId ? "PATCH" : "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(draft),
+      });
+      const data = (await response.json().catch(() => ({}))) as {
+        dealer?: Dealer;
+        error?: string;
+        fields?: Record<string, string>;
+      };
+      if (!response.ok || !data.dealer) {
+        setError(data.error ?? "Unable to save the dealer.");
+        setFieldErrors(data.fields ?? {});
+        return;
+      }
+      const saved = data.dealer;
+      setDealers((current) => {
+        const exists = current.some((item) => item.id === saved.id);
+        return exists ? current.map((item) => (item.id === saved.id ? { ...item, ...saved } : item)) : [...current, saved];
+      });
+      setOpen(false);
+    } catch {
+      setError("Network error. Please try again.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="mt-6">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="relative w-full sm:max-w-sm">
+          <SearchIcon className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-400" />
+          <input
+            className="input pl-9"
+            placeholder="Search dealers…"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            aria-label="Search dealers"
+          />
+        </div>
+        <button type="button" className="btn-primary self-start" onClick={openAdd}>
+          <PlusIcon className="h-4 w-4" /> Add Dealer
+        </button>
+      </div>
+
+      <div className="card mt-4 overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[720px] text-left text-sm">
+            <thead>
+              <tr className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
+                <th className="px-4 py-3 font-semibold">Dealer</th>
+                <th className="px-4 py-3 font-semibold">Contact</th>
+                <th className="px-4 py-3 font-semibold">Phone</th>
+                <th className="px-4 py-3 font-semibold">Email</th>
+                <th className="px-4 py-3 font-semibold">Location</th>
+                <th className="px-4 py-3 text-right font-semibold">Handoffs</th>
+                <th className="px-4 py-3" />
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {filtered.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="px-4 py-8 text-center text-slate-500">
+                    No dealers found. Add a dealer here, or add one during a dealer handoff.
+                  </td>
+                </tr>
+              ) : (
+                filtered.map((dealer) => (
+                  <tr key={dealer.id} className="hover:bg-slate-50/70">
+                    <td className="px-4 py-3 font-medium text-slate-900">{dealer.name}</td>
+                    <td className="px-4 py-3 text-slate-600">{dealer.contact_name || "—"}</td>
+                    <td className="px-4 py-3 text-slate-600">{dealer.phone || "—"}</td>
+                    <td className="px-4 py-3 text-slate-600">{dealer.email || "—"}</td>
+                    <td className="px-4 py-3 text-slate-600">
+                      {[dealer.city, dealer.state, dealer.zip].filter(Boolean).join(", ") || "—"}
+                    </td>
+                    <td className="px-4 py-3 text-right text-slate-600">{dealer.handoff_count ?? 0}</td>
+                    <td className="px-4 py-3 text-right">
+                      <button
+                        type="button"
+                        className="icon-button"
+                        onClick={() => openEdit(dealer)}
+                        aria-label={`Edit ${dealer.name}`}
+                        title="Edit"
+                      >
+                        <PencilIcon className="h-4 w-4" />
+                      </button>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {open ? (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center px-4 py-6">
+          <button
+            type="button"
+            aria-label="Close"
+            className="absolute inset-0 bg-slate-900/50"
+            onClick={() => (!saving ? setOpen(false) : undefined)}
+          />
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={editingId ? "Edit dealer" : "Add dealer"}
+            className="relative max-h-[calc(100dvh-3rem)] w-full max-w-lg overflow-y-auto rounded-xl border border-slate-200 bg-white p-6 shadow-xl"
+          >
+            <div className="flex items-start justify-between">
+              <h2 className="text-lg font-semibold text-slate-900">{editingId ? "Edit Dealer" : "Add Dealer"}</h2>
+              <button type="button" className="icon-button" onClick={() => setOpen(false)} aria-label="Close" disabled={saving}>
+                <XIcon className="h-4 w-4" />
+              </button>
+            </div>
+
+            {error ? (
+              <div role="alert" className="mt-4 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+                <AlertIcon className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{error}</span>
+              </div>
+            ) : null}
+
+            <form onSubmit={save} className="mt-4 space-y-4" noValidate>
+              <div>
+                <label htmlFor="dealer-form-name" className="label">Dealer business name</label>
+                <input
+                  id="dealer-form-name"
+                  className={`input ${fieldErrors.name ? "input-error" : ""}`}
+                  value={draft.name}
+                  onChange={(event) => setDraft({ ...draft, name: event.target.value })}
+                  required
+                />
+                {fieldErrors.name ? <p className="field-error">{fieldErrors.name}</p> : null}
+              </div>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="dealer-form-contact" className="label">Contact name</label>
+                  <input
+                    id="dealer-form-contact"
+                    className="input"
+                    value={draft.contact_name}
+                    onChange={(event) => setDraft({ ...draft, contact_name: event.target.value })}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="dealer-form-phone" className="label">Phone</label>
+                  <input
+                    id="dealer-form-phone"
+                    className="input"
+                    value={draft.phone}
+                    onChange={(event) => setDraft({ ...draft, phone: event.target.value })}
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label htmlFor="dealer-form-email" className="label">Email</label>
+                  <input
+                    id="dealer-form-email"
+                    type="email"
+                    className="input"
+                    value={draft.email}
+                    onChange={(event) => setDraft({ ...draft, email: event.target.value })}
+                  />
+                  {fieldErrors.email ? <p className="field-error">{fieldErrors.email}</p> : null}
+                </div>
+                <div className="sm:col-span-2">
+                  <label htmlFor="dealer-form-address" className="label">Address</label>
+                  <input
+                    id="dealer-form-address"
+                    className="input"
+                    value={draft.address}
+                    onChange={(event) => setDraft({ ...draft, address: event.target.value })}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="dealer-form-city" className="label">City</label>
+                  <input
+                    id="dealer-form-city"
+                    className="input"
+                    value={draft.city}
+                    onChange={(event) => setDraft({ ...draft, city: event.target.value })}
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label htmlFor="dealer-form-state" className="label">State</label>
+                    <select
+                      id="dealer-form-state"
+                      className="input"
+                      value={draft.state}
+                      onChange={(event) => setDraft({ ...draft, state: event.target.value })}
+                    >
+                      <option value="">—</option>
+                      {US_STATES.map((state) => (
+                        <option key={state.code} value={state.code}>
+                          {state.code}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="dealer-form-zip" className="label">ZIP</label>
+                    <input
+                      id="dealer-form-zip"
+                      className="input"
+                      value={draft.zip}
+                      onChange={(event) => setDraft({ ...draft, zip: event.target.value })}
+                    />
+                  </div>
+                </div>
+              </div>
+              <div>
+                <label htmlFor="dealer-form-notes" className="label">Notes</label>
+                <textarea
+                  id="dealer-form-notes"
+                  className="input min-h-[70px]"
+                  value={draft.notes}
+                  onChange={(event) => setDraft({ ...draft, notes: event.target.value })}
+                />
+              </div>
+              <div className="flex justify-end gap-3">
+                <button type="button" className="btn-secondary" onClick={() => setOpen(false)} disabled={saving}>
+                  Cancel
+                </button>
+                <button type="submit" className="btn-primary" disabled={saving}>
+                  {saving ? "Saving…" : "Save Dealer"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}

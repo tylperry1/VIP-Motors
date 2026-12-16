@@ -21,8 +21,8 @@ export default async function ResetPasswordPage({ searchParams }: { searchParams
         <div>
           <h1 className="text-[28px] font-bold tracking-tight text-slate-900">Reset Password</h1>
           <p className="mt-2 text-sm leading-relaxed text-slate-600">
-            This page needs a valid reset link. Ask a VIP Motors administrator to generate one for you from the Users
-            screen.
+            This page needs a valid reset link. Ask a VIP Motors administrator to generate one for you from
+            Administration.
           </p>
           <Link href="/login" className="btn-primary mt-6 w-full">
             Back to Sign In

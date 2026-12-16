@@ -1,746 +1,372 @@
 "use client";
 
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
-import {
-  PRIORITY_STATE_CODES,
-  TITLE_SOURCES,
-  TITLE_STATUSES,
-  US_STATES,
-} from "@/lib/constants";
-import { AlertIcon } from "./Icons";
-import { LocationPicker, type LocationOption } from "./LocationPicker";
+import { AlertIcon, CheckCircleIcon } from "./Icons";
+import { CustomerPicker } from "./CustomerPicker";
+import { DEALERSHIP_LOCATIONS, SUGGESTED_LOCATIONS, VEHICLE_STATUSES } from "@/lib/constants";
+import { normalizeVin, validateVin } from "@/lib/validation";
+import type { Vehicle } from "@/lib/vehicles";
 
-export type { LocationOption } from "./LocationPicker";
-
-export type VehicleFormValues = {
+type DecodeResult = {
   vin: string;
   year: string;
   make: string;
   model: string;
-  location_id: string;
-  state: string;
-  date_added: string;
-  purchase_date: string;
-  title_number: string;
-  title_source: string;
-  repossession_date: string;
-  repossessed_from: string;
-  status: string;
-  date_title_received: string;
-  date_submitted: string;
-  date_issued: string;
-  deal_number: string;
-  bmv_state: string;
-  paid_via: string;
-  contact_date: string;
-  complete_by: string;
+  trim: string;
+  bodyStyle: string;
+  decoded: boolean;
+  message: string;
+  details: { label: string; value: string }[];
 };
 
-type Props = {
-  mode: "create" | "edit";
-  vehicleId?: string;
-  /** The customer a new title is being created for; the sale is recorded on save. */
-  customerId?: string;
-  locations: LocationOption[];
-  initialValues?: Partial<VehicleFormValues>;
-};
-
-const today = () => new Date().toISOString().slice(0, 10);
-const STANDARD_VIN = /^[A-HJ-NPR-Z0-9]{17}$/;
-
-export const EMPTY_VEHICLE: VehicleFormValues = {
-  vin: "",
-  year: "",
-  make: "",
-  model: "",
-  location_id: "",
-  state: "",
-  date_added: today(),
-  purchase_date: "",
-  title_number: "",
-  title_source: "",
-  repossession_date: "",
-  repossessed_from: "",
-  status: "ready_to_process",
-  date_title_received: "",
-  date_submitted: "",
-  date_issued: "",
-  deal_number: "",
-  bmv_state: "",
-  paid_via: "",
-  contact_date: "",
-  complete_by: "",
-};
-
-type DecodeState = "idle" | "loading" | "success" | "error";
-
-export function VehicleForm({ mode, vehicleId, customerId, locations, initialValues }: Props) {
+export function VehicleForm({ mode, vehicle }: { mode: "create" | "edit"; vehicle?: Vehicle }) {
   const router = useRouter();
-  const [values, setValues] = useState<VehicleFormValues>({ ...EMPTY_VEHICLE, ...initialValues });
+  const [vin, setVin] = useState(vehicle?.vin ?? "");
   const [nonstandardVin, setNonstandardVin] = useState(false);
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const [formError, setFormError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [duplicate, setDuplicate] = useState<{ canOverride: boolean; message: string } | null>(null);
-  const [confirmDuplicate, setConfirmDuplicate] = useState(false);
+  const [year, setYear] = useState(vehicle ? String(vehicle.year) : "");
+  const [make, setMake] = useState(vehicle?.make ?? "");
+  const [model, setModel] = useState(vehicle?.model ?? "");
+  const [trim, setTrim] = useState(vehicle?.trim ?? "");
+  const [bodyStyle, setBodyStyle] = useState(vehicle?.body_style ?? "");
+  const [exteriorColor, setExteriorColor] = useState(vehicle?.exterior_color ?? "");
+  const [dealNumber, setDealNumber] = useState(vehicle?.deal_number ?? "");
+  const [customerId, setCustomerId] = useState(vehicle?.customer_id ?? "");
+  const [customerLabel, setCustomerLabel] = useState(vehicle?.customer_name ?? "");
+  const [dealershipLocation, setDealershipLocation] = useState(
+    vehicle?.dealership_location ?? DEALERSHIP_LOCATIONS[0],
+  );
+  const [vehicleLocation, setVehicleLocation] = useState(vehicle?.vehicle_location ?? DEALERSHIP_LOCATIONS[0]);
+  const [status, setStatus] = useState(vehicle?.status ?? "in_inventory");
+  const [notes, setNotes] = useState(vehicle?.notes ?? "");
 
-  const [decodeState, setDecodeState] = useState<DecodeState>("idle");
+  const [decoding, setDecoding] = useState(false);
   const [decodeMessage, setDecodeMessage] = useState<string | null>(null);
-  const [decodeNonce, setDecodeNonce] = useState(0);
-  const valuesRef = useRef(values);
-  const decodedVinRef = useRef<string | null>(initialValues?.vin ? initialValues.vin.toUpperCase() : null);
-  const autoFilledRef = useRef<{ year?: string; make?: string; model?: string }>({});
-  const abortRef = useRef<AbortController | null>(null);
+  const [decodeError, setDecodeError] = useState<string | null>(null);
+  const [decodedDetails, setDecodedDetails] = useState<{ label: string; value: string }[]>([]);
+
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [saved, setSaved] = useState(false);
+
+  const lastRequestedVin = useRef("");
+  const prevDecoded = useRef({ year: "", make: "", model: "", trim: "", body_style: "" });
 
   useEffect(() => {
-    valuesRef.current = values;
-  }, [values]);
-
-  const normalizedVin = values.vin.replace(/[\s-]/g, "").toUpperCase();
-  const isStandardVin = STANDARD_VIN.test(normalizedVin);
-
-  // Decode once per distinct VIN. Manual edits are preserved because decoded
-  // values only replace fields that are empty or still hold the decoded value.
-  useEffect(() => {
-    if (!isStandardVin) return;
-    if (decodedVinRef.current === normalizedVin) return;
-
+    const normalized = normalizeVin(vin);
+    if (!/^[A-HJ-NPR-Z0-9]{17}$/.test(normalized)) {
+      if (normalized !== lastRequestedVin.current) setDecodeMessage(null);
+      return;
+    }
+    if (normalized === lastRequestedVin.current) return;
+    lastRequestedVin.current = normalized;
     const timer = setTimeout(async () => {
-      abortRef.current?.abort();
-      const controller = new AbortController();
-      abortRef.current = controller;
-      setDecodeState("loading");
-      setDecodeMessage("Decoding VIN with NHTSA…");
-
+      setDecoding(true);
+      setDecodeError(null);
+      setDecodeMessage(null);
       try {
         const response = await fetch("/api/vin/decode", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ vin: normalizedVin }),
-          signal: controller.signal,
+          body: JSON.stringify({ vin: normalized }),
         });
-        const payload = (await response.json().catch(() => ({}))) as {
-          result?: { year: string; make: string; model: string; decoded: boolean; message: string };
+        const data = (await response.json().catch(() => ({}))) as {
+          result?: DecodeResult;
           error?: string;
         };
-
-        decodedVinRef.current = normalizedVin;
-
-        if (!response.ok || !payload.result) {
-          setDecodeState("error");
-          setDecodeMessage(payload.error ?? "This VIN could not be decoded. Enter the details manually.");
+        if (!response.ok || !data.result) {
+          setDecodeError(data.error ?? "The VIN decoder is unavailable. Enter the details manually.");
           return;
         }
-
-        const { result } = payload;
-        setValues((previous) => {
-          const next = { ...previous };
-          const apply = (key: "year" | "make" | "model", decoded: string) => {
-            if (!decoded) return;
-            const autoValue = autoFilledRef.current[key];
-            if (!previous[key] || previous[key] === autoValue) {
-              next[key] = decoded;
-              autoFilledRef.current[key] = decoded;
-            }
-          };
-          apply("year", result.year);
-          apply("make", result.make);
-          apply("model", result.model);
-          return next;
-        });
-
-        setDecodeState(result.decoded ? "success" : "error");
+        const result = data.result;
         setDecodeMessage(result.message);
-      } catch (error) {
-        if ((error as Error).name === "AbortError") return;
-        decodedVinRef.current = normalizedVin;
-        setDecodeState("error");
-        setDecodeMessage("Could not reach the VIN decoder. Enter the details manually.");
+        setDecodedDetails(result.details ?? []);
+        const prev = prevDecoded.current;
+        if (result.year) setYear((current) => (current.trim() === "" || current === prev.year ? result.year : current));
+        if (result.make) setMake((current) => (current.trim() === "" || current === prev.make ? result.make : current));
+        if (result.model) setModel((current) => (current.trim() === "" || current === prev.model ? result.model : current));
+        if (result.trim) setTrim((current) => (current.trim() === "" || current === prev.trim ? result.trim : current));
+        if (result.bodyStyle) {
+          setBodyStyle((current) =>
+            current.trim() === "" || current === prev.body_style ? result.bodyStyle : current,
+          );
+        }
+        prevDecoded.current = {
+          year: result.year,
+          make: result.make,
+          model: result.model,
+          trim: result.trim,
+          body_style: result.bodyStyle,
+        };
+      } catch {
+        setDecodeError("The VIN decoder did not respond. Enter the details manually.");
+      } finally {
+        setDecoding(false);
       }
-    }, 500);
-
+    }, 450);
     return () => clearTimeout(timer);
-  }, [normalizedVin, isStandardVin, decodeNonce]);
+  }, [vin]);
 
-  const stateOptions = useMemo(() => {
-    const priority = US_STATES.filter((state) => (PRIORITY_STATE_CODES as readonly string[]).includes(state.code));
-    const rest = US_STATES.filter((state) => !(PRIORITY_STATE_CODES as readonly string[]).includes(state.code));
-    return { priority, rest };
-  }, []);
-
-  const locationOptions = useMemo(() => {
-    const selected = values.location_id;
-    const active = locations.filter((location) => location.active || location.id === selected);
-    return active;
-  }, [locations, values.location_id]);
-
-  function update<K extends keyof VehicleFormValues>(key: K, value: VehicleFormValues[K]) {
-    setValues((current) => ({ ...current, [key]: value }));
-    setErrors((current) => {
-      if (!current[key]) return current;
-      const next = { ...current };
-      delete next[key as string];
-      return next;
-    });
-  }
-
-  function updateVin(raw: string) {
-    setDuplicate(null);
-    setConfirmDuplicate(false);
-    const next = raw.toUpperCase();
-    if (next.replace(/[\s-]/g, "") !== decodedVinRef.current) {
-      setDecodeState("idle");
-      setDecodeMessage(null);
-    }
-    update("vin", next);
-  }
-
-  function retryDecode() {
-    decodedVinRef.current = null;
-    setDecodeNonce((value) => value + 1);
-  }
-
-  const vinHint = values.vin.trim()
-    ? values.vin.replace(/[\s-]/g, "").length === 17
-      ? "Standard 17-character VIN."
-      : "Not 17 characters — confirm below if this is a historical or unusual record."
-    : "17 characters. Letters I, O and Q are not used.";
-
-  const requiresNewTitleFields = mode === "create";
-
-  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+  async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setSaving(true);
-    setFormError(null);
-    setErrors({});
+    setError(null);
+    setFieldErrors({});
+    setSaved(false);
+
+    const vinProblem = validateVin(vin, nonstandardVin);
+    if (vinProblem) {
+      setFieldErrors({ vin: vinProblem });
+      setError("Please correct the highlighted fields.");
+      setSaving(false);
+      return;
+    }
+
+    const payload = {
+      vin,
+      nonstandardVin,
+      year,
+      make,
+      model,
+      trim,
+      body_style: bodyStyle,
+      exterior_color: exteriorColor,
+      deal_number: dealNumber,
+      customer_id: customerId || null,
+      dealership_location: dealershipLocation,
+      vehicle_location: vehicleLocation,
+      status,
+      notes,
+    };
 
     try {
-      const response = await fetch(mode === "create" ? "/api/vehicles" : `/api/vehicles/${vehicleId}`, {
+      const url = mode === "create" ? "/api/vehicles" : `/api/vehicles/${vehicle?.id}`;
+      const response = await fetch(url, {
         method: mode === "create" ? "POST" : "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ...values,
-          ...(mode === "create" && customerId ? { customer_id: customerId } : {}),
-          nonstandardVin,
-          confirmDuplicate,
-        }),
+        body: JSON.stringify(payload),
       });
-      const payload = (await response.json().catch(() => ({}))) as {
+      const data = (await response.json().catch(() => ({}))) as {
+        vehicle?: { id: string };
         error?: string;
         fields?: Record<string, string>;
-        vehicle?: { id: string };
-        duplicate?: boolean;
-        canOverride?: boolean;
       };
-
       if (!response.ok) {
-        setErrors(payload.fields ?? {});
-        setFormError(payload.error ?? "Unable to save the vehicle.");
-        if (payload.duplicate) {
-          setDuplicate({ canOverride: Boolean(payload.canOverride), message: payload.error ?? "" });
-        }
+        setError(data.error ?? "Unable to save the vehicle.");
+        setFieldErrors(data.fields ?? {});
         return;
       }
-
-      const id = payload.vehicle?.id ?? vehicleId;
-      router.push(`/vehicles/${id}`);
+      if (mode === "create" && data.vehicle?.id) {
+        router.push(`/vehicles/${data.vehicle.id}`);
+        return;
+      }
+      setSaved(true);
       router.refresh();
     } catch {
-      setFormError("Network error. Please try again.");
+      setError("Network error. Please try again.");
     } finally {
       setSaving(false);
     }
   }
 
-  function fieldError(name: keyof VehicleFormValues) {
-    return errors[name] ? <p className="field-error">{errors[name]}</p> : null;
-  }
-
-  const inputClass = (name: keyof VehicleFormValues) => `input ${errors[name] ? "input-error" : ""}`;
-
   return (
-    <form onSubmit={handleSubmit} noValidate className="mt-6">
-      {formError ? (
-        <div
-          role="alert"
-          className="mb-5 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-sm text-red-700"
-        >
+    <form onSubmit={submit} className="space-y-5" noValidate>
+      {error ? (
+        <div role="alert" className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-sm text-red-700">
           <AlertIcon className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>{formError}</span>
+          <span>{error}</span>
+        </div>
+      ) : null}
+      {saved ? (
+        <div role="status" className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-sm text-emerald-800">
+          <CheckCircleIcon className="h-4 w-4" /> Vehicle saved.
         </div>
       ) : null}
 
-      {duplicate ? (
-        <div className="mb-5 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-          <p className="font-semibold">Duplicate VIN detected</p>
-          <p className="mt-1">{duplicate.message}</p>
-          {duplicate.canOverride ? (
-            <label className="mt-3 flex items-start gap-2 font-medium">
-              <input
-                type="checkbox"
-                checked={confirmDuplicate}
-                onChange={(event) => setConfirmDuplicate(event.target.checked)}
-                className="mt-0.5 h-4 w-4 rounded border-amber-400 text-brand-600 focus:ring-brand-500"
-              />
-              This is a separate transaction. Create the title record anyway.
-            </label>
-          ) : (
-            <p className="mt-2 text-xs font-medium">
-              Ask a manager or administrator to confirm a separate transaction if one is needed.
-            </p>
-          )}
+      <div>
+        <label htmlFor="vin" className="label">
+          VIN
+        </label>
+        <input
+          id="vin"
+          className={`input font-mono uppercase ${fieldErrors.vin ? "input-error" : ""}`}
+          value={vin}
+          onChange={(event) => setVin(event.target.value.toUpperCase().replace(/[^A-Z0-9\s-]/g, ""))}
+          placeholder="Enter the VIN"
+          maxLength={30}
+          required
+        />
+        {fieldErrors.vin ? <p className="field-error">{fieldErrors.vin}</p> : null}
+        <label className="mt-2 flex items-center gap-2 text-xs text-slate-600">
+          <input
+            type="checkbox"
+            checked={nonstandardVin}
+            onChange={(event) => setNonstandardVin(event.target.checked)}
+            className="h-4 w-4 rounded border-slate-300"
+          />
+          Non-standard VIN (historical or short VIN)
+        </label>
+
+        {decoding ? <p className="mt-2 text-xs text-slate-500">Decoding VIN…</p> : null}
+        {decodeError ? (
+          <p className="mt-2 text-xs font-medium text-amber-700">{decodeError}</p>
+        ) : null}
+        {decodeMessage ? (
+          <p className="mt-2 flex items-center gap-1.5 text-xs font-medium text-emerald-700">
+            <CheckCircleIcon className="h-3.5 w-3.5" /> {decodeMessage}
+          </p>
+        ) : null}
+        {decodedDetails.length > 0 ? (
+          <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 rounded-lg bg-slate-50 px-3 py-2 text-xs sm:grid-cols-3">
+            {decodedDetails.map((detail) => (
+              <div key={detail.label}>
+                <dt className="text-slate-400">{detail.label}</dt>
+                <dd className="font-medium text-slate-700">{detail.value}</dd>
+              </div>
+            ))}
+          </dl>
+        ) : null}
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div>
+          <label htmlFor="year" className="label">Year</label>
+          <input
+            id="year"
+            className={`input ${fieldErrors.year ? "input-error" : ""}`}
+            inputMode="numeric"
+            value={year}
+            onChange={(event) => setYear(event.target.value)}
+            required
+          />
+          {fieldErrors.year ? <p className="field-error">{fieldErrors.year}</p> : null}
         </div>
-      ) : null}
-
-      <div className="card p-5 sm:p-6">
-        <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
-          <div className="sm:col-span-2 lg:col-span-3">
-            <label htmlFor="vin" className="label">
-              VIN <span className="text-red-500">*</span>
-            </label>
-            <div className="relative">
-              <input
-                id="vin"
-                name="vin"
-                className={`${inputClass("vin")} font-mono uppercase ${decodeState === "loading" ? "pr-10" : ""}`}
-                value={values.vin}
-                onChange={(event) => updateVin(event.target.value)}
-                placeholder="Enter 17-digit VIN"
-                maxLength={40}
-                autoComplete="off"
-                autoCapitalize="characters"
-                autoCorrect="off"
-                spellCheck={false}
-                aria-invalid={Boolean(errors.vin)}
-                aria-describedby="vin-status"
-              />
-              {decodeState === "loading" ? (
-                <span className="pointer-events-none absolute right-3 top-3 flex h-4 w-4">
-                  <span className="h-4 w-4 animate-spin rounded-full border-2 border-brand-200 border-t-brand-600" />
-                </span>
-              ) : null}
-            </div>
-            {fieldError("vin")}
-            <p className="mt-1 text-xs text-slate-500">{vinHint}</p>
-
-            <p
-              id="vin-status"
-              role="status"
-              aria-live="polite"
-              className={`mt-1 flex items-center gap-1.5 text-xs font-medium ${
-                decodeState === "success"
-                  ? "text-emerald-600"
-                  : decodeState === "error"
-                    ? "text-amber-700"
-                    : "text-slate-500"
-              }`}
-            >
-              {decodeState === "success" ? "✓ " : null}
-              {decodeMessage ?? ""}
-              {decodeState === "error" && isStandardVin ? (
-                <button type="button" onClick={retryDecode} className="font-semibold text-brand-600 hover:text-brand-700">
-                  Try again
-                </button>
-              ) : null}
-            </p>
-
-            {values.vin.replace(/[\s-]/g, "").length !== 17 ? (
-              <label className="mt-2 inline-flex items-start gap-2 text-xs font-medium text-slate-600">
-                <input
-                  type="checkbox"
-                  checked={nonstandardVin}
-                  onChange={(event) => setNonstandardVin(event.target.checked)}
-                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-500"
-                />
-                Historical or non-standard VIN (shorter identifier)
-              </label>
-            ) : null}
-          </div>
-
-          <div>
-            <label htmlFor="year" className="label">
-              Year <span className="text-red-500">*</span>
-            </label>
-            <input
-              id="year"
-              name="year"
-              inputMode="numeric"
-              className={inputClass("year")}
-              value={values.year}
-              onChange={(event) => update("year", event.target.value.replace(/[^0-9]/g, "").slice(0, 4))}
-              placeholder="Year"
-            />
-            {fieldError("year")}
-          </div>
-
-          <div>
-            <label htmlFor="make" className="label">
-              Make <span className="text-red-500">*</span>
-            </label>
-            <input
-              id="make"
-              name="make"
-              className={inputClass("make")}
-              value={values.make}
-              onChange={(event) => update("make", event.target.value)}
-              placeholder="Make"
-            />
-            {fieldError("make")}
-          </div>
-
-          <div>
-            <label htmlFor="model" className="label">
-              Model <span className="text-red-500">*</span>
-            </label>
-            <input
-              id="model"
-              name="model"
-              className={inputClass("model")}
-              value={values.model}
-              onChange={(event) => update("model", event.target.value)}
-              placeholder="Model"
-            />
-            {fieldError("model")}
-          </div>
-
-          <div>
-            <LocationPicker
-              id="location_id"
-              value={values.location_id}
-              onChange={(locationId) => update("location_id", locationId)}
-              options={locationOptions}
-              required
-              error={errors.location_id}
-            />
-          </div>
-
-          <div>
-            <label htmlFor="state" className="label">
-              State <span className="text-red-500">*</span>
-            </label>
-            <select
-              id="state"
-              name="state"
-              className={inputClass("state")}
-              value={values.state}
-              onChange={(event) => update("state", event.target.value)}
-            >
-              <option value="">Select State</option>
-              <optgroup label="Frequent">
-                {stateOptions.priority.map((state) => (
-                  <option key={state.code} value={state.code}>
-                    {state.name}
-                  </option>
-                ))}
-              </optgroup>
-              <optgroup label="All states">
-                {stateOptions.rest.map((state) => (
-                  <option key={state.code} value={state.code}>
-                    {state.name}
-                  </option>
-                ))}
-              </optgroup>
-            </select>
-            {fieldError("state")}
-          </div>
-
-          <div>
-            <label htmlFor="deal_number" className="label">
-              Deal Number{" "}
-              {requiresNewTitleFields ? (
-                <span className="text-red-500">*</span>
-              ) : (
-                <span className="text-slate-400">(optional)</span>
-              )}
-            </label>
-            <input
-              id="deal_number"
-              name="deal_number"
-              className={inputClass("deal_number")}
-              value={values.deal_number}
-              onChange={(event) => update("deal_number", event.target.value)}
-              placeholder="Deal #"
-            />
-            {fieldError("deal_number")}
-          </div>
-
-          <div>
-            <label htmlFor="bmv_state" className="label">
-              BMV State{" "}
-              {requiresNewTitleFields ? (
-                <span className="text-red-500">*</span>
-              ) : (
-                <span className="text-slate-400">(optional)</span>
-              )}
-            </label>
-            <select
-              id="bmv_state"
-              name="bmv_state"
-              className={inputClass("bmv_state")}
-              value={values.bmv_state}
-              onChange={(event) => update("bmv_state", event.target.value)}
-            >
-              <option value="">Select BMV State</option>
-              <optgroup label="Frequent">
-                {stateOptions.priority.map((state) => (
-                  <option key={state.code} value={state.code}>
-                    {state.name}
-                  </option>
-                ))}
-              </optgroup>
-              <optgroup label="All states">
-                {stateOptions.rest.map((state) => (
-                  <option key={state.code} value={state.code}>
-                    {state.name}
-                  </option>
-                ))}
-              </optgroup>
-            </select>
-            {fieldError("bmv_state")}
-          </div>
-
-          <div>
-            <label htmlFor="paid_via" className="label">
-              Paid Via <span className="text-slate-400">(optional)</span>
-            </label>
-            <input
-              id="paid_via"
-              name="paid_via"
-              className={inputClass("paid_via")}
-              value={values.paid_via}
-              onChange={(event) => update("paid_via", event.target.value)}
-              placeholder="Cash, check, card…"
-            />
-            {fieldError("paid_via")}
-          </div>
-
-          <div>
-            <label htmlFor="contact_date" className="label">
-              Contact Date <span className="text-slate-400">(optional)</span>
-            </label>
-            <input
-              id="contact_date"
-              name="contact_date"
-              type="date"
-              className={inputClass("contact_date")}
-              value={values.contact_date}
-              onChange={(event) => update("contact_date", event.target.value)}
-            />
-            {fieldError("contact_date")}
-          </div>
-
-          <div>
-            <label htmlFor="complete_by" className="label">
-              Complete By <span className="text-slate-400">(optional)</span>
-            </label>
-            <input
-              id="complete_by"
-              name="complete_by"
-              type="date"
-              className={inputClass("complete_by")}
-              value={values.complete_by}
-              onChange={(event) => update("complete_by", event.target.value)}
-            />
-            {fieldError("complete_by")}
-          </div>
-
-          <div>
-            <label htmlFor="date_added" className="label">
-              Date Added <span className="text-red-500">*</span>
-            </label>
-            <input
-              id="date_added"
-              name="date_added"
-              type="date"
-              className={inputClass("date_added")}
-              value={values.date_added}
-              onChange={(event) => update("date_added", event.target.value)}
-            />
-            {fieldError("date_added")}
-          </div>
-
-          <div>
-            <label htmlFor="status" className="label">
-              Title Status <span className="text-red-500">*</span>
-            </label>
-            <select
-              id="status"
-              name="status"
-              className={inputClass("status")}
-              value={values.status}
-              onChange={(event) => update("status", event.target.value)}
-            >
-              <optgroup label="Title statuses">
-                {TITLE_STATUSES.filter((status) => !status.legacy).map((status) => (
-                  <option key={status.value} value={status.value}>
-                    {status.label}
-                  </option>
-                ))}
-              </optgroup>
-              <optgroup label="Legacy statuses">
-                {TITLE_STATUSES.filter((status) => status.legacy).map((status) => (
-                  <option key={status.value} value={status.value}>
-                    {status.label}
-                  </option>
-                ))}
-              </optgroup>
-            </select>
-            {fieldError("status")}
-          </div>
-
-          <div>
-            <label htmlFor="title_source" className="label">
-              Title Source
-            </label>
-            <select
-              id="title_source"
-              name="title_source"
-              className={inputClass("title_source")}
-              value={values.title_source}
-              onChange={(event) => update("title_source", event.target.value)}
-            >
-              <option value="">Select Source</option>
-              {TITLE_SOURCES.map((source) => (
-                <option key={source.value} value={source.value}>
-                  {source.label}
-                </option>
-              ))}
-            </select>
-            {fieldError("title_source")}
-            <p className="mt-1 text-xs text-slate-500">
-              A repossessed vehicle keeps its previous owner in the ownership history when it is sold again.
-            </p>
-          </div>
-
-          {values.title_source === "repossession" ? (
-            <>
-              <div>
-                <label htmlFor="repossession_date" className="label">
-                  Repossession Date <span className="text-red-500">*</span>
-                </label>
-                <input
-                  id="repossession_date"
-                  name="repossession_date"
-                  type="date"
-                  className={inputClass("repossession_date")}
-                  value={values.repossession_date}
-                  onChange={(event) => update("repossession_date", event.target.value)}
-                />
-                {fieldError("repossession_date")}
-              </div>
-
-              <div>
-                <label htmlFor="repossessed_from" className="label">
-                  Repossessed From <span className="text-red-500">*</span>
-                </label>
-                <input
-                  id="repossessed_from"
-                  name="repossessed_from"
-                  className={inputClass("repossessed_from")}
-                  value={values.repossessed_from}
-                  onChange={(event) => update("repossessed_from", event.target.value)}
-                  placeholder="Prior owner or lienholder"
-                />
-                {fieldError("repossessed_from")}
-              </div>
-            </>
-          ) : null}
-
-          <div>
-            <label htmlFor="purchase_date" className="label">
-              Purchase Date{" "}
-              {requiresNewTitleFields ? <span className="text-red-500">*</span> : <span className="text-slate-400">(optional)</span>}
-            </label>
-            <input
-              id="purchase_date"
-              name="purchase_date"
-              type="date"
-              className={inputClass("purchase_date")}
-              value={values.purchase_date}
-              onChange={(event) => update("purchase_date", event.target.value)}
-            />
-            {fieldError("purchase_date")}
-          </div>
-
-          <div>
-            <label htmlFor="title_number" className="label">
-              Title Number
-            </label>
-            <input
-              id="title_number"
-              name="title_number"
-              className={inputClass("title_number")}
-              value={values.title_number}
-              onChange={(event) => update("title_number", event.target.value)}
-              placeholder="Title number"
-            />
-            {fieldError("title_number")}
-          </div>
-
-          <div>
-            <label htmlFor="date_title_received" className="label">
-              Date Title Received
-            </label>
-            <input
-              id="date_title_received"
-              name="date_title_received"
-              type="date"
-              className={inputClass("date_title_received")}
-              value={values.date_title_received}
-              onChange={(event) => update("date_title_received", event.target.value)}
-            />
-            {fieldError("date_title_received")}
-          </div>
-
-          <div>
-            <label htmlFor="date_submitted" className="label">
-              Date Submitted to BMV
-            </label>
-            <input
-              id="date_submitted"
-              name="date_submitted"
-              type="date"
-              className={inputClass("date_submitted")}
-              value={values.date_submitted}
-              onChange={(event) => update("date_submitted", event.target.value)}
-            />
-            {fieldError("date_submitted")}
-          </div>
-
-          <div>
-            <label htmlFor="date_issued" className="label">
-              Date Title Issued
-            </label>
-            <input
-              id="date_issued"
-              name="date_issued"
-              type="date"
-              className={inputClass("date_issued")}
-              value={values.date_issued}
-              onChange={(event) => update("date_issued", event.target.value)}
-            />
-            {fieldError("date_issued")}
-          </div>
-
+        <div>
+          <label htmlFor="make" className="label">Make</label>
+          <input
+            id="make"
+            className={`input ${fieldErrors.make ? "input-error" : ""}`}
+            value={make}
+            onChange={(event) => setMake(event.target.value)}
+            required
+          />
+          {fieldErrors.make ? <p className="field-error">{fieldErrors.make}</p> : null}
+        </div>
+        <div>
+          <label htmlFor="model" className="label">Model</label>
+          <input
+            id="model"
+            className={`input ${fieldErrors.model ? "input-error" : ""}`}
+            value={model}
+            onChange={(event) => setModel(event.target.value)}
+            required
+          />
+          {fieldErrors.model ? <p className="field-error">{fieldErrors.model}</p> : null}
+        </div>
+        <div>
+          <label htmlFor="trim" className="label">Trim</label>
+          <input id="trim" className="input" value={trim} onChange={(event) => setTrim(event.target.value)} />
+        </div>
+        <div>
+          <label htmlFor="body_style" className="label">Body style</label>
+          <input
+            id="body_style"
+            className="input"
+            value={bodyStyle}
+            onChange={(event) => setBodyStyle(event.target.value)}
+          />
+        </div>
+        <div>
+          <label htmlFor="exterior_color" className="label">Exterior color</label>
+          <input
+            id="exterior_color"
+            className="input"
+            value={exteriorColor}
+            onChange={(event) => setExteriorColor(event.target.value)}
+          />
+        </div>
+        <div>
+          <label htmlFor="deal_number" className="label">Deal number (optional)</label>
+          <input
+            id="deal_number"
+            className="input"
+            value={dealNumber}
+            onChange={(event) => setDealNumber(event.target.value)}
+          />
+        </div>
+        <div className="sm:col-span-2">
+          <label htmlFor="customer" className="label">Customer (optional)</label>
+          <CustomerPicker
+            value={customerId}
+            initialLabel={customerLabel}
+            onChange={(customer) => {
+              setCustomerId(customer?.id ?? "");
+              setCustomerLabel(customer?.name ?? "");
+            }}
+          />
+          {fieldErrors.customer_id ? <p className="field-error">{fieldErrors.customer_id}</p> : null}
+        </div>
+        <div>
+          <label htmlFor="dealership_location" className="label">Dealership location</label>
+          <input
+            id="dealership_location"
+            className={`input ${fieldErrors.dealership_location ? "input-error" : ""}`}
+            list="dealership-locations"
+            value={dealershipLocation}
+            onChange={(event) => setDealershipLocation(event.target.value)}
+            required
+          />
+          <datalist id="dealership-locations">
+            {DEALERSHIP_LOCATIONS.map((location) => (
+              <option key={location} value={location} />
+            ))}
+          </datalist>
+          {fieldErrors.dealership_location ? <p className="field-error">{fieldErrors.dealership_location}</p> : null}
+        </div>
+        <div>
+          <label htmlFor="vehicle_location" className="label">Vehicle location</label>
+          <input
+            id="vehicle_location"
+            className={`input ${fieldErrors.vehicle_location ? "input-error" : ""}`}
+            list="vehicle-locations"
+            value={vehicleLocation}
+            onChange={(event) => setVehicleLocation(event.target.value)}
+            required
+          />
+          <datalist id="vehicle-locations">
+            {SUGGESTED_LOCATIONS.map((location) => (
+              <option key={location} value={location} />
+            ))}
+          </datalist>
+          {fieldErrors.vehicle_location ? <p className="field-error">{fieldErrors.vehicle_location}</p> : null}
+        </div>
+        <div>
+          <label htmlFor="status" className="label">Vehicle status</label>
+          <select id="status" className="input" value={status} onChange={(event) => setStatus(event.target.value)}>
+            {VEHICLE_STATUSES.items.map((item) => (
+              <option key={item.value} value={item.value}>
+                {item.label}
+              </option>
+            ))}
+          </select>
         </div>
       </div>
 
-      <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
-        <button
-          type="button"
-          className="btn-secondary"
-          onClick={() => router.push(mode === "edit" && vehicleId ? `/vehicles/${vehicleId}` : "/vehicles")}
-          disabled={saving}
-        >
-          Cancel
-        </button>
-        <button
-          type="submit"
-          className="btn-primary"
-          disabled={saving || (Boolean(duplicate) && (!duplicate?.canOverride || !confirmDuplicate))}
-        >
-          {saving ? "Saving…" : mode === "create" ? "Save Title Record" : "Save Changes"}
+      <div>
+        <label htmlFor="notes" className="label">Notes</label>
+        <textarea
+          id="notes"
+          className="input min-h-[90px]"
+          value={notes}
+          onChange={(event) => setNotes(event.target.value)}
+          placeholder="Anything else about this vehicle"
+        />
+      </div>
+
+      <div className="flex flex-wrap gap-3">
+        <button type="submit" className="btn-primary" disabled={saving}>
+          {saving ? "Saving…" : mode === "create" ? "Save Vehicle" : "Save Changes"}
         </button>
       </div>
     </form>

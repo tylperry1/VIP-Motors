@@ -1,0 +1,43 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { UsersManager } from "@/components/UsersManager";
+import { requirePageAdmin } from "@/lib/auth";
+import { query } from "@/lib/db";
+import { isMasterAdminRole } from "@/lib/roles";
+import type { ManagedUser } from "@/lib/users";
+
+export const dynamic = "force-dynamic";
+export const metadata: Metadata = { title: "Administration" };
+
+export default async function AdministrationPage() {
+  const currentUser = await requirePageAdmin();
+  const users = await query<ManagedUser>(
+    "SELECT id, name, email, role, is_active, created_at FROM users ORDER BY created_at ASC",
+  );
+  const master = isMasterAdminRole(currentUser.role);
+
+  return (
+    <div className="mx-auto max-w-6xl">
+      <h1 className="text-2xl font-bold tracking-tight text-slate-900">Administration</h1>
+      <p className="mt-1 text-sm text-slate-500">Manage user accounts, password reset links and security policy.</p>
+
+      {master ? (
+        <div className="card mt-5 flex flex-wrap items-center justify-between gap-3 p-4">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-900">Security policy and audit trail</h2>
+            <p className="text-xs text-slate-500">Two-factor enforcement, enrolment status and recent security events.</p>
+          </div>
+          <Link href="/admin/security" className="btn-secondary">
+            Security &amp; 2FA
+          </Link>
+        </div>
+      ) : null}
+
+      <UsersManager
+        users={users.map((user) => ({ ...user, created_at: new Date(user.created_at).toISOString() }))}
+        currentUserId={currentUser.id}
+        actorRole={currentUser.role}
+      />
+    </div>
+  );
+}

@@ -9,7 +9,7 @@ export default function ForgotPasswordPage() {
     <AuthShell>
       <h1 className="text-[28px] font-bold tracking-tight text-slate-900">Forgot your password?</h1>
       <p className="mt-2 text-sm leading-relaxed text-slate-600">
-        Accounts are managed by VIP Motors administrators. Ask an administrator to open the Users screen and generate a
+        Accounts are managed by VIP Motors administrators. Ask an administrator to open Administration and generate a
         password reset link for you.
       </p>
       <p className="mt-3 text-sm leading-relaxed text-slate-600">

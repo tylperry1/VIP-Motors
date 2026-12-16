@@ -42,3 +42,39 @@ export function fileKind(mimeType: string): "PDF" | "JPG" | "PNG" | "HEIC" | "FI
 export function vehicleTitle(vehicle: { year: number | string; make: string; model: string }): string {
   return `${vehicle.year} ${vehicle.make} ${vehicle.model}`.trim();
 }
+
+export function formatHours(hours: number | string | null | undefined): string {
+  const value = Number(hours ?? 0);
+  if (!Number.isFinite(value)) return "0.00";
+  return value.toFixed(2);
+}
+
+export function formatMoney(value: number | string | null | undefined): string {
+  const number = Number(value ?? 0);
+  if (!Number.isFinite(number)) return "$0.00";
+  return number.toLocaleString("en-US", { style: "currency", currency: "USD" });
+}
+
+export function formatTime(value: string | Date | null | undefined): string {
+  if (!value) return "—";
+  const date = typeof value === "string" ? new Date(value) : value;
+  if (Number.isNaN(date.getTime())) return "—";
+  return date.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+}
+
+export function todayIso(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+export function toLocalDateInput(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+export function toLocalDateTimeInput(value: string | Date | null | undefined): string {
+  if (!value) return "";
+  const date = typeof value === "string" ? new Date(value) : value;
+  if (Number.isNaN(date.getTime())) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}

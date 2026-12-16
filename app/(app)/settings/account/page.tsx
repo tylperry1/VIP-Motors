@@ -1,0 +1,62 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { AlertIcon, UserIcon } from "@/components/Icons";
+import { requirePageUser } from "@/lib/auth";
+import { roleLabel } from "@/lib/roles";
+
+export const dynamic = "force-dynamic";
+export const metadata: Metadata = { title: "Account Settings" };
+
+export default async function AccountSettingsPage() {
+  const user = await requirePageUser();
+
+  return (
+    <div className="mx-auto max-w-3xl">
+      <h1 className="text-2xl font-bold tracking-tight text-slate-900">Account Settings</h1>
+      <p className="mt-1 text-sm text-slate-500">Your account and sign-in security.</p>
+
+      <section className="card mt-6 p-5">
+        <h2 className="flex items-center gap-2 text-base font-semibold text-slate-900">
+          <UserIcon className="h-4 w-4 text-slate-400" /> Profile
+        </h2>
+        <dl className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <div>
+            <dt className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Name</dt>
+            <dd className="mt-1 text-sm text-slate-800">{user.name}</dd>
+          </div>
+          <div>
+            <dt className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Email</dt>
+            <dd className="mt-1 text-sm text-slate-800">{user.email}</dd>
+          </div>
+          <div>
+            <dt className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Role</dt>
+            <dd className="mt-1 text-sm text-slate-800">{roleLabel(user.role)}</dd>
+          </div>
+        </dl>
+      </section>
+
+      <section className="card mt-5 p-5">
+        <h2 className="flex items-center gap-2 text-base font-semibold text-slate-900">
+          <AlertIcon className="h-4 w-4 text-slate-400" /> Security &amp; two-factor authentication
+        </h2>
+        <p className="mt-2 text-sm text-slate-600">
+          Set up an authenticator app, manage recovery codes and review your two-factor status.
+        </p>
+        <Link href="/account/security" className="btn-primary mt-4">
+          Open Security &amp; 2FA
+        </Link>
+      </section>
+
+      <section className="card mt-5 p-5">
+        <h2 className="text-base font-semibold text-slate-900">Password</h2>
+        <p className="mt-2 text-sm text-slate-600">
+          Passwords are managed by VIP Motors administrators. Ask an administrator to create a single-use reset link
+          from Administration → Users, or use{" "}
+          <Link href="/forgot-password" className="font-semibold text-brand-700 hover:text-brand-600">
+            Forgot your password?
+          </Link>
+        </p>
+      </section>
+    </div>
+  );
+}

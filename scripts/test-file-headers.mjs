@@ -72,10 +72,7 @@ async function main() {
     assert.match(headers["Content-Security-Policy"], /object-src 'none'/);
     assert.doesNotMatch(headers["Content-Security-Policy"], /\bsandbox\b/);
 
-    for (const route of [
-      "app/api/documents/[id]/file/route.ts",
-      "app/api/resources/[id]/file/route.ts",
-    ]) {
+    for (const route of ["app/api/attachments/[id]/file/route.ts"]) {
       const source = readFileSync(path.join(projectRoot, route), "utf8");
       assert.match(source, /fileRouteHeaders\(/, `${route} must use the shared file headers`);
     }
