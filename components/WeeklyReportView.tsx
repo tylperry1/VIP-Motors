@@ -6,7 +6,7 @@ import { ReceiptLinks } from "./ReceiptPreviewList";
 import { WeeklyTimesheetEditor } from "./WeeklyTimesheetEditor";
 import { TITLE_STATUSES, TITLE_TRANSACTION_TYPES, stateLabel } from "@/lib/constants";
 import { bmvLocationLabel, bmvSnapshotToLocation } from "@/lib/bmv-location-format";
-import { formatDate, formatHours, formatMoney } from "@/lib/format";
+import { formatDate, formatHours, formatMoney, formatTime } from "@/lib/format";
 import type { WeeklyReportData } from "@/lib/weekly-summary";
 import { expirationTypeLabel, formatDaysRemaining, type DeadlinePriority } from "@/lib/title-deadline-calc";
 
@@ -321,6 +321,90 @@ export function WeeklyReportView({
             </tbody>
           </table>
         </div>
+      </section>
+
+      <section className="card p-4 sm:p-5" aria-label="Weekly hours by dealership location">
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900">Hours by Dealership Location</h2>
+            <p className="mt-1 text-xs text-slate-500">
+              Counted hours grouped by the dealership location saved on each shift. Each completed shift counts once,
+              so the location totals always add up to the weekly total.
+            </p>
+          </div>
+          <span className="text-xs text-slate-500">
+            All locations total: <strong className="font-semibold text-slate-800">{formatHours(report.timesheet.total_hours)}</strong>
+          </span>
+        </div>
+        {(() => {
+          const byLocation =
+            report.timesheet.by_location ??
+            (() => {
+              const map = new Map<string, { location_id: string | null; location_name: string; hours: number; shifts: number; entries: typeof report.timesheet.entries }>();
+              for (const entry of report.timesheet.entries) {
+                const key = entry.location_id ?? "unassigned";
+                const found = map.get(key);
+                if (found) {
+                  found.entries.push(entry);
+                  if (entry.counted) {
+                    found.hours += entry.hours ?? 0;
+                    found.shifts += 1;
+                  }
+                } else {
+                  map.set(key, {
+                    location_id: entry.location_id ?? null,
+                    location_name: entry.location_name || "Unassigned",
+                    hours: entry.counted ? entry.hours ?? 0 : 0,
+                    shifts: entry.counted ? 1 : 0,
+                    entries: [entry],
+                  });
+                }
+              }
+              return Array.from(map.values()).sort((a, b) => a.location_name.localeCompare(b.location_name));
+            })();
+          if (byLocation.length === 0) {
+            return (
+              <p className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm text-slate-500">
+                No time entries recorded for this week.
+              </p>
+            );
+          }
+          return (
+            <div className="mt-4 space-y-3">
+              {byLocation.map((group) => (
+                <article key={group.location_id ?? "unassigned"} className="rounded-xl border border-slate-200 bg-white p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-sm font-bold text-slate-900">{group.location_name}</h3>
+                    <p className="text-sm font-semibold text-slate-800">
+                      {formatHours(group.hours)} hrs · {group.shifts} shift{group.shifts === 1 ? "" : "s"}
+                    </p>
+                  </div>
+                  <ul className="mt-2 divide-y divide-slate-100">
+                    {group.entries.map((entry) => (
+                      <li key={entry.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+                        <span className="text-slate-700">
+                          {formatDate(entry.work_date)} · {formatTime(entry.clock_in)} –{" "}
+                          {entry.clock_out ? formatTime(entry.clock_out) : "open"}
+                        </span>
+                        <span className="text-xs font-semibold text-slate-600">
+                          {entry.is_duplicate
+                            ? "Duplicate — not counted"
+                            : entry.is_incomplete
+                              ? "Incomplete — not counted"
+                              : `${formatHours(entry.hours ?? 0)} hrs`}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </article>
+              ))}
+              <div className="flex items-center justify-between gap-3 rounded-lg border border-slate-300 bg-slate-50 px-4 py-3 text-sm font-semibold text-slate-900">
+                <span>Total hours across all locations</span>
+                <span>{formatHours(report.timesheet.total_hours)} hrs</span>
+              </div>
+            </div>
+          );
+        })()}
       </section>
 
       <section className="card p-4 sm:p-5" aria-label="Weekly timesheet report">

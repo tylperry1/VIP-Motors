@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { AlertIcon, ReceiptIcon, XIcon } from "./Icons";
 import { DEADLINE_PAYMENT_STATUSES, PAYMENT_METHODS } from "@/lib/constants";
-import { formatMoney } from "@/lib/format";
+import { formatMoney, todayIso } from "@/lib/format";
 
 export function DeadlinePaymentForm({
   transferId,
@@ -28,7 +28,7 @@ export function DeadlinePaymentForm({
   const [status, setStatus] = useState(paymentStatus || "not_due");
   const [due, setDue] = useState(String(Number(amountDue ?? 0)));
   const [received, setReceived] = useState(String(Number(amountReceived ?? 0)));
-  const [receivedDate, setReceivedDate] = useState(dateReceived ?? "");
+  const [receivedDate, setReceivedDate] = useState(dateReceived ?? todayIso());
   const [method, setMethod] = useState(paymentMethod ?? "");
   const [notes, setNotes] = useState(paymentNotes ?? "");
   const [saving, setSaving] = useState(false);
@@ -41,7 +41,7 @@ export function DeadlinePaymentForm({
     setStatus(paymentStatus || "not_due");
     setDue(String(Number(amountDue ?? 0)));
     setReceived(String(Number(amountReceived ?? 0)));
-    setReceivedDate(dateReceived ?? "");
+    setReceivedDate(dateReceived ?? todayIso());
     setMethod(paymentMethod ?? "");
     setNotes(paymentNotes ?? "");
     setError(null);

@@ -155,6 +155,17 @@ export type WeeklyEarningsEntryLine = {
   rate_id: string | null;
   hourly_wage: number | null;
   earnings: number;
+  location_id?: string | null;
+  location_name?: string | null;
+};
+
+export type WeeklyEarningsLocation = {
+  location_id: string | null;
+  location_name: string;
+  hours: number;
+  hourly_wage: number;
+  has_multiple_rates: boolean;
+  hourly_earnings: number;
 };
 
 export type WeeklyEarningsData = {
@@ -176,6 +187,7 @@ export type WeeklyEarningsData = {
   titles: WeeklyEarningsTitle[];
   excluded_titles: WeeklyEarningsExcludedTitle[];
   hourly_entries: WeeklyEarningsEntryLine[];
+  location_breakdown: WeeklyEarningsLocation[];
   payments: PaymentItem[];
   warnings: string[];
 };
@@ -739,6 +751,8 @@ type LoadedEntry = {
   work_date: string;
   hours: number;
   rate: CompensationRate | null;
+  location_id: string | null;
+  location_name: string;
 };
 
 type LoadedTitle = {
@@ -778,10 +792,15 @@ async function loadUserEntries(
     clock_out: unknown;
     break_minutes: number | string;
     work_date: string;
+    location_id: string | null;
+    location_name: string | null;
   }>(
     `SELECT e.id, e.clock_in, e.clock_out, e.break_minutes,
-            (e.clock_in AT TIME ZONE '${TZ}')::date::text AS work_date
+            (e.clock_in AT TIME ZONE '${TZ}')::date::text AS work_date,
+            e.location_id,
+            COALESCE(e.location_name_snapshot, l.name) AS location_name
        FROM time_entries e
+       LEFT JOIN locations l ON l.id = e.location_id
       WHERE e.user_id = $1
         AND e.deleted_at IS NULL
         AND e.clock_out IS NOT NULL
@@ -806,6 +825,8 @@ async function loadUserEntries(
       work_date: row.work_date,
       hours,
       rate: rateForDate(rates, row.work_date),
+      location_id: row.location_id,
+      location_name: row.location_name || "Unassigned",
     });
   }
   return result;
@@ -1609,7 +1630,56 @@ function buildWeeklyEarnings(input: WeeklyBuildInput): WeeklyEarningsData {
     rate_id: entry.rate?.id ?? null,
     hourly_wage: entry.rate?.hourly_wage ?? null,
     earnings: entry.rate ? round2(entry.hours * entry.rate.hourly_wage) : 0,
+    location_id: entry.location_id,
+    location_name: entry.location_name,
   }));
+
+  // Hours and hourly earnings by dealership location. The employee's rate is
+  // based on the work date only; working at another location never changes it.
+  const locationMap = new Map<
+    string,
+    { location_id: string | null; location_name: string; hours: number; cents: number; rateIds: Set<string>; rates: Array<number | null> }
+  >();
+  for (const entry of entries) {
+    const key = entry.location_id ?? "unassigned";
+    let group = locationMap.get(key);
+    if (!group) {
+      group = {
+        location_id: entry.location_id,
+        location_name: entry.location_name || "Unassigned",
+        hours: 0,
+        cents: 0,
+        rateIds: new Set<string>(),
+        rates: [],
+      };
+      locationMap.set(key, group);
+    }
+    group.hours = round2(group.hours + entry.hours);
+    const wage = entry.rate ? entry.rate.hourly_wage : 0;
+    group.cents += toCents(entry.hours * wage);
+    if (entry.rate) group.rateIds.add(entry.rate.id);
+    group.rates.push(entry.rate ? entry.rate.hourly_wage : null);
+  }
+  const locationBreakdown: WeeklyEarningsLocation[] = Array.from(locationMap.values())
+    .map((group) => {
+      const hourlyEarnings = centsToMoney(group.cents);
+      const distinctWages = Array.from(new Set(group.rates));
+      const hasMultiple = group.rateIds.size > 1 || group.rates.some((wage) => wage === null);
+      const hourlyWage = hasMultiple
+        ? group.hours > 0
+          ? round2(hourlyEarnings / group.hours)
+          : 0
+        : distinctWages[0] ?? 0;
+      return {
+        location_id: group.location_id,
+        location_name: group.location_name,
+        hours: group.hours,
+        hourly_wage: hourlyWage,
+        has_multiple_rates: hasMultiple,
+        hourly_earnings: hourlyEarnings,
+      } satisfies WeeklyEarningsLocation;
+    })
+    .sort((a, b) => a.location_name.localeCompare(b.location_name));
 
   return {
     week_start: input.weekStart,
@@ -1630,6 +1700,7 @@ function buildWeeklyEarnings(input: WeeklyBuildInput): WeeklyEarningsData {
     titles,
     excluded_titles: input.excludedTitles ?? [],
     hourly_entries: hourlyEntries,
+    location_breakdown: locationBreakdown,
     payments,
     warnings,
   };

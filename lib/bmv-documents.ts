@@ -1300,7 +1300,8 @@ export async function createBmvWorkflow(
       }
     }
 
-    const startDate = values.start_date || businessDateIso();
+    // The workflow start date is a system date captured when the workflow starts.
+    const startDate = businessDateIso();
     const vin = vehicle?.vin ?? values.vin ?? null;
     const inserted = await client.query<{ id: string; workflow_number: string }>(
       `INSERT INTO bmv_workflows
@@ -1917,8 +1918,14 @@ export async function updateBmvWorkflow(
       }
     }
 
+    const dateOnlyValue = (value: unknown): string | null => {
+      if (!value) return null;
+      if (value instanceof Date) return value.toISOString().slice(0, 10);
+      return String(value).slice(0, 10);
+    };
+    const previousSubmissionDate = dateOnlyValue(workflow.submission_date);
     const nextSubmissionDate =
-      "submission_date" in values ? values.submission_date ?? null : workflow.submission_date;
+      "submission_date" in values ? values.submission_date ?? null : previousSubmissionDate;
     const nextReceiptNumber =
       "receipt_number" in values ? values.receipt_number ?? null : workflow.receipt_number;
     const nextTrackingNumber =
@@ -1951,8 +1958,17 @@ export async function updateBmvWorkflow(
       }
     }
 
-    const effectiveSubmissionDate =
-      nextSubmissionDate ?? (nextStatus === "submitted" && workflow.status !== "submitted" ? businessDateIso() : null);
+    // Entering Submitted or Completed records the current submission date. An explicit
+    // API date is kept for historical entries. Moving backward never erases timestamps
+    // or dates; the full sequence stays in the workflow activity history.
+    const enteringSubmissionStage =
+      ["submitted", "completed"].includes(nextStatus) && !["submitted", "completed"].includes(workflow.status);
+    let effectiveSubmissionDate = nextSubmissionDate;
+    if ("submission_date" in values) {
+      effectiveSubmissionDate = dateOnlyValue(values.submission_date);
+    } else if (enteringSubmissionStage) {
+      effectiveSubmissionDate = businessDateIso();
+    }
 
     await client.query(
       `UPDATE bmv_workflows
@@ -1969,7 +1985,7 @@ export async function updateBmvWorkflow(
               END,
               completed_at = CASE
                 WHEN $2 = 'completed' THEN COALESCE(completed_at, now())
-                ELSE NULL
+                ELSE completed_at
               END
         WHERE id = $1`,
       [
@@ -1987,7 +2003,7 @@ export async function updateBmvWorkflow(
     const statusChanged = nextStatus !== workflow.status;
     const submissionChanged =
       nextBmvLocationId !== workflow.bmv_location_id ||
-      effectiveSubmissionDate !== workflow.submission_date ||
+      effectiveSubmissionDate !== previousSubmissionDate ||
       nextReceiptNumber !== workflow.receipt_number ||
       nextTrackingNumber !== workflow.tracking_number ||
       nextReturnDate !== workflow.return_date ||
@@ -2000,12 +2016,29 @@ export async function updateBmvWorkflow(
           : nextStatus === "submitted"
             ? "workflow.submitted"
             : "workflow.status_changed";
+      const dateParts: string[] = [];
+      if (effectiveSubmissionDate !== previousSubmissionDate) {
+        dateParts.push(
+          effectiveSubmissionDate
+            ? `Submission date set to ${effectiveSubmissionDate}${previousSubmissionDate ? ` (was ${previousSubmissionDate})` : ""}.`
+            : `Submission date cleared (was ${previousSubmissionDate ?? "blank"}).`,
+        );
+      }
       await logBmvActivity(client, {
         workflowId: id,
         actorId: actor.id,
         activityType,
-        description: `Status changed from ${BMV_WORKFLOW_STATUSES.label(workflow.status)} to ${BMV_WORKFLOW_STATUSES.label(nextStatus)}.`,
-        metadata: { previousStatus: workflow.status, status: nextStatus },
+        description: `Status changed from ${BMV_WORKFLOW_STATUSES.label(workflow.status)} to ${BMV_WORKFLOW_STATUSES.label(nextStatus)}.${
+          dateParts.length ? ` ${dateParts.join(" ")}` : ""
+        }`,
+        metadata: {
+          previousStatus: workflow.status,
+          status: nextStatus,
+          previousSubmissionDate,
+          submissionDate: effectiveSubmissionDate,
+          changedBy: actor.id,
+          changedAt: new Date().toISOString(),
+        },
       });
     }
     if (submissionChanged) {
@@ -2016,10 +2049,13 @@ export async function updateBmvWorkflow(
         description: "BMV submission information updated.",
         metadata: {
           bmvLocationId: nextBmvLocationId,
+          previousSubmissionDate,
           submissionDate: effectiveSubmissionDate,
           receiptNumber: nextReceiptNumber,
           trackingNumber: nextTrackingNumber,
           returnDate: nextReturnDate,
+          changedBy: actor.id,
+          changedAt: new Date().toISOString(),
         },
       });
     }

@@ -39,7 +39,6 @@ export function BmvWorkflowDetail({
 
   const [statusValue, setStatusValue] = useState(initialDetail.workflow.status);
   const [bmvLocationId, setBmvLocationId] = useState(initialDetail.workflow.bmv_location_id ?? "");
-  const [submissionDate, setSubmissionDate] = useState(initialDetail.workflow.submission_date ?? "");
   const [receiptNumber, setReceiptNumber] = useState(initialDetail.workflow.receipt_number ?? "");
   const [trackingNumber, setTrackingNumber] = useState(initialDetail.workflow.tracking_number ?? "");
   const [returnDate, setReturnDate] = useState(initialDetail.workflow.return_date ?? "");
@@ -60,7 +59,6 @@ export function BmvWorkflowDetail({
 
   useEffect(() => {
     setBmvLocationId(detail.workflow.bmv_location_id ?? "");
-    setSubmissionDate(detail.workflow.submission_date ?? "");
     setReceiptNumber(detail.workflow.receipt_number ?? "");
     setTrackingNumber(detail.workflow.tracking_number ?? "");
     setReturnDate(detail.workflow.return_date ?? "");
@@ -68,7 +66,6 @@ export function BmvWorkflowDetail({
   }, [
     detail.workflow.id,
     detail.workflow.bmv_location_id,
-    detail.workflow.submission_date,
     detail.workflow.receipt_number,
     detail.workflow.tracking_number,
     detail.workflow.return_date,
@@ -102,7 +99,6 @@ export function BmvWorkflowDetail({
   function submissionPayload() {
     return {
       bmv_location_id: bmvLocationId || null,
-      submission_date: submissionDate || null,
       receipt_number: receiptNumber || null,
       tracking_number: trackingNumber || null,
       return_date: returnDate || null,
@@ -436,6 +432,8 @@ export function BmvWorkflowDetail({
           <Field label="Dealership location">{workflow.dealership_location || "—"}</Field>
           <Field label="Assigned employee">{workflow.assigned_user_name || "Unassigned"}</Field>
           <Field label="Date started">{formatDate(workflow.start_date)}</Field>
+          <Field label="Submitted">{workflow.submitted_at ? formatDateTime(workflow.submitted_at) : "—"}</Field>
+          <Field label="Completed">{workflow.completed_at ? formatDateTime(workflow.completed_at) : "—"}</Field>
           <Field label="Current status">
             <Badge tone={BMV_WORKFLOW_STATUSES.tone(workflow.status)}>
               {BMV_WORKFLOW_STATUSES.label(workflow.status)}
@@ -574,17 +572,11 @@ export function BmvWorkflowDetail({
             />
           </div>
           <div>
-            <label htmlFor="bmv-submission-date" className="label">
-              Submission date
-            </label>
-            <input
-              id="bmv-submission-date"
-              type="date"
-              className="input"
-              value={submissionDate}
-              onChange={(event) => setSubmissionDate(event.target.value)}
-              disabled={!canEdit}
-            />
+            <span className="label">Submission date</span>
+            <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-slate-700">
+              {workflow.submission_date ? formatDate(workflow.submission_date) : "Recorded automatically when the status becomes Submitted or Completed"}
+            </p>
+            <p className="mt-1 text-xs text-slate-500">Each status change and date is kept in the activity history.</p>
           </div>
           <div>
             <label htmlFor="bmv-receipt-number" className="label">
@@ -612,7 +604,7 @@ export function BmvWorkflowDetail({
           </div>
           <div>
             <label htmlFor="bmv-return-date" className="label">
-              Return date
+              BMV return date (optional)
             </label>
             <input
               id="bmv-return-date"
@@ -622,6 +614,7 @@ export function BmvWorkflowDetail({
               onChange={(event) => setReturnDate(event.target.value)}
               disabled={!canEdit}
             />
+            <p className="mt-1 text-xs text-slate-500">Date documents were returned or received from the BMV.</p>
           </div>
           <div className="sm:col-span-2">
             <label htmlFor="bmv-final-notes" className="label">

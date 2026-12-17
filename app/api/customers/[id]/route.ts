@@ -36,6 +36,8 @@ export async function PATCH(request: Request, { params }: Params) {
     const duplicates = await findDuplicateCustomers({
       phone: result.values.phone,
       email: result.values.email,
+      first_name: result.values.first_name,
+      last_name: result.values.last_name,
       excludeId: id,
     });
     const confirmed = body.confirmDuplicate === true || body.confirmDuplicate === "true";

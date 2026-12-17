@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useMemo, useState } from "react";
 import { AlertIcon, PencilIcon, PlusIcon, SearchIcon, XIcon } from "./Icons";
 import { BulkActionBar, BulkSelectCell, BulkSelectCheckbox, BulkSelectHeader, BulkSelectionProvider } from "./BulkSelection";
@@ -16,6 +17,20 @@ type DealerDraft = {
   state: string;
   zip: string;
   notes: string;
+  license_number: string;
+  license_state: string;
+  license_expiration: string;
+};
+
+type DealerDuplicate = {
+  contact_id: string;
+  contact_number: string;
+  name: string;
+  phone: string | null;
+  email: string | null;
+  roles: string[];
+  dealer_profile_id: string | null;
+  reasons: string[];
 };
 
 const EMPTY: DealerDraft = {
@@ -28,6 +43,9 @@ const EMPTY: DealerDraft = {
   state: "",
   zip: "",
   notes: "",
+  license_number: "",
+  license_state: "",
+  license_expiration: "",
 };
 
 function draftFrom(dealer: Dealer): DealerDraft {
@@ -41,6 +59,9 @@ function draftFrom(dealer: Dealer): DealerDraft {
     state: dealer.state ?? "",
     zip: dealer.zip ?? "",
     notes: dealer.notes ?? "",
+    license_number: dealer.license_number ?? "",
+    license_state: dealer.license_state ?? "",
+    license_expiration: dealer.license_expiration ?? "",
   };
 }
 
@@ -61,6 +82,7 @@ export function DealersManager({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [duplicates, setDuplicates] = useState<DealerDuplicate[]>([]);
 
   const filtered = useMemo(() => {
     const term = search.trim().toLowerCase();
@@ -77,6 +99,7 @@ export function DealersManager({
     setDraft(EMPTY);
     setError(null);
     setFieldErrors({});
+    setDuplicates([]);
     setOpen(true);
   }
 
@@ -85,26 +108,35 @@ export function DealersManager({
     setDraft(draftFrom(dealer));
     setError(null);
     setFieldErrors({});
+    setDuplicates([]);
     setOpen(true);
   }
 
-  async function save(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function save(confirmDuplicate = false, existingContactId?: string) {
     setSaving(true);
     setError(null);
     setFieldErrors({});
     try {
       const url = editingId ? `/api/dealers/${editingId}` : "/api/dealers";
+      const payload = existingContactId
+        ? { existing_contact_id: existingContactId }
+        : { ...draft, confirmDuplicate };
       const response = await fetch(url, {
         method: editingId ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(draft),
+        body: JSON.stringify(payload),
       });
       const data = (await response.json().catch(() => ({}))) as {
         dealer?: Dealer;
+        duplicates?: DealerDuplicate[];
         error?: string;
         fields?: Record<string, string>;
       };
+      if (response.status === 409) {
+        setDuplicates(data.duplicates ?? []);
+        setError(data.error ?? "A possible matching contact already exists.");
+        return;
+      }
       if (!response.ok || !data.dealer) {
         setError(data.error ?? "Unable to save the dealer.");
         setFieldErrors(data.fields ?? {});
@@ -115,6 +147,7 @@ export function DealersManager({
         const exists = current.some((item) => item.id === saved.id);
         return exists ? current.map((item) => (item.id === saved.id ? { ...item, ...saved } : item)) : [...current, saved];
       });
+      setDuplicates([]);
       setOpen(false);
     } catch {
       setError("Network error. Please try again.");
@@ -169,7 +202,9 @@ export function DealersManager({
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex min-w-0 items-start gap-1">
                       <BulkSelectCheckbox id={dealer.id} label={dealer.name} />
-                      <p className="min-w-0 break-words text-base font-bold text-slate-900">{dealer.name}</p>
+                      <Link href={`/dealers/${dealer.id}`} className="min-w-0 break-words text-base font-bold text-slate-900 hover:text-brand-700">
+                        {dealer.name}
+                      </Link>
                     </div>
                     <button
                       type="button"
@@ -233,7 +268,11 @@ export function DealersManager({
                 filtered.map((dealer) => (
                   <tr key={dealer.id} className="hover:bg-slate-50/70">
                     <BulkSelectCell id={dealer.id} label={dealer.name} />
-                    <td className="px-4 py-3 font-medium text-slate-900">{dealer.name}</td>
+                    <td className="px-4 py-3 font-medium text-slate-900">
+                      <Link href={`/dealers/${dealer.id}`} className="hover:text-brand-700">
+                        {dealer.name}
+                      </Link>
+                    </td>
                     <td className="px-4 py-3 text-slate-600">{dealer.contact_name || "—"}</td>
                     <td className="px-4 py-3 text-slate-600">{dealer.phone || "—"}</td>
                     <td className="px-4 py-3 text-slate-600">{dealer.email || "—"}</td>
@@ -288,7 +327,33 @@ export function DealersManager({
               </div>
             ) : null}
 
-            <form onSubmit={save} className="mt-4 space-y-4" noValidate>
+            {duplicates.length > 0 ? (
+              <div role="alert" className="mt-4 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2.5 text-sm text-amber-900">
+                <p className="font-semibold">Possible existing contact — use it instead of creating a duplicate:</p>
+                <ul className="mt-2 space-y-2">
+                  {duplicates.map((match) => (
+                    <li key={match.contact_id} className="rounded border border-amber-200 bg-white/70 px-2.5 py-1.5 text-xs">
+                      <p className="font-semibold">{match.name} ({match.contact_number})</p>
+                      <p className="text-slate-600">
+                        {match.reasons.join(" and ")}
+                        {match.roles.length > 0 ? ` · ${match.roles.join(" / ")}` : ""}
+                      </p>
+                      <p className="text-slate-500">{[match.phone, match.email].filter(Boolean).join(" · ")}</p>
+                      <button
+                        type="button"
+                        className="btn-secondary mt-1.5 min-h-[36px] px-2.5 py-1 text-xs"
+                        disabled={saving}
+                        onClick={() => void save(false, match.contact_id)}
+                      >
+                        {match.dealer_profile_id ? "Use this existing dealer" : "Use this contact and add Dealer role"}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+
+            <form onSubmit={(event) => { event.preventDefault(); void save(false); }} className="mt-4 space-y-4" noValidate>
               <div>
                 <label htmlFor="dealer-form-name" className="label">Dealer business name</label>
                 <input
@@ -376,6 +441,42 @@ export function DealersManager({
                   </div>
                 </div>
               </div>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                <div>
+                  <label htmlFor="dealer-form-license-number" className="label">Dealer license number</label>
+                  <input
+                    id="dealer-form-license-number"
+                    className="input"
+                    value={draft.license_number}
+                    onChange={(event) => setDraft({ ...draft, license_number: event.target.value })}
+                    placeholder="Optional"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="dealer-form-license-state" className="label">License state</label>
+                  <select
+                    id="dealer-form-license-state"
+                    className="input"
+                    value={draft.license_state}
+                    onChange={(event) => setDraft({ ...draft, license_state: event.target.value })}
+                  >
+                    <option value="">—</option>
+                    {US_STATES.map((state) => (
+                      <option key={state.code} value={state.code}>{state.code}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="dealer-form-license-expiration" className="label">License expiration</label>
+                  <input
+                    id="dealer-form-license-expiration"
+                    type="date"
+                    className="input"
+                    value={draft.license_expiration}
+                    onChange={(event) => setDraft({ ...draft, license_expiration: event.target.value })}
+                  />
+                </div>
+              </div>
               <div>
                 <label htmlFor="dealer-form-notes" className="label">Notes</label>
                 <textarea
@@ -389,6 +490,16 @@ export function DealersManager({
                 <button type="button" className="btn-secondary w-full sm:w-auto" onClick={() => setOpen(false)} disabled={saving}>
                   Cancel
                 </button>
+                {duplicates.length > 0 && !editingId ? (
+                  <button
+                    type="button"
+                    className="btn-secondary w-full sm:w-auto"
+                    disabled={saving}
+                    onClick={() => void save(true)}
+                  >
+                    Save anyway
+                  </button>
+                ) : null}
                 <button type="submit" className="btn-primary w-full sm:w-auto" disabled={saving}>
                   {saving ? "Saving…" : "Save Dealer"}
                 </button>

@@ -101,6 +101,7 @@ export function AppShell({
     { href: "/title-deadlines", label: "Customer Title Deadlines", icon: ClockIcon },
     { href: "/customers", label: "CUSTOMERS", icon: UsersIcon },
     { href: "/dealers", label: "Dealers", icon: UsersIcon },
+    { href: "/contacts", label: "All Contacts", icon: UsersIcon },
     { href: "/timesheet", label: "Timesheet", icon: CalendarIcon },
     { href: "/weekly-summary", label: "WEEKLY SUMMARY", icon: CalendarIcon },
     { href: "/earnings", label: "Earnings & Pay", icon: ReceiptIcon },
@@ -136,6 +137,7 @@ export function AppShell({
     { href: "/transfers", label: "Title Transfers", icon: SendIcon },
     { href: "/title-deadlines", label: "Customer Title Deadlines", icon: ClockIcon },
     { href: "/dealers", label: "Dealers", icon: UsersIcon },
+    { href: "/contacts", label: "All Contacts", icon: UsersIcon },
     { href: "/expenses", label: "Expenses", icon: ReceiptIcon },
     { href: "/weekly-summary", label: "Weekly Summary", icon: CalendarIcon },
     { href: "/earnings", label: "Earnings & Pay", icon: ReceiptIcon },
@@ -159,7 +161,7 @@ export function AppShell({
     return pathname === href || pathname.startsWith(`${href}/`);
   }
 
-  const moreActive = ["/bmv-documents", "/transfers", "/title-deadlines", "/dealers", "/expenses", "/weekly-summary", "/earnings", "/settings"].some((prefix) =>
+  const moreActive = ["/bmv-documents", "/transfers", "/title-deadlines", "/dealers", "/contacts", "/expenses", "/weekly-summary", "/earnings", "/settings"].some((prefix) =>
     isActive(prefix),
   );
 

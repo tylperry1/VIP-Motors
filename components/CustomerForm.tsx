@@ -36,7 +36,15 @@ function draftFrom(customer?: Customer | null): CustomerDraft {
   };
 }
 
-function DuplicateNotice({ duplicates }: { duplicates: DuplicateMatch[] }) {
+function DuplicateNotice({
+  duplicates,
+  onUseExisting,
+  busy,
+}: {
+  duplicates: DuplicateMatch[];
+  onUseExisting?: (match: DuplicateMatch) => void;
+  busy?: boolean;
+}) {
   if (duplicates.length === 0) return null;
   return (
     <div
@@ -45,22 +53,38 @@ function DuplicateNotice({ duplicates }: { duplicates: DuplicateMatch[] }) {
     >
       <p className="flex items-start gap-2 font-semibold">
         <AlertIcon className="mt-0.5 h-4 w-4 shrink-0" />
-        Possible duplicate customer
+        Possible existing contact
       </p>
       <p className="mt-1 text-xs text-amber-800">
-        A matching phone number or email already exists on file. Check these records before saving a duplicate:
+        A matching name, business name, phone number or email already exists on file. Use the existing contact instead
+        of creating a duplicate:
       </p>
       <ul className="mt-2 space-y-1">
         {duplicates.map((match) => (
-          <li key={match.id} className="rounded border border-amber-200 bg-white/70 px-2.5 py-1.5 text-xs">
-            <Link href={`/customers/${match.id}`} className="font-semibold text-brand-700 underline">
-              {match.name}
-            </Link>{" "}
+          <li key={match.contact_id ?? match.id} className="rounded border border-amber-200 bg-white/70 px-2.5 py-1.5 text-xs">
+            {match.customer_id ? (
+              <Link href={`/customers/${match.customer_id}`} className="font-semibold text-brand-700 underline">
+                {match.name}
+              </Link>
+            ) : (
+              <span className="font-semibold text-slate-800">{match.name}</span>
+            )}{" "}
             <span className="text-slate-600">
               ({match.customer_number}) · {match.reasons.join(" and ")}
-              {match.archived_at ? " · archived" : ""}
+              {match.roles.length > 0 ? ` · ${match.roles.join(" / ")}` : ""}
+              {match.archived_at ? " · inactive" : ""}
             </span>
             <span className="block text-slate-500">{[match.phone, match.email].filter(Boolean).join(" · ")}</span>
+            {onUseExisting && match.contact_id ? (
+              <button
+                type="button"
+                className="btn-secondary mt-1.5 min-h-[36px] px-2.5 py-1 text-xs"
+                disabled={busy}
+                onClick={() => onUseExisting(match)}
+              >
+                {match.customer_id ? "Use this existing customer" : "Use this contact and add Customer role"}
+              </button>
+            ) : null}
           </li>
         ))}
       </ul>
@@ -93,7 +117,9 @@ export function CustomerForm({
   useEffect(() => {
     const phone = draft.phone.trim();
     const email = draft.email.trim();
-    if (!phone && !email) {
+    const firstName = draft.first_name.trim();
+    const lastName = draft.last_name.trim();
+    if (!phone && !email && !firstName && !lastName) {
       setDuplicates([]);
       return;
     }
@@ -103,6 +129,8 @@ export function CustomerForm({
         const params = new URLSearchParams();
         if (phone) params.set("phone", phone);
         if (email) params.set("email", email);
+        if (firstName) params.set("first_name", firstName);
+        if (lastName) params.set("last_name", lastName);
         if (customer?.id) params.set("excludeId", customer.id);
         const response = await fetch(`/api/customers/check-duplicates?${params.toString()}`, {
           cache: "no-store",
@@ -122,7 +150,7 @@ export function CustomerForm({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [draft.phone, draft.email, customer?.id]);
+  }, [draft.phone, draft.email, draft.first_name, draft.last_name, customer?.id]);
 
   function update<K extends keyof CustomerDraft>(key: K, value: CustomerDraft[K]) {
     setDraft((current) => ({ ...current, [key]: value }));
@@ -134,6 +162,36 @@ export function CustomerForm({
       delete next[key];
       return next;
     });
+  }
+
+  async function useExistingContact(match: DuplicateMatch) {
+    if (!match.contact_id) return;
+    setSaving(true);
+    setError(null);
+    setFieldErrors({});
+    try {
+      const response = await fetch("/api/customers", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ existing_contact_id: match.contact_id }),
+      });
+      const data = (await response.json().catch(() => ({}))) as { customer?: Customer; error?: string };
+      if (!response.ok || !data.customer) {
+        setError(data.error ?? "Unable to use the existing contact.");
+        return;
+      }
+      setSaved(true);
+      if (onSaved) {
+        onSaved(data.customer);
+        return;
+      }
+      router.push(`/customers/${data.customer.id}`);
+      router.refresh();
+    } catch {
+      setError("Network error. Please try again.");
+    } finally {
+      setSaving(false);
+    }
   }
 
   async function save(confirmDuplicate = false) {
@@ -206,7 +264,13 @@ export function CustomerForm({
         </div>
       ) : null}
 
-      {duplicates.length > 0 ? <DuplicateNotice duplicates={duplicates} /> : null}
+      {duplicates.length > 0 ? (
+        <DuplicateNotice
+          duplicates={duplicates}
+          onUseExisting={mode === "create" ? (match) => void useExistingContact(match) : undefined}
+          busy={saving}
+        />
+      ) : null}
       {confirmNeeded ? (
         <div className="grid grid-cols-1 gap-2 min-[420px]:grid-cols-2">
           <button type="button" className="btn-primary w-full" onClick={() => void save(true)} disabled={saving}>

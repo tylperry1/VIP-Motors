@@ -71,10 +71,7 @@ export function TransferForm({
   const [dealNumber, setDealNumber] = useState(transfer?.deal_number ?? "");
   const [currentTitleState, setCurrentTitleState] = useState(transfer?.current_title_state ?? "");
   const [destinationTitleState, setDestinationTitleState] = useState(transfer?.destination_title_state ?? "");
-  const [dateRequested, setDateRequested] = useState(transfer?.date_requested ?? todayIso());
-  const [dateSubmitted, setDateSubmitted] = useState(transfer?.date_submitted ?? "");
   const [bmvReceipt, setBmvReceipt] = useState(transfer?.bmv_receipt ?? "");
-  const [dateCompleted, setDateCompleted] = useState(transfer?.date_completed ?? "");
   const [status, setStatus] = useState(transfer?.status ?? "needs_transfer");
   const [notes, setNotes] = useState(transfer?.notes ?? "");
 
@@ -203,10 +200,7 @@ export function TransferForm({
       deal_number: dealNumber,
       current_title_state: currentTitleState,
       destination_title_state: destinationTitleState,
-      date_requested: dateRequested,
-      date_submitted: dateSubmitted,
       bmv_receipt: bmvReceipt,
-      date_completed: dateCompleted,
       status,
       notes,
       purchase_state: purchaseState,
@@ -630,37 +624,23 @@ export function TransferForm({
             placeholder="Receipt number or reference"
           />
         </div>
-        <div>
-          <label htmlFor="transfer-date-requested" className="label">Date requested</label>
-          <input
-            id="transfer-date-requested"
-            type="date"
-            className={`input ${fieldErrors.date_requested ? "input-error" : ""}`}
-            value={dateRequested}
-            onChange={(event) => setDateRequested(event.target.value)}
-          />
-        </div>
-        <div>
-          <label htmlFor="transfer-date-submitted" className="label">Date submitted</label>
-          <input
-            id="transfer-date-submitted"
-            type="date"
-            className={`input ${fieldErrors.date_submitted ? "input-error" : ""}`}
-            value={dateSubmitted}
-            onChange={(event) => setDateSubmitted(event.target.value)}
-          />
-          {fieldErrors.date_submitted ? <p className="field-error">{fieldErrors.date_submitted}</p> : null}
-        </div>
-        <div>
-          <label htmlFor="transfer-date-completed" className="label">Date completed</label>
-          <input
-            id="transfer-date-completed"
-            type="date"
-            className="input"
-            value={dateCompleted}
-            onChange={(event) => setDateCompleted(event.target.value)}
-          />
-        </div>
+      </div>
+
+      <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-600">
+        <p className="font-semibold text-slate-700">Automatic milestone dates</p>
+        {mode === "edit" && transfer ? (
+          <p className="mt-1">
+            Requested: <span className="font-semibold text-slate-800">{formatDate(transfer.date_requested)}</span> ·
+            Submitted: <span className="font-semibold text-slate-800">{transfer.date_submitted ? formatDate(transfer.date_submitted) : "Not submitted"}</span> ·
+            Completed: <span className="font-semibold text-slate-800">{transfer.date_completed ? formatDate(transfer.date_completed) : "Not completed"}</span>
+          </p>
+        ) : (
+          <p className="mt-1">The request date is recorded automatically when you save this transfer.</p>
+        )}
+        <p className="mt-1">
+          The submitted date is set when the status moves to Submitted, Waiting on BMV or Completed. The completed date
+          is set when the status moves to Completed. Each status change and date is kept in the activity history.
+        </p>
       </div>
 
       <div>

@@ -114,6 +114,19 @@ export async function listAttachmentsForCustomer(customerId: string): Promise<At
   );
 }
 
+/** Documents stored directly on a dealer profile. */
+export async function listAttachmentsForDealer(dealerId: string): Promise<Attachment[]> {
+  if (!isUuid(dealerId)) return [];
+  return query<Attachment>(
+    `SELECT a.*, u.name AS uploaded_by_name
+       FROM attachments a
+       LEFT JOIN users u ON u.id = a.uploaded_by
+      WHERE a.entity_type = 'dealer' AND a.entity_id = $1 AND a.deleted_at IS NULL
+      ORDER BY a.created_at DESC`,
+    [dealerId],
+  );
+}
+
 export async function listAttachmentsForExpenses(expenseIds: string[]): Promise<Attachment[]> {
   const ids = expenseIds.filter(isUuid);
   if (ids.length === 0) return [];
@@ -192,6 +205,7 @@ async function entityExists(entityType: AttachmentEntityType, entityId: string):
     title_transaction: "title_transactions",
     customer_transfer: "customer_transfers",
     customer: "customers",
+    dealer: "dealers",
     bmv_requirement: "bmv_workflow_requirements",
     bmv_library_form: "bmv_library_forms",
   };

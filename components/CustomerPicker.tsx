@@ -118,6 +118,31 @@ export function CustomerPicker({
     void ensureLocations();
   }
 
+  async function useExistingContact(match: DuplicateMatch) {
+    if (!match.contact_id) return;
+    setCreating(true);
+    setCreateError(null);
+    try {
+      const response = await fetch("/api/customers", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ existing_contact_id: match.contact_id }),
+      });
+      const data = (await response.json().catch(() => ({}))) as { customer?: Customer; error?: string };
+      if (!response.ok || !data.customer) {
+        setCreateError(data.error ?? "Unable to use the existing contact.");
+        return;
+      }
+      choose(data.customer);
+      setAdding(false);
+      setDuplicates([]);
+    } catch {
+      setCreateError("Network error. Please try again.");
+    } finally {
+      setCreating(false);
+    }
+  }
+
   async function createCustomer(confirmDuplicate = false) {
     setCreating(true);
     setCreateError(null);
@@ -266,11 +291,24 @@ export function CustomerPicker({
                   ) : null}
                   {duplicates.length > 0 ? (
                     <div role="alert" className="rounded border border-amber-300 bg-amber-50 px-2 py-1.5 text-xs text-amber-900">
-                      <p className="font-semibold">Possible duplicate customer:</p>
+                      <p className="font-semibold">Possible existing contact — use it instead of creating a duplicate:</p>
                       {duplicates.map((match) => (
-                        <p key={match.id}>
-                          {match.name} ({match.customer_number}) — {match.reasons.join(" and ")}
-                        </p>
+                        <div key={match.contact_id ?? match.id} className="mt-1">
+                          <p>
+                            {match.name} ({match.customer_number}) — {match.reasons.join(" and ")}
+                            {match.roles.length > 0 ? ` · ${match.roles.join(" / ")}` : ""}
+                          </p>
+                          {match.contact_id ? (
+                            <button
+                              type="button"
+                              className="btn-secondary mt-1 px-2 py-1 text-[11px]"
+                              disabled={creating}
+                              onClick={() => void useExistingContact(match)}
+                            >
+                              {match.customer_id ? "Use existing customer" : "Use contact + add Customer role"}
+                            </button>
+                          ) : null}
+                        </div>
                       ))}
                     </div>
                   ) : null}

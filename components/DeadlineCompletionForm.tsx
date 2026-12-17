@@ -29,6 +29,7 @@ export function DeadlineCompletionForm({
   const [completionDate, setCompletionDate] = useState(completion?.actual_completion_date ?? todayIso());
   const [employeeId, setEmployeeId] = useState(completion?.completed_by_employee_id ?? currentUserId);
   const [notes, setNotes] = useState(completion?.completion_notes ?? "");
+  const [reason, setReason] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -46,6 +47,7 @@ export function DeadlineCompletionForm({
           completion_date: completionDate,
           completed_by_employee_id: employeeId || null,
           completion_notes: notes,
+          reason: reason || null,
         }),
       });
       const data = (await response.json().catch(() => ({}))) as { error?: string; fields?: Record<string, string> };
@@ -160,6 +162,25 @@ export function DeadlineCompletionForm({
         />
         {fieldErrors.completion_notes ? <p className="field-error">{fieldErrors.completion_notes}</p> : null}
       </div>
+      {completion ? (
+        <div>
+          <label htmlFor={`completion-reason-${transferId}`} className="label">
+            Reason for changing completion information
+          </label>
+          <textarea
+            id={`completion-reason-${transferId}`}
+            className={`input min-h-[72px] ${fieldErrors.reason ? "input-error" : ""}`}
+            value={reason}
+            onChange={(event) => setReason(event.target.value)}
+            maxLength={2000}
+            placeholder="Required when the saved completion date changes"
+          />
+          <p className="mt-1 text-xs text-slate-500">
+            The previous date, new date, employee, time and reason are saved in the activity history.
+          </p>
+          {fieldErrors.reason ? <p className="field-error">{fieldErrors.reason}</p> : null}
+        </div>
+      ) : null}
       <div className="flex flex-col gap-2 sm:flex-row">
         {completed ? (
           <button type="button" className="btn-secondary w-full sm:w-auto" onClick={() => setOpen(false)} disabled={saving}>

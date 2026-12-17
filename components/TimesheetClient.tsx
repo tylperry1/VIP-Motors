@@ -158,6 +158,14 @@ export function TimesheetClient({
     setError(null);
     setNotice(null);
     try {
+      if (!manualLocation) {
+        setError("Select a dealership location for this manual entry.");
+        return;
+      }
+      if (!manualNotes.trim()) {
+        setError("Enter notes explaining this manual time entry.");
+        return;
+      }
       const startIso = zonedDateTimeInputToIso(`${manualDate}T${manualStart}`);
       const endIso = zonedDateTimeInputToIso(`${manualDate}T${manualEnd}`);
       if (!startIso || !endIso) {
@@ -172,7 +180,7 @@ export function TimesheetClient({
           clock_out: endIso,
           break_minutes: Number(manualBreak || 0),
           notes: manualNotes,
-          location_id: manualLocation || undefined,
+          location_id: manualLocation,
           user_id: isSelf ? undefined : selectedUserId,
         }),
       });
@@ -216,6 +224,10 @@ export function TimesheetClient({
       }
       if (editOut.trim() && !outIso) {
         setError("Enter a valid clock-out time, or leave it blank for an open shift.");
+        return;
+      }
+      if (!editLocation) {
+        setError("Select a dealership location for this correction.");
         return;
       }
       const response = await fetch(`/api/timesheet/entries/${entryId}`, {
@@ -492,14 +504,15 @@ export function TimesheetClient({
             />
           </div>
           <div>
-            <label htmlFor="manual-location" className="label">Location</label>
+            <label htmlFor="manual-location" className="label">Dealership location (required)</label>
             <select
               id="manual-location"
               className="input py-2"
               value={manualLocation}
               onChange={(event) => setManualLocation(event.target.value)}
+              required
             >
-              <option value="">Unassigned</option>
+              <option value="">Select dealership location…</option>
               {locations.map((location) => (
                 <option key={location.id} value={location.id}>
                   {location.name}
@@ -508,12 +521,14 @@ export function TimesheetClient({
             </select>
           </div>
           <div>
-            <label htmlFor="manual-notes-field" className="label">Notes</label>
+            <label htmlFor="manual-notes-field" className="label">Notes explaining correction (required)</label>
             <input
               id="manual-notes-field"
               className="input py-2"
               value={manualNotes}
               onChange={(event) => setManualNotes(event.target.value)}
+              placeholder="Why was this shift entered manually?"
+              required
             />
           </div>
           <button type="submit" className="btn-primary" disabled={busy}>
@@ -598,14 +613,18 @@ export function TimesheetClient({
                           </div>
                           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                             <div>
-                              <label className="label" htmlFor={`edit-location-${entry.id}`}>Location</label>
+                              <label className="label" htmlFor={`edit-location-${entry.id}`}>Dealership location (required)</label>
                               <select
                                 id={`edit-location-${entry.id}`}
                                 className="input py-2"
                                 value={editLocation}
                                 onChange={(event) => setEditLocation(event.target.value)}
+                                required
                               >
-                                <option value="">Unassigned</option>
+                                <option value="">Select dealership location…</option>
+                                {entry.location_id && !locations.some((location) => location.id === entry.location_id) ? (
+                                  <option value={entry.location_id}>{entry.location_name || "Previous location"}</option>
+                                ) : null}
                                 {locations.map((location) => (
                                   <option key={location.id} value={location.id}>
                                     {location.name}

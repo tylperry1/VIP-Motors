@@ -20,6 +20,7 @@ export type TimeEntry = {
   original_clock_out: string | null;
   location_id: string | null;
   location_name: string | null;
+  location_name_snapshot?: string | null;
   work_date: string;
   created_at: string;
   updated_at: string;
@@ -33,7 +34,8 @@ type RawTimeEntry = Omit<TimeEntry, "total_hours" | "break_minutes"> & {
 const TIMEZONE = BUSINESS_TIMEZONE;
 
 const SELECT = `
-  SELECT e.*, u.name AS user_name, l.name AS location_name,
+  SELECT e.*, u.name AS user_name,
+         COALESCE(e.location_name_snapshot, l.name) AS location_name,
          (e.clock_in AT TIME ZONE '${TIMEZONE}')::date::text AS work_date
     FROM time_entries e
     LEFT JOIN users u ON u.id = e.user_id
@@ -70,18 +72,27 @@ async function resolveTimeEntryLocation(
   const id = optionalText(raw);
   if (!id) return null;
   if (!isUuid(id)) {
-    throw new ApiError(400, "Select a valid location.", { location_id: "Select a valid location." });
+    throw new ApiError(400, "Select a valid dealership location.", { location_id: "Select a valid dealership location." });
   }
-  const rows = await query<{ id: string; name: string; active: boolean }>(
-    "SELECT id, name, active FROM locations WHERE id = $1 LIMIT 1",
+  const rows = await query<{ id: string; name: string; active: boolean; is_dealership: boolean }>(
+    "SELECT id, name, active, is_dealership FROM locations WHERE id = $1 LIMIT 1",
     [id],
   );
   const row = rows[0];
   if (!row) {
-    throw new ApiError(400, "Selected location not found.", { location_id: "Select a valid location." });
+    throw new ApiError(400, "Selected dealership location not found.", {
+      location_id: "Select a dealership location from the directory.",
+    });
+  }
+  if (!row.is_dealership) {
+    throw new ApiError(400, "Time tracking uses dealership locations only.", {
+      location_id: "Select a dealership location. BMV and other directory entries cannot be used for time tracking.",
+    });
   }
   if (!row.active && row.id !== existingId) {
-    throw new ApiError(400, "Selected location is inactive.", { location_id: "Select an active location." });
+    throw new ApiError(400, "Selected dealership location is inactive.", {
+      location_id: "Select an active dealership location.",
+    });
   }
   return { id: row.id, name: row.name };
 }
@@ -189,6 +200,11 @@ export async function getTimesheetSummary(params: {
 
 export async function clockIn(userId: string, notes: string | null, rawLocationId?: unknown): Promise<TimeEntry> {
   const location = await resolveTimeEntryLocation(rawLocationId);
+  if (!location) {
+    throw new ApiError(400, "Select a dealership location before clocking in.", {
+      location_id: "Select a dealership location before clocking in.",
+    });
+  }
   try {
     return await withTransaction(async (client) => {
       const active = await client.query<{ id: string }>(
@@ -199,10 +215,10 @@ export async function clockIn(userId: string, notes: string | null, rawLocationI
         throw new ApiError(409, "You already have an active clock-in. Clock out before starting another.");
       }
       const inserted = await client.query<RawTimeEntry>(
-        `INSERT INTO time_entries (user_id, clock_in, notes, original_clock_in, created_by, location_id)
-         VALUES ($1, now(), $2, now(), $1, $3)
+        `INSERT INTO time_entries (user_id, clock_in, notes, original_clock_in, created_by, location_id, location_name_snapshot)
+         VALUES ($1, now(), $2, now(), $1, $3, $4)
          RETURNING *, (clock_in AT TIME ZONE '${TIMEZONE}')::date::text AS work_date`,
-        [userId, notes, location?.id ?? null],
+        [userId, notes, location.id, location.name],
       );
       return completeEntry(inserted.rows[0], client);
     });
@@ -302,8 +318,10 @@ export async function createManualEntry(
   }
   validateShiftLength(clockInIso, clockOutIso, breakMinutes, errors);
   const notes = optionalText(input.notes);
-  if (notes && notes.length > 2000) errors.notes = "Notes must be 2000 characters or fewer.";
+  if (!notes) errors.notes = "Enter notes explaining this manual time entry.";
+  else if (notes.length > 2000) errors.notes = "Notes must be 2000 characters or fewer.";
   const location = await resolveTimeEntryLocation(input.location_id);
+  if (!location) errors.location_id = "Select a dealership location.";
 
   const userId = targetUserId ?? actor.id;
   if (userId !== actor.id && !canSupervise(actor.role)) {
@@ -334,10 +352,10 @@ export async function createManualEntry(
     const inserted = await client.query<RawTimeEntry>(
       `INSERT INTO time_entries
          (user_id, clock_in, clock_out, break_minutes, total_hours, notes,
-          original_clock_in, original_clock_out, created_by, location_id)
-       VALUES ($1,$2,$3,$4,$5,$6,$2,$3,$7,$8)
+          original_clock_in, original_clock_out, created_by, location_id, location_name_snapshot)
+       VALUES ($1,$2,$3,$4,$5,$6,$2,$3,$7,$8,$9)
        RETURNING *, (clock_in AT TIME ZONE '${TIMEZONE}')::date::text AS work_date`,
-      [userId, clockInIso, clockOutIso, Math.round(breakMinutes), totalHours, notes, actor.id, location?.id ?? null],
+      [userId, clockInIso, clockOutIso, Math.round(breakMinutes), totalHours, notes, actor.id, location?.id ?? null, location?.name ?? null],
     );
     const entry = { ...normalize(inserted.rows[0]), location_name: location?.name ?? null };
     await client.query(
@@ -395,6 +413,7 @@ export async function updateEntry(
   else if (reason.length > 500) errors.reason = "Reason must be 500 characters or fewer.";
   const locationProvided = Object.prototype.hasOwnProperty.call(input, "location_id");
   const requestedLocation = locationProvided ? await resolveTimeEntryLocation(input.location_id) : null;
+  if (locationProvided && !requestedLocation) errors.location_id = "Select a dealership location.";
 
   if (Object.keys(errors).length > 0) {
     throw new ApiError(400, "Please correct the highlighted fields.", errors);
@@ -412,6 +431,11 @@ export async function updateEntry(
     const previous = await completeEntry(existingRows.rows[0], client);
     if (previous.user_id !== actor.id && !canSupervise(actor.role)) {
       throw new ApiError(403, "You can only correct your own time entries.");
+    }
+    if (!requestedLocation && !previous.location_id) {
+      throw new ApiError(400, "Select a dealership location for this correction.", {
+        location_id: "Select a dealership location.",
+      });
     }
     if (!clockOutIso) {
       const otherOpen = await client.query<{ id: string }>(
@@ -433,10 +457,12 @@ export async function updateEntry(
       throw new ApiError(409, "An identical time entry already exists for this user.");
     }
 
+    const nextLocationId = requestedLocation?.id ?? previous.location_id;
+    const nextLocationName = requestedLocation?.name ?? previous.location_name_snapshot ?? previous.location_name ?? null;
     const updatedRows = await client.query<RawTimeEntry>(
       `UPDATE time_entries
           SET clock_in = $2, clock_out = $3, break_minutes = $4, total_hours = $5, notes = $6,
-              location_id = $7
+              location_id = $7, location_name_snapshot = $8
         WHERE id = $1
         RETURNING *, (clock_in AT TIME ZONE '${TIMEZONE}')::date::text AS work_date`,
       [
@@ -446,7 +472,8 @@ export async function updateEntry(
         Math.round(breakMinutes),
         totalHours,
         notes,
-        locationProvided ? (requestedLocation?.id ?? null) : previous.location_id,
+        nextLocationId,
+        nextLocationName,
       ],
     );
     const updated = await completeEntry(updatedRows.rows[0], client);

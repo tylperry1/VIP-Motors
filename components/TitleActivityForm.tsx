@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AlertIcon, CheckCircleIcon } from "./Icons";
 import { CustomerPicker } from "./CustomerPicker";
@@ -98,6 +98,19 @@ export function TitleActivityForm({
   const [selectedDealer, setSelectedDealer] = useState<Dealer | null>(null);
   const [addNewDealer, setAddNewDealer] = useState(false);
   const [dealer, setDealer] = useState<DealerDraft>(EMPTY_DEALER);
+  const [dealerDuplicates, setDealerDuplicates] = useState<
+    Array<{
+      contact_id: string;
+      contact_number: string;
+      name: string;
+      phone: string | null;
+      email: string | null;
+      roles: string[];
+      dealer_profile_id: string | null;
+      reasons: string[];
+    }>
+  >([]);
+  const [usingDealerContact, setUsingDealerContact] = useState(false);
   const [customerId, setCustomerId] = useState("");
   const [customerLabel, setCustomerLabel] = useState("");
   const [destinationState, setDestinationState] = useState("");
@@ -117,6 +130,75 @@ export function TitleActivityForm({
   const [saved, setSaved] = useState(false);
 
   const fileRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!addNewDealer) {
+      setDealerDuplicates([]);
+      return;
+    }
+    const name = dealer.name.trim();
+    const phone = dealer.phone.trim();
+    const email = dealer.email.trim();
+    if (!name && !phone && !email) {
+      setDealerDuplicates([]);
+      return;
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const params = new URLSearchParams();
+        if (name) params.set("business_name", name);
+        if (name) params.set("name", name);
+        if (phone) params.set("phone", phone);
+        if (email) params.set("email", email);
+        const response = await fetch(`/api/contacts/check-duplicates?${params.toString()}`, {
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        if (response.ok) {
+          const data = (await response.json()) as { duplicates?: typeof dealerDuplicates };
+          setDealerDuplicates(data.duplicates ?? []);
+        }
+      } catch (err) {
+        if ((err as Error).name !== "AbortError") setDealerDuplicates([]);
+      }
+    }, 350);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [addNewDealer, dealer.name, dealer.phone, dealer.email]);
+
+  async function useExistingDealerContact(match: (typeof dealerDuplicates)[number]) {
+    setUsingDealerContact(true);
+    setError(null);
+    try {
+      let dealerIdToUse = match.dealer_profile_id;
+      if (!dealerIdToUse) {
+        const response = await fetch(`/api/contacts/${match.contact_id}/roles`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ role: "dealer" }),
+        });
+        const data = (await response.json().catch(() => ({}))) as { dealerId?: string | null; error?: string };
+        if (!response.ok || !data.dealerId) {
+          setError(data.error ?? "Unable to use the existing contact.");
+          return;
+        }
+        dealerIdToUse = data.dealerId;
+      }
+      setDealerId(dealerIdToUse);
+      setDealerLabel(match.name);
+      setPartyName(match.name);
+      setSelectedDealer(null);
+      setAddNewDealer(false);
+      setDealerDuplicates([]);
+    } catch {
+      setError("Network error. Please try again.");
+    } finally {
+      setUsingDealerContact(false);
+    }
+  }
 
   function clearFields(next: string) {
     const defaults = defaultsFor(next);
@@ -459,7 +541,7 @@ export function TitleActivityForm({
             </div>
             <div>
               <label htmlFor="submission_date" className="label">
-                Submission Date
+                BMV submission date (optional)
               </label>
               <input
                 id="submission_date"
@@ -468,11 +550,12 @@ export function TitleActivityForm({
                 value={submissionDate}
                 onChange={(event) => setSubmissionDate(event.target.value)}
               />
+              <p className="mt-1 text-xs text-slate-500">Leave blank to use the activity date.</p>
               {fieldErrors.submission_date ? <p className="field-error">{fieldErrors.submission_date}</p> : null}
             </div>
             <div>
               <label htmlFor="return_date" className="label">
-                Return Date
+                BMV return date (optional)
               </label>
               <input
                 id="return_date"
@@ -481,6 +564,7 @@ export function TitleActivityForm({
                 value={returnDate}
                 onChange={(event) => setReturnDate(event.target.value)}
               />
+              <p className="mt-1 text-xs text-slate-500">Leave blank to use the activity date.</p>
               {fieldErrors.return_date ? <p className="field-error">{fieldErrors.return_date}</p> : null}
             </div>
             <div>
@@ -621,6 +705,31 @@ export function TitleActivityForm({
                   Add new dealer (saved to directory)
                 </label>
               </div>
+
+              {addNewDealer && dealerDuplicates.length > 0 ? (
+                <div role="alert" className="mt-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                  <p className="font-semibold">Possible existing contact — select the saved dealer profile instead:</p>
+                  <ul className="mt-1.5 space-y-1.5">
+                    {dealerDuplicates.map((match) => (
+                      <li key={match.contact_id} className="rounded border border-amber-200 bg-white/70 px-2 py-1.5">
+                        <p className="font-semibold">{match.name} ({match.contact_number})</p>
+                        <p>
+                          {match.reasons.join(" and ")}
+                          {match.roles.length > 0 ? ` · ${match.roles.join(" / ")}` : ""}
+                        </p>
+                        <button
+                          type="button"
+                          className="btn-secondary mt-1 px-2 py-1 text-[11px]"
+                          disabled={usingDealerContact}
+                          onClick={() => void useExistingDealerContact(match)}
+                        >
+                          {match.dealer_profile_id ? "Use existing dealer profile" : "Use contact + add Dealer role"}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
 
               {!addNewDealer ? (
                 <div className="mt-2">

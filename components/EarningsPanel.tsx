@@ -117,6 +117,61 @@ export function EarningsPanel({
         />
       </div>
 
+      <div className="mt-5 rounded-xl border border-slate-200 bg-white p-4" aria-label="Hours and hourly earnings by dealership location">
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-semibold text-slate-900">Hours &amp; Hourly Earnings by Dealership Location</h3>
+            <p className="mt-0.5 text-xs text-slate-500">
+              Each shift keeps the dealership location saved at clock-in. The hourly rate is based on the work date and
+              does not change when the employee works at a different dealership.
+            </p>
+          </div>
+          <span className="text-xs text-slate-500">
+            Total hourly earnings: <strong className="font-semibold text-slate-800">{formatMoney(earnings.hourly_earnings)}</strong>
+          </span>
+        </div>
+        {(earnings.location_breakdown ?? []).length === 0 ? (
+          <p className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-500">
+            No counted hours with a dealership location for this week.
+          </p>
+        ) : (
+          <div className="mt-3 overflow-x-auto">
+            <table className="w-full min-w-[560px] text-left text-sm">
+              <thead>
+                <tr className="border-b border-slate-200 text-[11px] uppercase tracking-wide text-slate-500">
+                  <th className="py-2 pr-2 font-semibold">Dealership location</th>
+                  <th className="py-2 pr-2 text-right font-semibold">Hours</th>
+                  <th className="py-2 pr-2 text-right font-semibold">Hourly rate applied</th>
+                  <th className="py-2 text-right font-semibold">Hourly earnings</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {(earnings.location_breakdown ?? []).map((row) => (
+                  <tr key={row.location_id ?? "unassigned"}>
+                    <td className="py-2.5 pr-2 font-medium text-slate-900">{row.location_name}</td>
+                    <td className="py-2.5 pr-2 text-right text-slate-700">{formatHours(row.hours)}</td>
+                    <td className="py-2.5 pr-2 text-right text-slate-700">
+                      {row.has_multiple_rates
+                        ? `${formatMoney(row.hourly_wage)}/hr weighted`
+                        : `${formatMoney(row.hourly_wage)}/hr`}
+                    </td>
+                    <td className="py-2.5 text-right font-semibold text-slate-900">{formatMoney(row.hourly_earnings)}</td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr className="border-t-2 border-slate-300 bg-slate-50 font-semibold text-slate-900">
+                  <td className="py-2.5 pr-2">All locations</td>
+                  <td className="py-2.5 pr-2 text-right">{formatHours(earnings.total_hours)}</td>
+                  <td className="py-2.5 pr-2 text-right">—</td>
+                  <td className="py-2.5 text-right">{formatMoney(earnings.hourly_earnings)}</td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        )}
+      </div>
+
       <div className="mt-5 grid grid-cols-1 gap-4 lg:grid-cols-2">
         <div className="rounded-xl border border-slate-200 bg-white p-4">
           <h3 className="text-sm font-semibold text-slate-900">Earnings Summary</h3>

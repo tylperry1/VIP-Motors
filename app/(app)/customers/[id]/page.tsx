@@ -5,11 +5,13 @@ import { AttachmentManager } from "@/components/AttachmentManager";
 import { Badge } from "@/components/Badge";
 import { DeadlinePriorityBadge } from "@/components/DeadlinePriorityBadge";
 import { BmvWorkflowSummaryList } from "@/components/BmvWorkflowSummaryList";
+import { ContactRoleActions } from "@/components/ContactRoleActions";
 import { CustomerArchiveButton, CustomerEditButton } from "@/components/CustomerDialogs";
 import { requirePageUser } from "@/lib/auth";
 import { isAdminRole } from "@/lib/roles";
 import { DEADLINE_PAYMENT_STATUSES, EXPENSE_CATEGORIES, PAYMENT_METHODS, stateLabel, TITLE_STATUSES, TRANSFER_STATUSES, VEHICLE_STATUSES } from "@/lib/constants";
 import { listBmvWorkflowsForCustomer } from "@/lib/bmv-documents";
+import { getContact } from "@/lib/contacts";
 import { getCustomerProfile } from "@/lib/customers";
 import { formatDate, formatDateTime, formatMoney } from "@/lib/format";
 import { locationScopeMatches, resolveLocationFilter } from "@/lib/location-filter";
@@ -46,6 +48,7 @@ export default async function CustomerProfilePage({ params }: { params: Params }
     listBmvWorkflowsForCustomer(id, location.scope),
     listDeadlinesForCustomer(id),
   ]);
+  const contact = profile ? await getContact(profile.customer.contact_id ?? "") : null;
   if (!profile) notFound();
   if (!locationScopeMatches(location.scope, profile.customer.dealership_location_id)) notFound();
   const { customer, vehicles, deals, titleRecords, transfers, expenses, documents, activities } = profile;
@@ -95,6 +98,41 @@ export default async function CustomerProfilePage({ params }: { params: Params }
           Add Expense
         </Link>
       </div>
+
+      {contact ? (
+        <section className="card mt-5 p-4 sm:mt-6 sm:p-5" aria-label="Contact roles">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+            <div>
+              <h2 className="text-base font-bold uppercase tracking-wide text-slate-900">Contact Record</h2>
+              <p className="mt-1 text-xs text-slate-500">
+                Shared contact {contact.contact_number}. One contact record can be both a customer and a dealer without
+                creating a duplicate.
+              </p>
+              <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                {contact.roles.map((role) => (
+                  <Badge key={role} tone={role === "customer" ? "blue" : "purple"}>
+                    {role === "customer" ? "Customer" : "Dealer"}
+                  </Badge>
+                ))}
+                {!contact.is_active ? <Badge tone="slate">Inactive</Badge> : null}
+              </div>
+            </div>
+            <div className="flex flex-col items-start gap-2 sm:items-end">
+              {contact.dealer_profile_id ? (
+                <Link href={`/dealers/${contact.dealer_profile_id}`} className="btn-secondary">
+                  Open Dealer Profile
+                </Link>
+              ) : null}
+              <ContactRoleActions
+                contactId={contact.id}
+                roles={contact.roles}
+                customerId={contact.customer_profile_id}
+                dealerId={contact.dealer_profile_id}
+              />
+            </div>
+          </div>
+        </section>
+      ) : null}
 
       <section className="card mt-5 p-4 sm:mt-6 sm:p-5">
         <h2 className="text-base font-bold uppercase tracking-wide text-slate-900">Customer Information</h2>

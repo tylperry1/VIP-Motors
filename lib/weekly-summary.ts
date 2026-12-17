@@ -138,6 +138,14 @@ export type WeeklyTimeEntryItem = {
   location_name?: string | null;
 };
 
+export type WeeklyLocationBreakdown = {
+  location_id: string | null;
+  location_name: string;
+  hours: number;
+  shifts: number;
+  entries: WeeklyTimeEntryItem[];
+};
+
 export type WeeklyDay = {
   date: string;
   weekday: string;
@@ -162,6 +170,7 @@ export type WeeklyReportData = {
   timesheet: {
     days: WeeklyDay[];
     entries: WeeklyTimeEntryItem[];
+    by_location?: WeeklyLocationBreakdown[];
     total_hours: number;
     days_worked: number;
     incomplete_count: number;
@@ -459,7 +468,8 @@ export async function buildWeeklyReport(params: {
       location_name: string | null;
     }>(
       `SELECT e.id, e.user_id, e.clock_in, e.clock_out, e.break_minutes, e.total_hours,
-              e.notes, e.created_at, e.location_id, l.name AS location_name,
+              e.notes, e.created_at, e.location_id,
+              COALESCE(e.location_name_snapshot, l.name) AS location_name,
               (e.clock_in AT TIME ZONE '${tz}')::date::text AS work_date
          FROM time_entries e
          LEFT JOIN locations l ON l.id = e.location_id
@@ -830,6 +840,7 @@ export async function buildWeeklyReport(params: {
     timesheet: {
       days,
       entries,
+      by_location: buildLocationBreakdown(entries),
       total_hours: totalHours,
       days_worked: daysWorked,
       incomplete_count: incompleteCount,
@@ -857,6 +868,31 @@ export async function buildWeeklyReport(params: {
 
 function isCompleteHours(value: number | null): value is number {
   return value !== null && Number.isFinite(value);
+}
+
+/** Groups counted time entries by dealership location without double counting. */
+function buildLocationBreakdown(entries: WeeklyTimeEntryItem[]): WeeklyLocationBreakdown[] {
+  const map = new Map<string, WeeklyLocationBreakdown>();
+  for (const entry of entries) {
+    const key = entry.location_id ?? "unassigned";
+    const found = map.get(key);
+    if (found) {
+      found.entries.push(entry);
+      if (entry.counted) {
+        found.hours = round2(found.hours + (entry.hours ?? 0));
+        found.shifts += 1;
+      }
+    } else {
+      map.set(key, {
+        location_id: entry.location_id ?? null,
+        location_name: entry.location_name || "Unassigned",
+        hours: entry.counted ? round2(entry.hours ?? 0) : 0,
+        shifts: entry.counted ? 1 : 0,
+        entries: [entry],
+      });
+    }
+  }
+  return Array.from(map.values()).sort((a, b) => a.location_name.localeCompare(b.location_name));
 }
 
 export async function getLatestRevision(
@@ -1001,6 +1037,7 @@ export function filterWeeklyRevisionForLocation(
     timesheet: {
       days,
       entries,
+      by_location: buildLocationBreakdown(entries),
       total_hours: totalHours,
       days_worked: daysWorked,
       incomplete_count: entries.filter((entry) => entry.is_incomplete).length,

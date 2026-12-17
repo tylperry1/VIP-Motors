@@ -1,6 +1,7 @@
 import type { PoolClient } from "pg";
 import { ApiError } from "./api";
 import { STATE_CODES, TRANSFER_STATUSES } from "./constants";
+import { businessDateIso } from "./timezone";
 import { query, withTransaction } from "./db";
 import { logCustomerActivity } from "./customer-activity";
 import { findOrCreateCustomer } from "./customers";
@@ -158,7 +159,7 @@ export function validateTransferInput(
     deal_number: string | null;
     current_title_state: string | null;
     destination_title_state: string | null;
-    date_requested: string;
+    date_requested: string | null;
     date_submitted: string | null;
     bmv_receipt: string | null;
     date_completed: string | null;
@@ -183,6 +184,8 @@ export function validateTransferInput(
     dealership_location_id_provided: boolean;
     completed_by_employee_id: string | null;
     completion_notes: string | null;
+    date_submitted_provided: boolean;
+    date_completed_provided: boolean;
   };
 } {
   const errors: Record<string, string> = {};
@@ -226,11 +229,12 @@ export function validateTransferInput(
     errors.purchase_state = "Select the purchase state.";
   }
 
-  const today = new Date().toISOString().slice(0, 10);
-  const date_requested = optionalDate(body.date_requested, "date_requested", errors) ?? today;
+  const date_requested = optionalDate(body.date_requested, "date_requested", errors);
+  const date_submitted_provided = has("date_submitted");
+  const date_completed_provided = has("date_completed");
   const date_submitted = optionalDate(body.date_submitted, "date_submitted", errors);
   const date_completed = optionalDate(body.date_completed, "date_completed", errors);
-  if (date_submitted && date_submitted < date_requested && !errors.date_submitted) {
+  if (date_submitted && date_requested && date_submitted < date_requested && !errors.date_submitted) {
     errors.date_submitted = "Submitted date cannot be before the requested date.";
   }
 
@@ -325,6 +329,8 @@ export function validateTransferInput(
       dealership_location_id_provided: has("dealership_location_id"),
       completed_by_employee_id,
       completion_notes,
+      date_submitted_provided,
+      date_completed_provided,
     },
   };
 }
@@ -446,6 +452,22 @@ export async function createTransfer(values: TransferValues, userId: string): Pr
     const locationName = await locationNameFor(client, locationId);
     const settings = await getDeadlineSettings(client);
     const deadline = await prepareDeadlineFields(client, toDeadlineInput(values), null, userId, settings);
+    // Requested date is a system date. Submitted and completed dates follow the status
+    // unless an API caller supplies an explicit historical event date.
+    const requestedDate = values.date_requested ?? businessDateIso();
+    const submittedStage = ["submitted", "waiting_on_bmv", "completed"].includes(values.status);
+    const submittedDate =
+      values.date_submitted_provided
+        ? values.date_submitted
+        : submittedStage
+          ? businessDateIso()
+          : null;
+    const completedDate =
+      values.date_completed_provided
+        ? values.date_completed
+        : values.status === "completed"
+          ? businessDateIso()
+          : null;
 
     const inserted = await client.query<{ id: string }>(
       `INSERT INTO customer_transfers
@@ -473,10 +495,10 @@ export async function createTransfer(values: TransferValues, userId: string): Pr
         values.deal_number ?? vehicle.deal_number,
         values.current_title_state ?? vehicle.title_state,
         values.destination_title_state,
-        values.date_requested,
-        values.date_submitted,
+        requestedDate,
+        submittedDate,
         values.bmv_receipt,
-        values.date_completed,
+        completedDate,
         values.status,
         values.notes,
         userId,
@@ -531,12 +553,15 @@ export async function createTransfer(values: TransferValues, userId: string): Pr
       client,
       id,
       "created",
-      `Customer title transfer created for VIN ${vehicle.vin}.${
+      `Customer title transfer created for VIN ${vehicle.vin}. Requested date ${requestedDate}.${
         deadline.purchase_state ? ` Purchase state ${deadline.purchase_state}.` : ""
-      }`,
+      }${submittedDate ? ` Submitted date ${submittedDate}.` : ""}${completedDate ? ` Completed date ${completedDate}.` : ""}`,
       userId,
       {
         vehicle_id: values.vehicle_id,
+        date_requested: requestedDate,
+        date_submitted: submittedDate,
+        date_completed: completedDate,
         purchase_state: deadline.purchase_state,
         purchase_date: deadline.purchase_date,
         tag_expiration_date: deadline.tag_expiration_date,
@@ -559,7 +584,7 @@ export async function createTransfer(values: TransferValues, userId: string): Pr
       );
     }
     if (values.status === "completed") {
-      const completed = values.date_completed ?? new Date().toISOString().slice(0, 10);
+      const completed = completedDate ?? businessDateIso();
       await client.query(
         `INSERT INTO title_completion_records
            (transfer_id, actual_completion_date, completed_by_employee_id, completion_notes, created_by, updated_by)
@@ -589,6 +614,9 @@ type LockedTransfer = ExistingDeadlineFields & {
   vehicle_id: string;
   customer_id: string | null;
   customer_name: string | null;
+  date_requested: string;
+  date_submitted: string | null;
+  date_completed: string | null;
   status: string;
   dealership_location_id: string | null;
   assigned_employee_id: string | null;
@@ -670,6 +698,34 @@ export async function updateTransfer(id: string, values: TransferValues, userId:
     const { customerId, vehicle, customerName, customerPhone } = await prepareLinks(client, values, existing.customer_id);
     await verifyOptionalLinks(client, values);
 
+    // Milestone dates follow status transitions. Moving backward clears the current
+    // milestone date, but the previous value stays in the activity history.
+    const priorStatus = existing.status;
+    const nextStatus = values.status;
+    const submittedStage = ["submitted", "waiting_on_bmv", "completed"];
+    const nextDateRequested = values.date_requested ?? existing.date_requested;
+    let nextDateSubmitted = existing.date_submitted;
+    let nextDateCompleted = existing.date_completed;
+    if (values.date_submitted_provided) {
+      nextDateSubmitted = values.date_submitted;
+    } else if (submittedStage.includes(nextStatus) && !submittedStage.includes(priorStatus)) {
+      nextDateSubmitted = businessDateIso();
+    } else if (!submittedStage.includes(nextStatus) && ["submitted", "waiting_on_bmv", "completed"].includes(priorStatus)) {
+      nextDateSubmitted = null;
+    }
+    if (values.date_completed_provided) {
+      nextDateCompleted = values.date_completed;
+    } else if (nextStatus === "completed" && priorStatus !== "completed") {
+      nextDateCompleted = businessDateIso();
+    } else if (nextStatus !== "completed" && priorStatus === "completed") {
+      nextDateCompleted = null;
+    }
+    if (nextDateRequested && nextDateSubmitted && nextDateSubmitted < nextDateRequested) {
+      throw new ApiError(400, "Please correct the highlighted fields.", {
+        date_submitted: "Submitted date cannot be before the requested date.",
+      });
+    }
+
     const nextLocationId =
       values.dealership_location_id !== null
         ? values.dealership_location_id
@@ -750,11 +806,11 @@ export async function updateTransfer(id: string, values: TransferValues, userId:
         values.deal_number ?? vehicle.deal_number,
         values.current_title_state ?? vehicle.title_state,
         values.destination_title_state,
-        values.date_requested,
-        values.date_submitted,
+        nextDateRequested,
+        nextDateSubmitted,
         values.bmv_receipt,
-        values.date_completed,
-        values.status,
+        nextDateCompleted,
+        nextStatus,
         values.notes,
         nextLocationId,
         locationName,
@@ -818,21 +874,57 @@ export async function updateTransfer(id: string, values: TransferValues, userId:
       );
     }
 
+    if (nextStatus !== priorStatus) {
+      const milestoneParts: string[] = [];
+      if (nextDateSubmitted !== existing.date_submitted) {
+        milestoneParts.push(
+          nextDateSubmitted
+            ? `Submitted date set to ${nextDateSubmitted}${existing.date_submitted ? ` (was ${existing.date_submitted})` : ""}.`
+            : `Submitted date cleared (was ${existing.date_submitted ?? "blank"}).`,
+        );
+      }
+      if (nextDateCompleted !== existing.date_completed) {
+        milestoneParts.push(
+          nextDateCompleted
+            ? `Completed date set to ${nextDateCompleted}${existing.date_completed ? ` (was ${existing.date_completed})` : ""}.`
+            : `Completed date cleared (was ${existing.date_completed ?? "blank"}).`,
+        );
+      }
+      await logDeadlineActivity(
+        client,
+        id,
+        nextStatus === "completed" ? "status_completed" : nextStatus === "submitted" ? "submitted" : "status_changed",
+        `Status changed from ${TRANSFER_STATUSES.label(priorStatus)} to ${TRANSFER_STATUSES.label(nextStatus)}.${
+          milestoneParts.length ? ` ${milestoneParts.join(" ")}` : ""
+        }`,
+        userId,
+        {
+          previous_status: priorStatus,
+          status: nextStatus,
+          previous_date_submitted: existing.date_submitted,
+          date_submitted: nextDateSubmitted,
+          previous_date_completed: existing.date_completed,
+          date_completed: nextDateCompleted,
+          changed_by: userId,
+          changed_at: new Date().toISOString(),
+        },
+      );
+    }
     if (customerId) {
       await logCustomerActivity(
         {
           customerId,
           actorId: userId,
           activityType: "transfer.updated",
-          description: `Customer title transfer updated for VIN ${vehicle.vin} (${TRANSFER_STATUSES.label(values.status)}).`,
-          metadata: { transferId: id, vehicleId: values.vehicle_id, status: values.status },
+          description: `Customer title transfer updated for VIN ${vehicle.vin} (${TRANSFER_STATUSES.label(nextStatus)}).`,
+          metadata: { transferId: id, vehicleId: values.vehicle_id, status: nextStatus },
         },
         client,
       );
     }
-    if (values.status === "completed") {
-      const completed = values.date_completed ?? new Date().toISOString().slice(0, 10);
-      if (!values.date_completed) {
+    if (nextStatus === "completed") {
+      const completed = nextDateCompleted ?? businessDateIso();
+      if (completed !== existing.date_completed) {
         await client.query("UPDATE customer_transfers SET date_completed = $2 WHERE id = $1", [id, completed]);
       }
       const completionRows = await client.query<{ id: string }>(

@@ -8,6 +8,7 @@ import { BmvLocationSelect } from "./BmvLocationSelect";
 import { CustomerPicker } from "./CustomerPicker";
 import { DealPicker } from "./DealPicker";
 import { SearchSelect } from "./SearchSelect";
+import { formatDate } from "@/lib/format";
 import { VehiclePicker, type VehicleOption } from "./VehiclePicker";
 import type { BmvEmployee, BmvState, BmvTemplate } from "@/lib/bmv-documents";
 import type { BmvLocation } from "@/lib/bmv-locations";
@@ -72,7 +73,6 @@ export function BmvStartWorkflowForm({
   );
   const [bmvLocationId, setBmvLocationId] = useState("");
   const [assignedUserId, setAssignedUserId] = useState(currentUserId);
-  const [startDate, setStartDate] = useState(today);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -172,7 +172,6 @@ export function BmvStartWorkflowForm({
           dealership_location_id: dealershipLocationId || null,
           bmv_location_id: bmvLocationId || null,
           assigned_user_id: assignedUserId || null,
-          start_date: startDate || null,
         }),
       });
       const data = (await response.json().catch(() => ({}))) as {
@@ -419,17 +418,10 @@ export function BmvStartWorkflowForm({
             {fieldErrors.assigned_user_id ? <p className="field-error">{fieldErrors.assigned_user_id}</p> : null}
           </div>
           <div>
-            <label htmlFor="bmv-start-date" className="label">
-              Start Date
-            </label>
-            <input
-              id="bmv-start-date"
-              type="date"
-              className={`input ${fieldErrors.start_date ? "input-error" : ""}`}
-              value={startDate}
-              onChange={(event) => setStartDate(event.target.value)}
-            />
-            {fieldErrors.start_date ? <p className="field-error">{fieldErrors.start_date}</p> : null}
+            <span className="label">Start date</span>
+            <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-slate-700">
+              {formatDate(today)} (recorded automatically when the workflow starts)
+            </p>
           </div>
         </div>
       </section>

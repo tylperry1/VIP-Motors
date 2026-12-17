@@ -161,7 +161,7 @@ export function TitleRecordForm({
           />
         </div>
         <div>
-          <label htmlFor="date_received" className="label">Date title received</label>
+          <label htmlFor="date_received" className="label">Date physical title received</label>
           <input
             id="date_received"
             type="date"

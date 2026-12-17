@@ -3,6 +3,7 @@ import { ApiError } from "./api";
 import { listAttachmentsForCustomer, type Attachment } from "./attachments";
 import { logCustomerActivity, listCustomerActivities, type CustomerActivity } from "./customer-activity";
 import { query, withTransaction } from "./db";
+import { checkContactDuplicates, createContactForRole, syncContactForCustomer, type ContactRole } from "./contacts";
 import { STATE_CODES } from "./constants";
 import { locationScopeClause, type LocationScope } from "./location-filter";
 import { isEmail, isUuid, optionalText, text } from "./validation";
@@ -22,6 +23,7 @@ export type Customer = {
   notes: string | null;
   dealership_location_id: string | null;
   dealership_location: string | null;
+  contact_id: string | null;
   archived_at: string | null;
   archived_by: string | null;
   created_at: string;
@@ -37,7 +39,7 @@ const SELECT = `
   SELECT c.id, c.customer_number, c.first_name, c.last_name,
          NULLIF(trim(concat_ws(' ', c.first_name, c.last_name)), '') AS name,
          c.phone, c.email, c.address_line1, c.city, c.state, c.zip, c.notes,
-         c.dealership_location_id, COALESCE(l.name, c.dealership_location) AS dealership_location,
+         c.dealership_location_id, COALESCE(l.name, c.dealership_location) AS dealership_location, c.contact_id,
          c.archived_at, c.archived_by, c.created_at, c.updated_at
     FROM customers c
     LEFT JOIN locations l ON l.id = c.dealership_location_id
@@ -108,7 +110,7 @@ export async function listCustomers(filters: CustomerFilters | string = {}): Pro
     `SELECT c.id, c.customer_number, c.first_name, c.last_name,
             NULLIF(trim(concat_ws(' ', c.first_name, c.last_name)), '') AS name,
             c.phone, c.email, c.address_line1, c.city, c.state, c.zip, c.notes,
-            c.dealership_location_id, COALESCE(l.name, c.dealership_location) AS dealership_location,
+            c.dealership_location_id, COALESCE(l.name, c.dealership_location) AS dealership_location, c.contact_id,
             c.archived_at, c.archived_by, c.created_at, c.updated_at,
             (
               SELECT COUNT(DISTINCT v.id)::int
@@ -263,6 +265,10 @@ export function validateCustomerInput(body: Record<string, unknown>): {
 
 export type DuplicateMatch = {
   id: string;
+  contact_id: string | null;
+  customer_id: string | null;
+  dealer_id: string | null;
+  roles: ContactRole[];
   customer_number: string;
   name: string;
   phone: string | null;
@@ -274,56 +280,35 @@ export type DuplicateMatch = {
 export async function findDuplicateCustomers(input: {
   phone?: string | null;
   email?: string | null;
+  first_name?: string | null;
+  last_name?: string | null;
+  name?: string | null;
+  business_name?: string | null;
   excludeId?: string | null;
+  excludeContactId?: string | null;
 }): Promise<DuplicateMatch[]> {
-  const email = (input.email ?? "").trim().toLowerCase();
-  const phone = normalizePhoneDigits(input.phone);
-  if (!email && phone.length < 7) return [];
-  const excludeId = isUuid(input.excludeId ?? "") ? input.excludeId! : null;
-
-  const rows = await query<{
-    id: string;
-    customer_number: string;
-    first_name: string;
-    last_name: string;
-    phone: string | null;
-    email: string | null;
-    archived_at: string | null;
-    email_match: boolean;
-    phone_match: boolean;
-  }>(
-    `SELECT c.id, c.customer_number, c.first_name, c.last_name, c.phone, c.email, c.archived_at,
-            ($1 <> '' AND lower(btrim(COALESCE(c.email, ''))) = lower($1)) AS email_match,
-            ($2 <> '' AND CASE
-                WHEN length(regexp_replace(COALESCE(c.phone, ''), '\\D', '', 'g')) = 11
-                     AND left(regexp_replace(COALESCE(c.phone, ''), '\\D', '', 'g'), 1) = '1'
-                THEN right(regexp_replace(COALESCE(c.phone, ''), '\\D', '', 'g'), 10)
-                ELSE regexp_replace(COALESCE(c.phone, ''), '\\D', '', 'g')
-              END = $2) AS phone_match
-       FROM customers c
-      WHERE ($3::uuid IS NULL OR c.id <> $3::uuid)
-        AND (
-          ($1 <> '' AND lower(btrim(COALESCE(c.email, ''))) = lower($1))
-          OR ($2 <> '' AND CASE
-                WHEN length(regexp_replace(COALESCE(c.phone, ''), '\\D', '', 'g')) = 11
-                     AND left(regexp_replace(COALESCE(c.phone, ''), '\\D', '', 'g'), 1) = '1'
-                THEN right(regexp_replace(COALESCE(c.phone, ''), '\\D', '', 'g'), 10)
-                ELSE regexp_replace(COALESCE(c.phone, ''), '\\D', '', 'g')
-              END = $2)
-        )
-      ORDER BY c.archived_at NULLS FIRST, lower(concat_ws(' ', c.first_name, c.last_name))
-      LIMIT 10`,
-    [email, phone, excludeId],
-  );
-
-  return rows.map((row) => ({
-    id: row.id,
-    customer_number: row.customer_number,
-    name: `${row.first_name} ${row.last_name}`.trim() || row.customer_number,
-    phone: row.phone,
-    email: row.email,
-    archived_at: row.archived_at,
-    reasons: [row.email_match ? "Email matches" : "", row.phone_match ? "Phone matches" : ""].filter(Boolean),
+  const matches = await checkContactDuplicates({
+    phone: input.phone,
+    email: input.email,
+    first_name: input.first_name,
+    last_name: input.last_name,
+    name: input.name,
+    business_name: input.business_name,
+    excludeCustomerId: input.excludeId,
+    excludeContactId: input.excludeContactId,
+  });
+  return matches.map((match) => ({
+    id: match.customer_profile_id ?? match.contact_id,
+    contact_id: match.contact_id,
+    customer_id: match.customer_profile_id,
+    dealer_id: match.dealer_profile_id,
+    roles: match.roles,
+    customer_number: match.contact_number,
+    name: match.name,
+    phone: match.phone,
+    email: match.email,
+    archived_at: match.is_active ? null : "inactive",
+    reasons: match.reasons,
   }));
 }
 
@@ -358,11 +343,30 @@ export async function createCustomer(
 ): Promise<Customer> {
   const id = await withTransaction(async (client) => {
     const dealership = await resolveCustomerDealership(client, values.dealership_location);
+    const contact = await createContactForRole(
+      client,
+      "customer",
+      {
+        first_name: values.first_name,
+        last_name: values.last_name,
+        business_name: null,
+        phone: values.phone,
+        email: values.email,
+        address_line1: values.address_line1,
+        city: values.city,
+        state: values.state,
+        zip: values.zip,
+        notes: values.notes,
+        dealership_location: dealership.name,
+        is_active: true,
+      },
+      userId,
+    );
     const inserted = await client.query<{ id: string }>(
       `INSERT INTO customers
          (first_name, last_name, phone, email, address_line1, city, state, zip, notes,
-          dealership_location_id, dealership_location, created_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+          dealership_location_id, dealership_location, created_by, contact_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
        RETURNING id`,
       [
         values.first_name,
@@ -377,6 +381,7 @@ export async function createCustomer(
         dealership.id,
         dealership.name,
         userId,
+        contact.contactId,
       ],
     );
     const customerId = inserted.rows[0].id;
@@ -436,6 +441,19 @@ export async function updateCustomer(
         dealership.name,
       ],
     );
+    await syncContactForCustomer(client, existing.contact_id, {
+      first_name: values.first_name,
+      last_name: values.last_name,
+      phone: values.phone,
+      email: values.email,
+      address_line1: values.address_line1,
+      city: values.city,
+      state: values.state,
+      zip: values.zip,
+      notes: values.notes,
+      dealership_location_id: dealership.id,
+      dealership_location: dealership.name,
+    });
 
     const changes: string[] = [];
     if (existing.first_name !== values.first_name || existing.last_name !== values.last_name) changes.push("name");
@@ -470,7 +488,10 @@ export async function archiveCustomer(
 ): Promise<Customer> {
   if (!isUuid(id)) throw new ApiError(404, "Customer not found.");
   await withTransaction(async (client) => {
-    const existing = await client.query<{ id: string }>("SELECT id FROM customers WHERE id = $1 FOR UPDATE", [id]);
+    const existing = await client.query<{ id: string; contact_id: string | null }>(
+      "SELECT id, contact_id FROM customers WHERE id = $1 FOR UPDATE",
+      [id],
+    );
     if (!existing.rows[0]) throw new ApiError(404, "Customer not found.");
     if (archived) {
       const dependencies = await client.query<{ active_vehicles: number; open_titles: number }>(
@@ -506,6 +527,21 @@ export async function archiveCustomer(
         WHERE id = $1`,
       [id, archived, archived ? userId : null],
     );
+    if (existing.rows[0].contact_id) {
+      const contactId = existing.rows[0].contact_id;
+      if (archived) {
+        await client.query(
+          `UPDATE contacts SET is_active = false
+            WHERE id = $1
+              AND NOT EXISTS (
+                SELECT 1 FROM dealers d WHERE d.contact_id = $1 AND d.deleted_at IS NULL
+              )`,
+          [contactId],
+        );
+      } else {
+        await client.query("UPDATE contacts SET is_active = true WHERE id = $1", [contactId]);
+      }
+    }
     await logCustomerActivity(
       {
         customerId: id,
@@ -795,11 +831,30 @@ export async function findOrCreateCustomer(
   if (match.rows[0]) return match.rows[0].id;
 
   const { first_name, last_name } = splitName(name);
+  const contact = await createContactForRole(
+    client,
+    "customer",
+    {
+      first_name,
+      last_name,
+      business_name: null,
+      phone,
+      email,
+      address_line1: null,
+      city: null,
+      state: null,
+      zip: null,
+      notes: null,
+      dealership_location: null,
+      is_active: true,
+    },
+    null,
+  );
   const inserted = await client.query<{ id: string }>(
-    `INSERT INTO customers (first_name, last_name, phone, email)
-     VALUES ($1, $2, $3, $4)
+    `INSERT INTO customers (first_name, last_name, phone, email, contact_id)
+     VALUES ($1, $2, $3, $4, $5)
      RETURNING id`,
-    [first_name, last_name, phone, email],
+    [first_name, last_name, phone, email, contact.contactId],
   );
   return inserted.rows[0].id;
 }

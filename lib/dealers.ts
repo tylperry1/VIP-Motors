@@ -1,6 +1,7 @@
 import type { PoolClient } from "pg";
 import { ApiError } from "./api";
-import { query } from "./db";
+import { createContactForRole, syncContactForDealer } from "./contacts";
+import { query, withTransaction } from "./db";
 import { isEmail, isUuid, optionalText, text } from "./validation";
 
 export type Dealer = {
@@ -14,6 +15,12 @@ export type Dealer = {
   state: string | null;
   zip: string | null;
   notes: string | null;
+  license_number: string | null;
+  license_state: string | null;
+  license_expiration: string | null;
+  dealership_location_id: string | null;
+  dealership_location: string | null;
+  contact_id: string | null;
   handoff_count?: number;
   created_at: string;
   updated_at: string;
@@ -29,21 +36,34 @@ export type DealerInput = {
   state: string | null;
   zip: string | null;
   notes: string | null;
+  license_number: string | null;
+  license_state: string | null;
+  license_expiration: string | null;
+  dealership_location: string | null;
 };
+
+const DEALER_SELECT = `
+  SELECT d.id, d.name, d.contact_name, d.phone, d.email, d.address, d.city, d.state, d.zip, d.notes,
+         d.license_number, d.license_state, d.license_expiration::text AS license_expiration,
+         d.dealership_location_id, COALESCE(l.name, d.dealership_location) AS dealership_location,
+         d.contact_id, d.created_at, d.updated_at,
+         (SELECT COUNT(*)::int FROM title_transactions t WHERE t.dealer_id = d.id AND t.deleted_at IS NULL) AS handoff_count
+    FROM dealers d
+    LEFT JOIN locations l ON l.id = d.dealership_location_id
+`;
 
 export async function listDealers(search = ""): Promise<Dealer[]> {
   const term = search.trim().slice(0, 100);
   return query<Dealer>(
-    `SELECT d.*,
-            (SELECT COUNT(*)::int FROM title_transactions t WHERE t.dealer_id = d.id) AS handoff_count
-       FROM dealers d
+    `${DEALER_SELECT}
       WHERE d.deleted_at IS NULL
         AND ($1 = ''
         OR d.name ILIKE $1
         OR COALESCE(d.contact_name, '') ILIKE $1
         OR COALESCE(d.phone, '') ILIKE $1
         OR COALESCE(d.email, '') ILIKE $1
-        OR COALESCE(d.city, '') ILIKE $1)
+        OR COALESCE(d.city, '') ILIKE $1
+        OR COALESCE(d.state, '') ILIKE $1)
       ORDER BY lower(d.name)
       LIMIT 200`,
     [term ? `%${term}%` : ""],
@@ -52,7 +72,7 @@ export async function listDealers(search = ""): Promise<Dealer[]> {
 
 export async function getDealer(id: string): Promise<Dealer | null> {
   if (!isUuid(id)) return null;
-  const rows = await query<Dealer>("SELECT * FROM dealers WHERE id = $1 AND deleted_at IS NULL LIMIT 1", [id]);
+  const rows = await query<Dealer>(`${DEALER_SELECT} WHERE d.id = $1 AND d.deleted_at IS NULL LIMIT 1`, [id]);
   return rows[0] ?? null;
 }
 
@@ -62,7 +82,7 @@ export function validateDealerInput(body: Record<string, unknown>): {
   values: DealerInput;
 } {
   const errors: Record<string, string> = {};
-  const name = text(body.name);
+  const name = text(body.name ?? body.business_name);
   if (!name) errors.name = "Dealer business name is required.";
   else if (name.length > 200) errors.name = "Dealer name must be 200 characters or fewer.";
 
@@ -76,18 +96,62 @@ export function validateDealerInput(body: Record<string, unknown>): {
   const phone = limit(body.phone, "phone", "Phone", 50);
   const email = limit(body.email, "email", "Email", 200);
   if (email && !isEmail(email)) errors.email = "Enter a valid email address.";
-  const address = limit(body.address, "address", "Address", 200);
+  const address = limit(body.address ?? body.address_line1, "address", "Address", 200);
   const city = limit(body.city, "city", "City", 100);
   const rawState = limit(body.state, "state", "State", 2);
   const state = rawState ? rawState.toUpperCase() : null;
   const zip = limit(body.zip, "zip", "ZIP", 20);
   const notes = limit(body.notes, "notes", "Notes", 5000);
+  const license_number = limit(body.license_number, "license_number", "Dealer license number", 100);
+  const rawLicenseState = limit(body.license_state, "license_state", "Dealer license state", 2);
+  const license_state = rawLicenseState ? rawLicenseState.toUpperCase() : null;
+  const license_expiration = limit(body.license_expiration, "license_expiration", "License expiration", 10);
+  const dealership_location = limit(body.dealership_location, "dealership_location", "Dealership location", 200);
 
   return {
     ok: Object.keys(errors).length === 0,
     errors,
-    values: { name, contact_name, phone, email, address, city, state, zip, notes },
+    values: {
+      name,
+      contact_name,
+      phone,
+      email,
+      address,
+      city,
+      state,
+      zip,
+      notes,
+      license_number,
+      license_state,
+      license_expiration,
+      dealership_location,
+    },
   };
+}
+
+async function resolveDealerLocation(
+  client: PoolClient,
+  rawName: string | null,
+  existingName: string | null = null,
+): Promise<{ id: string | null; name: string | null }> {
+  const name = (rawName ?? "").trim();
+  if (!name) return { id: null, name: null };
+  const found = await client.query<{ id: string; name: string; active: boolean }>(
+    "SELECT id, name, active FROM locations WHERE lower(name) = lower($1) LIMIT 1",
+    [name],
+  );
+  const row = found.rows[0];
+  if (!row) {
+    throw new ApiError(400, "Select a dealership location from the directory.", {
+      dealership_location: "Select a valid dealership location.",
+    });
+  }
+  if (!row.active && existingName && row.name.toLowerCase() !== existingName.trim().toLowerCase()) {
+    throw new ApiError(400, "Selected dealership location is inactive.", {
+      dealership_location: "Select an active dealership location.",
+    });
+  }
+  return { id: row.id, name: row.name };
 }
 
 export async function createDealer(values: DealerInput, userId: string | null): Promise<Dealer> {
@@ -102,48 +166,114 @@ export async function createDealer(values: DealerInput, userId: string | null): 
     const updated = await updateDealer(existing[0].id, values);
     return updated;
   }
-  const rows = await query<Dealer>(
-    `INSERT INTO dealers (name, contact_name, phone, email, address, city, state, zip, notes, created_by)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-     RETURNING *`,
-    [
-      values.name,
-      values.contact_name,
-      values.phone,
-      values.email,
-      values.address,
-      values.city,
-      values.state,
-      values.zip,
-      values.notes,
+  const id = await withTransaction(async (client) => {
+    const location = await resolveDealerLocation(client, values.dealership_location);
+    const contact = await createContactForRole(
+      client,
+      "dealer",
+      {
+        first_name: "",
+        last_name: "",
+        business_name: values.name,
+        phone: values.phone,
+        email: values.email,
+        address_line1: values.address,
+        city: values.city,
+        state: values.state,
+        zip: values.zip,
+        notes: values.notes,
+        dealership_location: location.name,
+        is_active: true,
+      },
       userId,
-    ],
-  );
-  return rows[0];
+    );
+    const rows = await client.query<{ id: string }>(
+      `INSERT INTO dealers
+         (name, contact_name, phone, email, address, city, state, zip, notes,
+          license_number, license_state, license_expiration,
+          dealership_location_id, dealership_location, contact_id, created_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+       RETURNING id`,
+      [
+        values.name,
+        values.contact_name,
+        values.phone,
+        values.email,
+        values.address,
+        values.city,
+        values.state,
+        values.zip,
+        values.notes,
+        values.license_number,
+        values.license_state,
+        values.license_expiration || null,
+        location.id,
+        location.name,
+        contact.contactId,
+        userId,
+      ],
+    );
+    return rows.rows[0].id;
+  });
+  const dealer = await getDealer(id);
+  if (!dealer) throw new ApiError(500, "Unable to load the new dealer.");
+  return dealer;
 }
 
 export async function updateDealer(id: string, values: DealerInput): Promise<Dealer> {
-  const rows = await query<Dealer>(
-    `UPDATE dealers
-        SET name = $2, contact_name = $3, phone = $4, email = $5, address = $6,
-            city = $7, state = $8, zip = $9, notes = $10
-      WHERE id = $1 AND deleted_at IS NULL
-      RETURNING *`,
-    [
-      id,
-      values.name,
-      values.contact_name,
-      values.phone,
-      values.email,
-      values.address,
-      values.city,
-      values.state,
-      values.zip,
-      values.notes,
-    ],
-  );
-  if (!rows[0]) throw new ApiError(404, "Dealer not found.");
-  return rows[0];
+  if (!isUuid(id)) throw new ApiError(404, "Dealer not found.");
+  await withTransaction(async (client) => {
+    const existingRows = await client.query<Dealer>(
+      `${DEALER_SELECT} WHERE d.id = $1 AND d.deleted_at IS NULL FOR UPDATE OF d`,
+      [id],
+    );
+    const existing = existingRows.rows[0];
+    if (!existing) throw new ApiError(404, "Dealer not found.");
+    const location = values.dealership_location
+      ? await resolveDealerLocation(client, values.dealership_location, existing.dealership_location)
+      : { id: existing.dealership_location_id, name: existing.dealership_location };
+    await client.query(
+      `UPDATE dealers
+          SET name = $2, contact_name = $3, phone = $4, email = $5, address = $6,
+              city = $7, state = $8, zip = $9, notes = $10,
+              license_number = $11, license_state = $12, license_expiration = $13,
+              dealership_location_id = $14, dealership_location = $15
+        WHERE id = $1`,
+      [
+        id,
+        values.name,
+        values.contact_name,
+        values.phone,
+        values.email,
+        values.address,
+        values.city,
+        values.state,
+        values.zip,
+        values.notes,
+        values.license_number,
+        values.license_state,
+        values.license_expiration || null,
+        location.id,
+        location.name,
+      ],
+    );
+    await syncContactForDealer(client, existing.contact_id, {
+      name: values.name,
+      contact_name: values.contact_name,
+      phone: values.phone,
+      email: values.email,
+      address: values.address,
+      city: values.city,
+      state: values.state,
+      zip: values.zip,
+      notes: values.notes,
+      dealership_location_id: location.id,
+      dealership_location: location.name,
+    });
+  });
+  const dealer = await getDealer(id);
+  if (!dealer) throw new ApiError(404, "Dealer not found.");
+  return dealer;
 }
 
 /**
@@ -222,12 +352,42 @@ export async function findOrCreateDealer(
         merged.notes,
       ],
     );
+    await syncContactForDealer(client, current.contact_id, {
+      name: current.name,
+      contact_name: merged.contact_name,
+      phone: merged.phone,
+      email: merged.email,
+      address: merged.address,
+      city: merged.city,
+      state: merged.state,
+      zip: merged.zip,
+      notes: merged.notes,
+    });
     return updated.rows[0];
   }
 
+  const contact = await createContactForRole(
+    client,
+    "dealer",
+    {
+      first_name: "",
+      last_name: "",
+      business_name: clean.name,
+      phone: clean.phone,
+      email: clean.email,
+      address_line1: clean.address,
+      city: clean.city,
+      state: clean.state,
+      zip: clean.zip,
+      notes: clean.notes,
+      dealership_location: null,
+      is_active: true,
+    },
+    null,
+  );
   const inserted = await client.query<Dealer>(
-    `INSERT INTO dealers (name, contact_name, phone, email, address, city, state, zip, notes)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+    `INSERT INTO dealers (name, contact_name, phone, email, address, city, state, zip, notes, contact_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
      RETURNING *`,
     [
       clean.name,
@@ -239,6 +399,7 @@ export async function findOrCreateDealer(
       clean.state,
       clean.zip,
       clean.notes,
+      contact.contactId,
     ],
   );
   return inserted.rows[0];

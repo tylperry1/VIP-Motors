@@ -1929,6 +1929,8 @@ export async function completeTitleTransfer(
   if (employeeRaw && !isUuid(employeeRaw)) errors.completed_by_employee_id = "Select a valid employee.";
   const completion_notes = optionalText(body.completion_notes);
   if (completion_notes && completion_notes.length > 5000) errors.completion_notes = "Completion notes must be 5000 characters or fewer.";
+  const correctionReason = optionalText(body.reason);
+  if (correctionReason && correctionReason.length > 2000) errors.reason = "Reason must be 2000 characters or fewer.";
   if (Object.keys(errors).length > 0) throw new ApiError(400, "Please correct the highlighted completion fields.", errors);
 
   await withTransaction(async (client) => {
@@ -1950,6 +1952,22 @@ export async function completeTitleTransfer(
         });
       }
       employeeId = employeeRaw;
+    }
+    const previousRows = await client.query<{
+      actual_completion_date: string;
+      completed_by_employee_id: string | null;
+      completion_notes: string | null;
+    }>(
+      `SELECT actual_completion_date::text AS actual_completion_date, completed_by_employee_id, completion_notes
+         FROM title_completion_records WHERE transfer_id = $1 FOR UPDATE`,
+      [transferId],
+    );
+    const previous = previousRows.rows[0] ?? null;
+    const completionDateChanged = Boolean(previous && previous.actual_completion_date !== completion_date);
+    if (completionDateChanged && (!correctionReason || correctionReason.length < 3)) {
+      throw new ApiError(400, "Enter a reason for changing the saved completion date.", {
+        reason: "Enter a reason for changing the saved completion date.",
+      });
     }
     await client.query(
       `INSERT INTO title_completion_records
@@ -1979,14 +1997,41 @@ export async function completeTitleTransfer(
       },
       user.id,
     );
-    await logDeadlineActivity(
-      client,
-      transferId,
-      "completed",
-      `Title transfer completed on ${completion_date}. Employee completing the work recorded.${completion_notes ? ` Notes: ${completion_notes}` : ""}`,
-      user.id,
-      { completion_date, completed_by_employee_id: employeeId },
-    );
+    if (previous) {
+      await logDeadlineActivity(
+        client,
+        transferId,
+        completionDateChanged ? "completion_corrected" : "completion_updated",
+        completionDateChanged
+          ? `Completion date corrected from ${previous.actual_completion_date} to ${completion_date}. Reason: ${correctionReason}. Employee completing the work: ${employeeId}.${completion_notes ? ` Notes: ${completion_notes}` : ""}`
+          : `Title transfer completion information updated. Completion date ${completion_date}.${completion_notes ? ` Notes: ${completion_notes}` : ""}`,
+        user.id,
+        {
+          previous_completion_date: previous.actual_completion_date,
+          completion_date,
+          previous_completed_by_employee_id: previous.completed_by_employee_id,
+          completed_by_employee_id: employeeId,
+          reason: correctionReason ?? null,
+          corrected_by: user.id,
+          corrected_at: new Date().toISOString(),
+        },
+      );
+    } else {
+      await logDeadlineActivity(
+        client,
+        transferId,
+        "completed",
+        `Title transfer completed on ${completion_date}. Employee completing the work recorded.${completion_notes ? ` Notes: ${completion_notes}` : ""}`,
+        user.id,
+        {
+          completion_date,
+          completed_by_employee_id: employeeId,
+          reason: correctionReason ?? null,
+          corrected_by: user.id,
+          corrected_at: new Date().toISOString(),
+        },
+      );
+    }
   });
 }
 
