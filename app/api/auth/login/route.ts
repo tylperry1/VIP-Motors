@@ -77,6 +77,7 @@ export async function POST(request: Request) {
     }
 
     await createSession(user.id);
+    await query("UPDATE users SET last_login_at = now() WHERE id = $1", [user.id]);
     await query(
       `INSERT INTO auth_attempts (email, user_id, ip, outcome, stage)
        VALUES ($1, $2, $3, 'success', 'password')`,

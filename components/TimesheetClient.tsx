@@ -30,6 +30,8 @@ type Entry = {
   location_id: string | null;
   location_name: string | null;
   work_date: string;
+  approved_at?: string | null;
+  approved_by_name?: string | null;
 };
 
 type Summary = {
@@ -258,6 +260,30 @@ export function TimesheetClient({
       setEditingId(null);
       setEntries((current) => current.map((item) => (item.id === entryId ? data.entry as Entry : item)));
       setNotice("Correction saved and recorded in the audit history.");
+      await load();
+    } catch {
+      setError("Network error. Please try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function toggleApproval(entry: Entry) {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const response = await fetch(`/api/timesheet/entries/${entry.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: entry.approved_at ? "unapprove" : "approve" }),
+      });
+      const data = (await response.json().catch(() => ({}))) as { error?: string };
+      if (!response.ok) {
+        setError(data.error ?? "Unable to update approval.");
+        return;
+      }
+      setNotice(entry.approved_at ? "Approval removed. Recorded in the audit history." : "Time entry approved. Hourly earnings now count these approved hours.");
       await load();
     } catch {
       setError("Network error. Please try again.");
@@ -697,6 +723,11 @@ export function TimesheetClient({
                                   Corrected
                                 </span>
                               ) : null}
+                              {entry.approved_at ? (
+                                <span className="ml-2 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-emerald-800">
+                                  Approved
+                                </span>
+                              ) : null}
                             </p>
                             <p className="mt-0.5 text-xs text-slate-500">
                               {entry.location_name ?? "Unassigned"} · Break {entry.break_minutes} min · Total{" "}
@@ -713,6 +744,16 @@ export function TimesheetClient({
                           </div>
                           {canSupervise || isSelf ? (
                             <div className="flex shrink-0 items-center gap-1">
+                              {canSupervise && !isSelf && entry.clock_out ? (
+                                <button
+                                  type="button"
+                                  className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                                  disabled={busy}
+                                  onClick={() => toggleApproval(entry)}
+                                >
+                                  {entry.approved_at ? "Unapprove" : "Approve"}
+                                </button>
+                              ) : null}
                               <button
                                 type="button"
                                 className="icon-button"

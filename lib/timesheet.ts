@@ -3,7 +3,7 @@ import { ApiError } from "./api";
 import type { SessionUser } from "./auth";
 import { query, withTransaction } from "./db";
 import { locationScopeClause, type LocationScope } from "./location-filter";
-import { canSupervise } from "./roles";
+import { loadAccessContext, accessHas } from "./access";
 import { BUSINESS_TIMEZONE, zonedDateTimeInputToIso } from "./timezone";
 import { isUuid, optionalText, text } from "./validation";
 
@@ -24,7 +24,53 @@ export type TimeEntry = {
   work_date: string;
   created_at: string;
   updated_at: string;
+  approved_at?: string | null;
+  approved_by?: string | null;
+  approved_by_name?: string | null;
+  approval_note?: string | null;
 };
+
+/** True when the user may work on another employee's time entries. */
+export async function canManageOthersTimesheet(user: { id: string; role: string }, need: "view" | "edit" | "manage" | "export"): Promise<boolean> {
+  const access = await loadAccessContext(user);
+  if (access.master) return true;
+  if (need === "view") return accessHas(access, "timesheets:approve") || accessHas(access, "timesheets:manage");
+  if (need === "edit") return accessHas(access, "timesheets:manage");
+  if (need === "export") return accessHas(access, "timesheets:approve") || accessHas(access, "timesheets:export");
+  return accessHas(access, "timesheets:manage");
+}
+
+/** True when this employee's entries are inside the caller's assigned locations. */
+export async function canWorkWithEmployeeTimesheet(
+  actor: { id: string; role: string },
+  targetUserId: string,
+  need: "view" | "edit" | "manage" | "export",
+): Promise<boolean> {
+  if (actor.id === targetUserId) return true;
+  const access = await loadAccessContext(actor);
+  if (!(await canManageOthersTimesheet(actor, need))) return false;
+  if (access.allLocations) return true;
+  if (access.locationIds.length === 0) return false;
+  // The employee must belong to at least one of the caller's locations.
+  const rows = await query<{ ok: boolean }>(
+    "SELECT EXISTS (SELECT 1 FROM user_locations WHERE user_id = $1 AND location_id = ANY($2::uuid[])) AS ok",
+    [targetUserId, access.locationIds],
+  );
+  return Boolean(rows[0]?.ok);
+}
+
+/** True when the caller can manage the entry's location. */
+async function canManageEntryLocation(
+  actor: { id: string; role: string },
+  locationId: string | null,
+  ownerId: string,
+): Promise<boolean> {
+  if (ownerId === actor.id) return true;
+  const access = await loadAccessContext(actor);
+  if (!accessHas(access, "timesheets:manage")) return false;
+  if (access.allLocations) return true;
+  return Boolean(locationId && access.locationIds.includes(locationId));
+}
 
 type RawTimeEntry = Omit<TimeEntry, "total_hours" | "break_minutes"> & {
   total_hours: string | number | null;
@@ -36,7 +82,8 @@ const TIMEZONE = BUSINESS_TIMEZONE;
 const SELECT = `
   SELECT e.*, u.name AS user_name,
          COALESCE(e.location_name_snapshot, l.name) AS location_name,
-         (e.clock_in AT TIME ZONE '${TIMEZONE}')::date::text AS work_date
+         (e.clock_in AT TIME ZONE '${TIMEZONE}')::date::text AS work_date,
+         e.approved_at, e.approved_by, e.approved_by_name, e.approval_note
     FROM time_entries e
     LEFT JOIN users u ON u.id = e.user_id
     LEFT JOIN locations l ON l.id = e.location_id
@@ -119,11 +166,14 @@ export async function listEntries(params: {
   from?: string;
   to?: string;
   locationScope?: LocationScope;
+  approvedOnly?: boolean;
 }): Promise<TimeEntry[]> {
   const from = params.from && /^\d{4}-\d{2}-\d{2}$/.test(params.from) ? params.from : null;
   const to = params.to && /^\d{4}-\d{2}-\d{2}$/.test(params.to) ? params.to : null;
   const queryParams: unknown[] = [params.userId, from, to];
   let scopeClause = "";
+  queryParams.push(Boolean(params.approvedOnly));
+  const approvedClause = `AND ($4 = false OR e.approved_at IS NOT NULL)`;
   if (params.locationScope) {
     const scope = locationScopeClause("e.location_id", params.locationScope, queryParams.length + 1);
     queryParams.push(...scope.params);
@@ -133,6 +183,7 @@ export async function listEntries(params: {
     `${SELECT}
       WHERE e.user_id = $1
         AND e.deleted_at IS NULL
+        ${approvedClause}
         AND ($2::date IS NULL OR (e.clock_in AT TIME ZONE '${TIMEZONE}')::date >= $2::date)
         AND ($3::date IS NULL OR (e.clock_in AT TIME ZONE '${TIMEZONE}')::date <= $3::date)
         ${scopeClause}
@@ -324,8 +375,11 @@ export async function createManualEntry(
   if (!location) errors.location_id = "Select a dealership location.";
 
   const userId = targetUserId ?? actor.id;
-  if (userId !== actor.id && !canSupervise(actor.role)) {
+  if (userId !== actor.id && !(await canWorkWithEmployeeTimesheet(actor, userId, "edit"))) {
     throw new ApiError(403, "You can only add time entries for yourself.");
+  }
+  if (userId === actor.id && !(await actorCanCreateOwn(actor))) {
+    throw new ApiError(403, "You do not have permission to add time entries.");
   }
   if (!isUuid(userId)) throw new ApiError(400, "Select a user.");
 
@@ -388,7 +442,7 @@ export async function updateEntry(
     [id],
   );
   if (!ownerRows[0]) throw new ApiError(404, "Time entry not found.");
-  if (ownerRows[0].user_id !== actor.id && !canSupervise(actor.role)) {
+  if (ownerRows[0].user_id !== actor.id && !(await canWorkWithEmployeeTimesheet(actor, ownerRows[0].user_id, "edit"))) {
     throw new ApiError(403, "You can only correct your own time entries.");
   }
 
@@ -429,7 +483,7 @@ export async function updateEntry(
     );
     if (!existingRows.rows[0]) throw new ApiError(404, "Time entry not found.");
     const previous = await completeEntry(existingRows.rows[0], client);
-    if (previous.user_id !== actor.id && !canSupervise(actor.role)) {
+    if (previous.user_id !== actor.id && !(await canManageEntryLocation(actor, previous.location_id, previous.user_id))) {
       throw new ApiError(403, "You can only correct your own time entries.");
     }
     if (!requestedLocation && !previous.location_id) {
@@ -462,7 +516,8 @@ export async function updateEntry(
     const updatedRows = await client.query<RawTimeEntry>(
       `UPDATE time_entries
           SET clock_in = $2, clock_out = $3, break_minutes = $4, total_hours = $5, notes = $6,
-              location_id = $7, location_name_snapshot = $8
+              location_id = $7, location_name_snapshot = $8,
+              approved_at = NULL, approved_by = NULL, approved_by_name = NULL, approval_note = NULL
         WHERE id = $1
         RETURNING *, (clock_in AT TIME ZONE '${TIMEZONE}')::date::text AS work_date`,
       [
@@ -518,10 +573,11 @@ export async function listEntryAudits(entryId: string): Promise<
 }
 
 export async function deleteEntry(id: string, input: { reason?: unknown }, actor: SessionUser): Promise<void> {
-  if (!canSupervise(actor.role)) {
-    throw new ApiError(403, "Only managers and administrators can delete time entries.");
-  }
   if (!isUuid(id)) throw new ApiError(404, "Time entry not found.");
+  const allowed = await canManageOthersTimesheet(actor, "manage");
+  if (!allowed) {
+    throw new ApiError(403, "Only authorized managers and administrators can delete time entries.");
+  }
   const reason = text(input.reason).slice(0, 500) || "Deleted by supervisor";
 
   await withTransaction(async (client) => {
@@ -532,6 +588,9 @@ export async function deleteEntry(id: string, input: { reason?: unknown }, actor
     );
     if (!existingRows.rows[0]) throw new ApiError(404, "Time entry not found.");
     const previous = normalize(existingRows.rows[0]);
+    if (!(await canManageEntryLocation(actor, previous.location_id, previous.user_id))) {
+      throw new ApiError(403, "You can only delete time entries at your assigned locations.");
+    }
 
     await client.query(
       `INSERT INTO time_entry_audits
@@ -540,5 +599,71 @@ export async function deleteEntry(id: string, input: { reason?: unknown }, actor
       [id, previous.user_id, actor.id, actor.name, reason, JSON.stringify(previous)],
     );
     await client.query("UPDATE time_entries SET deleted_at = now(), deleted_by = $2 WHERE id = $1", [id, actor.id]);
+  });
+}
+
+
+async function actorCanCreateOwn(actor: { id: string; role: string }): Promise<boolean> {
+  const access = await loadAccessContext(actor);
+  return access.master || accessHas(access, "timesheets:create") || accessHas(access, "*");
+}
+
+/**
+ * Approves or removes approval for a time entry. Approval is an audited action
+ * limited to users with the timesheet approve/manage permission (or Master Admin).
+ */
+export async function setEntryApproval(
+  id: string,
+  approved: boolean,
+  note: string | null,
+  actor: SessionUser,
+): Promise<TimeEntry> {
+  if (!isUuid(id)) throw new ApiError(404, "Time entry not found.");
+  return withTransaction(async (client) => {
+    const rows = await client.query<RawTimeEntry>(
+      `SELECT *, (clock_in AT TIME ZONE '${TIMEZONE}')::date::text AS work_date
+         FROM time_entries WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`,
+      [id],
+    );
+    if (!rows.rows[0]) throw new ApiError(404, "Time entry not found.");
+    const previous = await completeEntry(rows.rows[0], client);
+    const access = await loadAccessContext(actor);
+    const canApprove = access.master || accessHas(access, "timesheets:approve") || accessHas(access, "timesheets:manage");
+    if (!canApprove) throw new ApiError(403, "You do not have permission to approve time entries.");
+    if (previous.user_id === actor.id && !access.master) {
+      throw new ApiError(403, "You cannot approve your own time entries.");
+    }
+    if (!access.allLocations && previous.location_id && !access.locationIds.includes(previous.location_id)) {
+      throw new ApiError(403, "This time entry is outside your assigned dealership locations.");
+    }
+    if (!previous.clock_out) throw new ApiError(409, "Only completed shifts can be approved.");
+    const before = { approved_at: previous.approved_at ?? null, approved_by_name: previous.approved_by_name ?? null, approval_note: previous.approval_note ?? null };
+    const updated = await client.query<RawTimeEntry>(
+      `UPDATE time_entries
+          SET approved_at = ${approved ? "now()" : "NULL"},
+              approved_by = ${approved ? "$2" : "NULL"},
+              approved_by_name = ${approved ? "$3" : "NULL"},
+              approval_note = ${approved ? "$4" : "NULL"}
+        WHERE id = $1
+        RETURNING *, (clock_in AT TIME ZONE '${TIMEZONE}')::date::text AS work_date`,
+      approved ? [id, actor.id, actor.name, note] : [id],
+    );
+    const entry = await completeEntry(updated.rows[0], client);
+    await client.query(
+      `INSERT INTO time_entry_audits
+         (time_entry_id, user_id, changed_by, changed_by_name, reason, action, previous_values, new_values)
+       VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb)`,
+      [
+        id,
+        previous.user_id,
+        actor.id,
+        actor.name,
+        note || (approved ? "Time entry approved" : "Time entry approval removed"),
+        approved ? "approval" : "approval_removed",
+        JSON.stringify(before),
+        JSON.stringify({ approved_at: entry.approved_at ?? null, approved_by_name: entry.approved_by_name ?? null, approval_note: entry.approval_note ?? null }),
+      ],
+    );
+    return entry;
   });
 }

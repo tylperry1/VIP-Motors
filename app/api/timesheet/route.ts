@@ -1,20 +1,29 @@
 import { ApiError, apiHandler, readJson } from "@/lib/api";
-import { requireUser } from "@/lib/auth";
+import { requireAccess } from "@/lib/access";
 import { resolveLocationFilter } from "@/lib/location-filter";
-import { canSupervise } from "@/lib/roles";
-import { createManualEntry, getTimesheetSummary, listEntries } from "@/lib/timesheet";
+import { canWorkWithEmployeeTimesheet, createManualEntry, getTimesheetSummary, listEntries } from "@/lib/timesheet";
 import { isUuid } from "@/lib/validation";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
   return apiHandler(async () => {
-    const user = await requireUser();
+    const { user } = await requireAccess("timesheets:view", "You do not have permission to view timesheets.");
     const url = new URL(request.url);
     const requestedUser = url.searchParams.get("userId") ?? "";
     const userId = requestedUser && requestedUser !== user.id ? requestedUser : user.id;
-    if (userId !== user.id && !canSupervise(user.role)) {
-      throw new ApiError(403, "You can only view your own timesheet.");
+    let viewingOther = userId !== user.id;
+    if (viewingOther && !(await canWorkWithEmployeeTimesheet(user, userId, "view"))) {
+      // A supervisor may also review entries that physically sit at their assigned location.
+      const { loadAccessContext, accessHas } = await import("@/lib/access");
+      const access = await loadAccessContext(user);
+      const canSeeLocationEntries =
+        access.master ||
+        ((accessHas(access, "timesheets:approve") || accessHas(access, "timesheets:manage")) &&
+          (access.allLocations || access.locationIds.length > 0));
+      if (!canSeeLocationEntries) throw new ApiError(403, "You can only view your own timesheet.");
+      viewingOther = true;
+      void viewingOther;
     }
     if (!isUuid(userId)) throw new ApiError(400, "Invalid user.");
 
@@ -31,11 +40,11 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   return apiHandler(async () => {
-    const user = await requireUser();
+    const { user } = await requireAccess("timesheets:create", "You do not have permission to add time entries.");
     const body = await readJson(request);
     const targetUserId =
       typeof body.user_id === "string" && body.user_id && body.user_id !== user.id ? body.user_id : undefined;
-    if (targetUserId && !canSupervise(user.role)) {
+    if (targetUserId && !(await canWorkWithEmployeeTimesheet(user, targetUserId, "edit"))) {
       throw new ApiError(403, "You can only add time entries for yourself.");
     }
     const id = await createManualEntry(body, user, targetUserId);

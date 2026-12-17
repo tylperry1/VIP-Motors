@@ -10,12 +10,14 @@ import {
   parseBmvTemplateIds,
   readBmvFormData,
 } from "@/lib/bmv-upload";
+import { requireAccess } from "@/lib/access";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 export async function GET(request: Request) {
   return apiHandler(async () => {
+    await requireAccess("bmv:view");
     await requireUser();
     const url = new URL(request.url);
     const forms = await listBmvLibraryForms({
@@ -31,6 +33,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   return apiHandler(async () => {
+    await requireAccess("bmv:manage");
     const user = await requireUser();
     const { form, file } = await readBmvFormData(request);
     const result = validateBmvLibraryFormInput({

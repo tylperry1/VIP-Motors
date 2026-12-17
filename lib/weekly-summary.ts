@@ -362,13 +362,20 @@ export async function buildWeeklyReport(params: {
     titleBaseParams.push(bmvLocationId);
     titleBmvClause = `AND t.bmv_location_id = $${titleBaseParams.length}::uuid`;
   }
+  // Work Summary "titles processed" counts BMV submissions during the week
+  // (saved title activity), not later workflow completion.
   const completionBaseParams: unknown[] = [weekStart, weekEnd];
   const completionScope = locationScopeClause(
-    "COALESCE(tc.dealership_location_id, v.dealership_location_id)",
+    "COALESCE(t.dealership_location_id, v.dealership_location_id)",
     locationScope,
     completionBaseParams.length + 1,
   );
   completionBaseParams.push(...completionScope.params);
+  let completionBmvClause = "";
+  if (bmvLocationId) {
+    completionBaseParams.push(bmvLocationId);
+    completionBmvClause = `AND t.bmv_location_id = $${completionBaseParams.length}::uuid`;
+  }
   const entryBaseParams: unknown[] = [userId, weekStart, weekEnd];
   const entryScope = locationScopeClause("e.location_id", locationScope, entryBaseParams.length + 1);
   entryBaseParams.push(...entryScope.params);
@@ -446,12 +453,15 @@ export async function buildWeeklyReport(params: {
       titleBaseParams,
     ),
     query<{ vehicle_id: string; dealership_location_id: string | null }>(
-      `SELECT DISTINCT tc.vehicle_id, COALESCE(tc.dealership_location_id, v.dealership_location_id) AS dealership_location_id
-         FROM title_completions tc
-         JOIN vehicles v ON v.id = tc.vehicle_id AND v.deleted_at IS NULL
-        WHERE (tc.completed_at AT TIME ZONE '${tz}')::date BETWEEN $1::date AND $2::date
-          AND ${completionScope.sql}
-        ORDER BY tc.vehicle_id ASC`,
+      `SELECT DISTINCT t.vehicle_id, COALESCE(t.dealership_location_id, v.dealership_location_id) AS dealership_location_id
+         FROM title_transactions t
+         JOIN vehicles v ON v.id = t.vehicle_id AND v.deleted_at IS NULL
+        WHERE t.transaction_type = 'bmv_submission'
+          AND t.excluded_at IS NULL
+          AND t.deleted_at IS NULL
+          AND COALESCE(t.submission_date, t.transaction_date) BETWEEN $1::date AND $2::date
+          AND ${completionScope.sql} ${completionBmvClause}
+        ORDER BY t.vehicle_id ASC`,
       completionBaseParams,
     ),
     query<{
@@ -934,7 +944,10 @@ export async function canAccessRevision(
   revision: WeeklyRevision,
   actor: { id: string; role: string },
 ): Promise<boolean> {
-  return revision.user_id === actor.id || canSupervise(actor.role);
+  if (revision.user_id === actor.id) return true;
+  const { loadAccessContext, accessHas } = await import("./access");
+  const access = await loadAccessContext({ id: actor.id, role: actor.role as never });
+  return accessHas(access, "weekly_summary:approve") || accessHas(access, "weekly_summary:manage") || accessHas(access, "timesheets:approve");
 }
 
 function countActivitiesForList(activities: WeeklyTitleActivity[], completed: number): WeeklyTitleCounts {
@@ -1149,8 +1162,12 @@ export async function submitWeeklyReport(params: {
   if (!validDateString(weekStart) || !isMonday(weekStart)) {
     throw new ApiError(400, "The selected week is not valid. Choose a Monday through Sunday week.");
   }
-  if (actor.id !== userId && !canSupervise(actor.role)) {
-    throw new ApiError(403, "You can only submit your own weekly report.");
+  if (actor.id !== userId) {
+    const { loadAccessContext, accessHas } = await import("./access");
+    const access = await loadAccessContext({ id: actor.id, role: actor.role as never });
+    if (!accessHas(access, "weekly_summary:approve") && !accessHas(access, "timesheets:approve")) {
+      throw new ApiError(403, "You can only submit your own weekly report.");
+    }
   }
   await getWeeklyEmployee(userId);
   const reason = text(params.correctionReason);

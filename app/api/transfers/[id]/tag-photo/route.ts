@@ -3,6 +3,7 @@ import { createAttachment, resolveUploadMime } from "@/lib/attachments";
 import { requireUser } from "@/lib/auth";
 import { linkTagPhotoToCurrentTagRecord } from "@/lib/title-deadlines";
 import { isUuid } from "@/lib/validation";
+import { requireAccess } from "@/lib/access";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -11,6 +12,7 @@ type Params = { params: Promise<{ id: string }> };
 
 export async function POST(request: Request, { params }: Params) {
   return apiHandler(async () => {
+    await requireAccess("transfers:edit");
     const user = await requireUser();
     const { id } = await params;
     if (!isUuid(id)) throw new ApiError(404, "Transfer not found.");

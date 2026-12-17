@@ -5,6 +5,7 @@ import { EarningsSubnav } from "@/components/EarningsSubnav";
 import { PaymentHistoryList } from "@/components/PaymentHistoryList";
 import { RecordPaymentButton } from "@/components/RecordPaymentButton";
 import { requirePageUser } from "@/lib/auth";
+import { accessHas, canViewAllEarnings, loadAccessContext } from "@/lib/access";
 import {
   formatEarningsDateTime,
   getEarningsDashboard,
@@ -12,7 +13,7 @@ import {
   rateDisplayPeriod,
 } from "@/lib/earnings";
 import { formatDate, formatHours, formatLongDate, formatMoney, todayIso } from "@/lib/format";
-import { canSupervise, isAdminRole } from "@/lib/roles";
+
 import { isUuid } from "@/lib/validation";
 
 export const dynamic = "force-dynamic";
@@ -45,8 +46,12 @@ function DashboardCard({
 
 export default async function EarningsPage({ searchParams }: { searchParams: SearchParams }) {
   const user = await requirePageUser();
+  const access = await loadAccessContext(user);
   const params = await searchParams;
-  const supervise = canSupervise(user.role);
+  // Other employees' earnings open only with the explicit view-all permission.
+  const supervise = canViewAllEarnings(access, "earnings");
+  const canRecordPayments = accessHas(access, "payments:create");
+  const canOpenRateSettings = accessHas(access, "compensation:view") || accessHas(access, "compensation:edit");
   const requestedUserId =
     supervise && typeof params.userId === "string" && isUuid(params.userId) ? params.userId : null;
   const from = typeof params.from === "string" ? params.from : null;
@@ -59,6 +64,7 @@ export default async function EarningsPage({ searchParams }: { searchParams: Sea
     userId: requestedUserId,
     from,
     to,
+    canViewAll: supervise,
   });
   const selectedEmployee = dashboard.scope.userId
     ? dashboard.scope.users.find((employee) => employee.id === dashboard.scope.userId) ?? null
@@ -76,11 +82,11 @@ export default async function EarningsPage({ searchParams }: { searchParams: Sea
             <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-brand-600">VIP Motors</p>
             <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900">Earnings &amp; Pay</h1>
             <p className="mt-1 text-sm text-slate-500">
-              Expected earnings from counted hours and qualifying completed titles, payments actually received, and
-              outstanding balances. Monday–Sunday work weeks.
+              Expected earnings from approved timesheet hours and recorded BMV submissions, payments actually received,
+              and outstanding balances. Monday–Sunday work weeks.
             </p>
           </div>
-          {supervise ? (
+          {supervise && canRecordPayments ? (
             <div className="w-full sm:w-auto">
               <RecordPaymentButton
                 employees={dashboard.scope.users}
@@ -92,7 +98,7 @@ export default async function EarningsPage({ searchParams }: { searchParams: Sea
             </div>
           ) : null}
         </div>
-        <EarningsSubnav canAdmin={isAdminRole(user.role)} />
+        <EarningsSubnav canAdmin={canOpenRateSettings || supervise} />
       </div>
 
       <section className="card mt-5 p-4 sm:p-5" aria-label="Earnings filters">
@@ -303,7 +309,7 @@ export default async function EarningsPage({ searchParams }: { searchParams: Sea
                 dates.
               </p>
             </div>
-            {isAdminRole(user.role) && dashboard.scope.userId ? (
+            {canOpenRateSettings && dashboard.scope.userId ? (
               <Link href={`/earnings/settings?userId=${dashboard.scope.userId}`} className="btn-secondary">
                 Pay Rate Settings
               </Link>

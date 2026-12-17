@@ -9,11 +9,13 @@ import {
   listCustomers,
   validateCustomerInput,
 } from "@/lib/customers";
+import { requireAccess } from "@/lib/access";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
   return apiHandler(async () => {
+    await requireAccess("customers:view");
     await requireUser();
     const url = new URL(request.url);
     const { scope } = await resolveLocationFilter(url.searchParams.getAll("locations"));
@@ -32,6 +34,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   return apiHandler(async () => {
+    await requireAccess("customers:create");
     const user = await requireUser();
     const body = await readJson(request);
 

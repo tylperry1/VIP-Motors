@@ -2,6 +2,9 @@ import { Pool, types, type PoolClient, type QueryResultRow } from "pg";
 
 // Return DATE columns as plain YYYY-MM-DD strings so they map directly onto <input type="date">.
 types.setTypeParser(1082, (value) => value);
+// TIMESTAMP WITHOUT TIME ZONE (used by `date_col::text` casts) as the plain text value,
+// so `submission_date::text` yields "YYYY-MM-DD" and not a UTC-shifted Date string.
+types.setTypeParser(1114, (value) => value);
 // BIGINT (file sizes) as numbers; document sizes stay far below Number.MAX_SAFE_INTEGER.
 types.setTypeParser(20, (value) => Number(value));
 

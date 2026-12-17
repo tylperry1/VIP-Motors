@@ -8,6 +8,7 @@ const COOKIE_NAME = "vip_session";
 const SESSION_TTL_SECONDS = 60 * 60 * 8;
 
 import { isAdminRole, isMasterAdminRole, type UserRole } from "./roles";
+import { accessHas, loadAccessContext, type AccessContext } from "./access";
 
 export type { UserRole };
 export { isAdminRole, isMasterAdminRole };
@@ -17,6 +18,8 @@ export type SessionUser = {
   name: string;
   email: string;
   role: UserRole;
+  /** Assigned role key from the roles table (may be a custom role). */
+  roleKey: string;
   twoFactorEnabled: boolean;
 };
 
@@ -25,6 +28,7 @@ type UserRow = {
   name: string;
   email: string;
   role: UserRole;
+  role_key: string | null;
   is_active: boolean;
   two_factor_enabled_at: string | null;
   session_version: number;
@@ -89,7 +93,7 @@ export async function getCurrentUser(): Promise<SessionUser | null> {
   if (!userId) return null;
 
   const rows = await query<UserRow>(
-    "SELECT id, name, email, role, is_active, two_factor_enabled_at, session_version FROM users WHERE id = $1 LIMIT 1",
+    "SELECT id, name, email, role, role_key, is_active, two_factor_enabled_at, session_version FROM users WHERE id = $1 LIMIT 1",
     [userId],
   );
   const user = rows[0];
@@ -101,6 +105,7 @@ export async function getCurrentUser(): Promise<SessionUser | null> {
     name: user.name,
     email: user.email,
     role: user.role,
+    roleKey: user.role_key || user.role,
     twoFactorEnabled: Boolean(user.two_factor_enabled_at),
   };
 }
@@ -113,8 +118,27 @@ export async function requireUser(): Promise<SessionUser> {
 
 export async function requireAdmin(): Promise<SessionUser> {
   const user = await requireUser();
-  if (!isAdminRole(user.role)) throw new ApiError(403, "Administrator access is required.");
+  if (isMasterAdminRole(user.role)) return user;
+  const access = await loadAccessContext(user);
+  if (!accessHas(access, "administration:manage") && !accessHas(access, "users:manage")) {
+    throw new ApiError(403, "Administrator access is required.");
+  }
   return user;
+}
+
+/** Requires a specific permission from the user's role. */
+export async function requirePermission(permission: string, message?: string): Promise<SessionUser> {
+  const user = await requireUser();
+  const access = await loadAccessContext(user);
+  if (!accessHas(access, permission)) {
+    throw new ApiError(403, message ?? "You do not have permission to do this.");
+  }
+  return user;
+}
+
+export async function getAccess(): Promise<{ user: SessionUser; access: AccessContext }> {
+  const user = await requireUser();
+  return { user, access: await loadAccessContext(user) };
 }
 
 export async function requireMasterAdmin(): Promise<SessionUser> {
@@ -132,7 +156,17 @@ export async function requirePageUser(): Promise<SessionUser> {
 
 export async function requirePageAdmin(): Promise<SessionUser> {
   const user = await requirePageUser();
-  if (!isAdminRole(user.role)) redirect("/vehicles");
+  if (isMasterAdminRole(user.role)) return user;
+  const access = await loadAccessContext(user);
+  if (!accessHas(access, "administration:manage") && !accessHas(access, "users:manage")) redirect("/dashboard");
+  return user;
+}
+
+/** Page-level guard for a permission. Redirects when the permission is missing. */
+export async function requirePagePermission(permission: string): Promise<SessionUser> {
+  const user = await requirePageUser();
+  const access = await loadAccessContext(user);
+  if (!accessHas(access, permission)) redirect("/dashboard");
   return user;
 }
 

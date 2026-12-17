@@ -1,7 +1,6 @@
 import { ApiError, apiHandler } from "@/lib/api";
-import { requireUser } from "@/lib/auth";
+import { accessHas, requireAccess } from "@/lib/access";
 import { isAllLocationScope, resolveLocationFilter } from "@/lib/location-filter";
-import { canSupervise } from "@/lib/roles";
 import { isUuid } from "@/lib/validation";
 import { normalizeWeekStart } from "@/lib/weeks";
 import {
@@ -15,11 +14,12 @@ export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
   return apiHandler(async () => {
-    const user = await requireUser();
+    const { user, access } = await requireAccess("weekly_summary:view");
     const url = new URL(request.url);
     const requestedUserId = url.searchParams.get("userId") ?? "";
     const userId = requestedUserId && requestedUserId !== user.id ? requestedUserId : user.id;
-    if (userId !== user.id && !canSupervise(user.role)) {
+    const canReviewOthers = accessHas(access, "weekly_summary:approve") || accessHas(access, "timesheets:approve");
+    if (userId !== user.id && !canReviewOthers) {
       throw new ApiError(403, "You can only view your own weekly summary.");
     }
     if (!isUuid(userId)) throw new ApiError(400, "Select a valid employee.");
@@ -30,14 +30,17 @@ export async function GET(request: Request) {
       throw new ApiError(400, "Invalid BMV location filter.");
     }
     const bmvLocationId = requestedBmvLocationId || null;
-    const filteredView = !isAllLocationScope(scope) || Boolean(bmvLocationId);
+    // A user's own weekly summary is always their complete personal summary.
+    // Location filters only narrow other employees' records the user reviews.
+    const effectiveScope = userId === user.id ? ({ mode: "all" } as const) : scope;
+    const filteredView = userId !== user.id && (!isAllLocationScope(effectiveScope) || Boolean(bmvLocationId));
     const [data, rawLatestRevision] = await Promise.all([
-      buildWeeklyReport({ userId, weekStart, locationScope: scope, bmvLocationId }),
+      buildWeeklyReport({ userId, weekStart, locationScope: effectiveScope, bmvLocationId }),
       getLatestRevision(userId, weekStart),
     ]);
     let latestRevision = rawLatestRevision;
-    if (latestRevision && !isAllLocationScope(scope)) {
-      latestRevision = filterWeeklyRevisionForLocation(latestRevision, scope);
+    if (latestRevision && !isAllLocationScope(effectiveScope)) {
+      latestRevision = filterWeeklyRevisionForLocation(latestRevision, effectiveScope);
     }
     if (latestRevision && bmvLocationId) {
       latestRevision = filterWeeklyRevisionForBmvLocation(latestRevision, bmvLocationId);

@@ -1,16 +1,18 @@
 import { ApiError, apiHandler } from "@/lib/api";
 import { listAttachments, createAttachment } from "@/lib/attachments";
-import { requireUser } from "@/lib/auth";
+import { getAccess, requireUser } from "@/lib/auth";
 import { query } from "@/lib/db";
 import { isAttachmentEntityType } from "@/lib/document-paths";
 import { canSupervise } from "@/lib/roles";
 import { isUuid } from "@/lib/validation";
+import { requireAccess } from "@/lib/access";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 export async function GET(request: Request) {
   return apiHandler(async () => {
+    await requireAccess("documents:view");
     const user = await requireUser();
     const url = new URL(request.url);
     const entityType = url.searchParams.get("entityType");
@@ -23,7 +25,8 @@ export async function GET(request: Request) {
         [entityId],
       );
       if (!rows[0]) throw new ApiError(404, "Payment record not found.");
-      if (rows[0].user_id !== user.id && !canSupervise(user.role)) {
+      const { access } = await getAccess();
+      if (rows[0].user_id !== user.id && !access.master && !access.permissions.has("payments:view_all") && !access.permissions.has("payments:manage")) {
         throw new ApiError(403, "You cannot view this payment proof.");
       }
     }
@@ -34,6 +37,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   return apiHandler(async () => {
+    await requireAccess("documents:create");
     const user = await requireUser();
     let form: FormData;
     try {
@@ -43,8 +47,8 @@ export async function POST(request: Request) {
     }
 
     const entityType = form.get("entityType");
-    if (entityType === "payment" && !canSupervise(user.role)) {
-      throw new ApiError(403, "Only managers and administrators can upload payment proof.");
+    if (entityType === "payment") {
+      await requireAccess("payments:create", "Only authorized staff can upload payment proof.");
     }
 
     const file = form.get("file");

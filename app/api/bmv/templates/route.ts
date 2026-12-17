@@ -5,11 +5,13 @@ import {
   listBmvTemplates,
   validateBmvTemplateInput,
 } from "@/lib/bmv-documents";
+import { requireAccess } from "@/lib/access";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
   return apiHandler(async () => {
+    await requireAccess("bmv:view");
     await requireUser();
     const url = new URL(request.url);
     const activeParam = url.searchParams.get("active");
@@ -25,6 +27,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   return apiHandler(async () => {
+    await requireAccess("bmv:manage");
     const user = await requireAdmin();
     const body = await readJson(request);
     const result = validateBmvTemplateInput(body);

@@ -62,8 +62,12 @@ export async function resolveExportSource(
 
   const requestedUserId = url.searchParams.get("userId") ?? "";
   const userId = requestedUserId && requestedUserId !== user.id ? requestedUserId : user.id;
-  if (userId !== user.id && !canSupervise(user.role)) {
-    throw new ApiError(403, "You can only view or export your own weekly summary.");
+  if (userId !== user.id) {
+    const { loadAccessContext, accessHas } = await import("./access");
+    const access = await loadAccessContext({ id: user.id, role: user.role as never });
+    if (!accessHas(access, "weekly_summary:approve") && !accessHas(access, "reports:view")) {
+      throw new ApiError(403, "You can only view or export your own weekly summary.");
+    }
   }
   if (!isUuid(userId)) throw new ApiError(400, "Select a valid employee.");
   const weekStart = normalizeWeekStart(url.searchParams.get("week"));

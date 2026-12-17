@@ -31,6 +31,7 @@ type ShellUser = {
   name: string;
   email: string;
   role: UserRole;
+  permissions: string[];
 };
 
 type NavItem = {
@@ -40,8 +41,8 @@ type NavItem = {
   exact?: boolean;
 };
 
-function isAdmin(role: string): boolean {
-  return role === "admin" || role === "master_admin";
+function can(permissions: string[], key: string): boolean {
+  return permissions.includes("*") || permissions.includes(key);
 }
 
 export function AppShell({
@@ -93,65 +94,75 @@ export function AppShell({
     }
   }
 
+  const perms = user.permissions ?? [];
+  const isAdmin = can(perms, "users:manage") || can(perms, "administration:manage") || can(perms, "administration:edit");
+
   const mainItems: NavItem[] = [
     { href: "/dashboard", label: "Dashboard", icon: DashboardIcon, exact: true },
-    { href: "/bmv-documents", label: "BMV Document Center", icon: FileIcon },
-    { href: "/vehicles", label: "Vehicles & Titles", icon: CarIcon },
-    { href: "/transfers", label: "Customer Title Transfers", icon: SendIcon },
-    { href: "/title-deadlines", label: "Customer Title Deadlines", icon: ClockIcon },
-    { href: "/customers", label: "CUSTOMERS", icon: UsersIcon },
-    { href: "/dealers", label: "Dealers", icon: UsersIcon },
-    { href: "/contacts", label: "All Contacts", icon: UsersIcon },
+    ...(can(perms, "bmv:view") ? [{ href: "/bmv-documents", label: "BMV Document Center", icon: FileIcon }] : []),
+    ...(can(perms, "vehicles:view") || can(perms, "titles:view") ? [{ href: "/vehicles", label: "Vehicles & Titles", icon: CarIcon }] : []),
+    ...(can(perms, "transfers:view") ? [{ href: "/transfers", label: "Customer Title Transfers", icon: SendIcon }] : []),
+    ...(can(perms, "transfers:view") ? [{ href: "/title-deadlines", label: "Customer Title Deadlines", icon: ClockIcon }] : []),
+    ...(can(perms, "customers:view") ? [{ href: "/customers", label: "CUSTOMERS", icon: UsersIcon }] : []),
+    ...(can(perms, "dealers:view") ? [{ href: "/dealers", label: "Dealers", icon: UsersIcon }] : []),
+    ...(can(perms, "customers:view") || can(perms, "dealers:view") ? [{ href: "/contacts", label: "All Contacts", icon: UsersIcon }] : []),
     { href: "/timesheet", label: "Timesheet", icon: CalendarIcon },
     { href: "/weekly-summary", label: "WEEKLY SUMMARY", icon: CalendarIcon },
     { href: "/earnings", label: "Earnings & Pay", icon: ReceiptIcon },
-    { href: "/expenses", label: "Expenses", icon: ReceiptIcon },
+    ...(can(perms, "expenses:view") ? [{ href: "/expenses", label: "Expenses", icon: ReceiptIcon }] : []),
   ];
 
   const settingsItems: NavItem[] = [
     { href: "/settings/account", label: "Account Settings", icon: UserIcon },
-    ...(isAdmin(user.role)
+    ...(isAdmin
       ? [
           { href: "/settings/locations", label: "Locations", icon: MapPinIcon },
           { href: "/settings/bmv-locations", label: "BMV Locations", icon: MapPinIcon },
           { href: "/settings/tag-rules", label: "Tag Rules & Deadlines", icon: ClockIcon },
         ]
       : []),
-    ...(isAdmin(user.role)
+    ...(isAdmin
+      ? [{ href: "/settings/recently-deleted", label: "Recently Deleted", icon: TrashIcon }]
+      : []),
+    ...(can(perms, "users:view") || isAdmin
       ? [
           { href: "/settings/admin", label: "Administration", icon: SettingsIcon },
-          { href: "/settings/recently-deleted", label: "Recently Deleted", icon: TrashIcon },
+          { href: "/settings/admin/users", label: "Users & Permissions", icon: UsersIcon },
         ]
       : []),
   ];
 
   const mobilePrimary: NavItem[] = [
     { href: "/dashboard", label: "Dashboard", icon: DashboardIcon, exact: true },
-    { href: "/vehicles", label: "Vehicles", icon: CarIcon },
-    { href: "/customers", label: "Customers", icon: UsersIcon },
+    ...(can(perms, "vehicles:view") || can(perms, "titles:view")
+      ? [{ href: "/vehicles", label: "Vehicles", icon: CarIcon }]
+      : can(perms, "timesheets:approve")
+        ? [{ href: "/timesheet", label: "Time Clock", icon: ClockIcon }]
+        : [{ href: "/earnings", label: "Earnings", icon: ReceiptIcon }]),
+    ...(can(perms, "customers:view")
+      ? [{ href: "/customers", label: "Customers", icon: UsersIcon }]
+      : [{ href: "/weekly-summary", label: "Weekly", icon: CalendarIcon }]),
     { href: "/timesheet", label: "Time Clock", icon: ClockIcon },
   ];
 
   const moreItems: NavItem[] = [
-    { href: "/bmv-documents", label: "BMV Document Center", icon: FileIcon },
-    { href: "/transfers", label: "Title Transfers", icon: SendIcon },
-    { href: "/title-deadlines", label: "Customer Title Deadlines", icon: ClockIcon },
-    { href: "/dealers", label: "Dealers", icon: UsersIcon },
-    { href: "/contacts", label: "All Contacts", icon: UsersIcon },
-    { href: "/expenses", label: "Expenses", icon: ReceiptIcon },
-    { href: "/weekly-summary", label: "Weekly Summary", icon: CalendarIcon },
-    { href: "/earnings", label: "Earnings & Pay", icon: ReceiptIcon },
+    ...mainItems.filter((item) => !["/dashboard", "/vehicles", "/customers", "/timesheet"].includes(item.href)),
     { href: "/settings/account", label: "Settings", icon: SettingsIcon },
   ];
 
   const moreSettings: NavItem[] = [
-    ...(isAdmin(user.role)
+    ...(isAdmin
       ? [
           { href: "/settings/locations", label: "Dealership Locations", icon: MapPinIcon },
           { href: "/settings/bmv-locations", label: "BMV Locations", icon: MapPinIcon },
           { href: "/settings/tag-rules", label: "Tag Rules & Deadlines", icon: ClockIcon },
-          { href: "/settings/admin", label: "Administration", icon: SettingsIcon },
           { href: "/settings/recently-deleted", label: "Recently Deleted", icon: TrashIcon },
+        ]
+      : []),
+    ...(can(perms, "users:view") || isAdmin
+      ? [
+          { href: "/settings/admin", label: "Administration", icon: SettingsIcon },
+          { href: "/settings/admin/users", label: "Users & Permissions", icon: UsersIcon },
         ]
       : []),
   ];

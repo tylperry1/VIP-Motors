@@ -1,11 +1,13 @@
 import { ApiError, apiHandler, readJson } from "@/lib/api";
 import { requireAdmin, requireUser } from "@/lib/auth";
 import { addBmvState, listBmvStates } from "@/lib/bmv-documents";
+import { requireAccess } from "@/lib/access";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
   return apiHandler(async () => {
+    await requireAccess("bmv:view");
     await requireUser();
     const url = new URL(request.url);
     const includeInactive = ["1", "true"].includes(url.searchParams.get("includeInactive") ?? "");
@@ -16,6 +18,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   return apiHandler(async () => {
+    await requireAccess("bmv:manage");
     const user = await requireAdmin();
     const body = await readJson(request);
     const code = typeof body.code === "string" ? body.code : "";

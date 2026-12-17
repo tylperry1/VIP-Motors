@@ -1,0 +1,53 @@
+import { ApiError, apiHandler, readJson } from "@/lib/api";
+import { requireAccess } from "@/lib/access";
+import { correctSubmissionAttribution, listSubmissionEarnings, reverseSubmissionEarnings, reconcileHistoricalSubmissions } from "@/lib/earnings";
+import { isUuid, text } from "@/lib/validation";
+
+export const dynamic = "force-dynamic";
+
+/** Lists BMV submissions with their per-title earnings records and audit history. */
+export async function GET(request: Request) {
+  return apiHandler(async () => {
+    await requireAccess("earnings:view_all", "You do not have permission to review employee earnings.");
+    const url = new URL(request.url);
+    const submissions = await listSubmissionEarnings({
+      userId: url.searchParams.get("userId"),
+      from: url.searchParams.get("from"),
+      to: url.searchParams.get("to"),
+      status: url.searchParams.get("status"),
+      limit: Number(url.searchParams.get("limit")) || 300,
+    });
+    return Response.json({ submissions });
+  });
+}
+
+/**
+ * POST body:
+ *  - { action: "reverse", submissionId, reason }  -> reverse a submission's earnings (authorized review)
+ *  - { action: "reattribute", submissionId, user_id, reason } -> correct attribution with audit
+ *  - { action: "reconcile", apply?: boolean, reason?, from?, to? } -> historical reconciliation
+ */
+export async function POST(request: Request) {
+  return apiHandler(async () => {
+    const body = await readJson(request);
+    const action = text(body.action) || "reconcile";
+    if (action === "reverse") {
+      const { user } = await requireAccess("earnings:manage", "Only administrators can reverse a BMV submission.");
+      const submissionId = text(body.submissionId ?? body.submission_id);
+      const result = await reverseSubmissionEarnings(user, submissionId, body);
+      return Response.json({ ok: true, ...result });
+    }
+    if (action === "reattribute") {
+      const { user } = await requireAccess("earnings:edit", "Only authorized administrators can correct earnings attribution.");
+      const submissionId = text(body.submissionId ?? body.submission_id);
+      const result = await correctSubmissionAttribution(user, submissionId, body);
+      return Response.json({ ok: true, ...result });
+    }
+    if (action === "reconcile") {
+      const { user } = await requireAccess("earnings:manage", "Only administrators can run the earnings reconciliation.");
+      const result = await reconcileHistoricalSubmissions(user, body);
+      return Response.json({ ok: true, ...result });
+    }
+    throw new ApiError(400, "Choose a valid earnings action.");
+  });
+}

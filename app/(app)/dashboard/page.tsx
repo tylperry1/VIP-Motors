@@ -5,7 +5,9 @@ import { DeadlinePriorityBadge } from "@/components/DeadlinePriorityBadge";
 import { CarIcon, PlusIcon, ReceiptIcon, SendIcon } from "@/components/Icons";
 import { QuickClock } from "@/components/QuickClock";
 import { requirePageUser } from "@/lib/auth";
+import { accessHas, loadAccessContext } from "@/lib/access";
 import { resolveLocationFilter } from "@/lib/location-filter";
+import { getEarningsDashboard, listSubmissionEarnings } from "@/lib/earnings";
 import { TITLE_TRANSACTION_TYPES } from "@/lib/constants";
 import { getDashboardData } from "@/lib/dashboard";
 import { formatDate, formatDateTime, formatMoney } from "@/lib/format";
@@ -18,30 +20,31 @@ export const metadata: Metadata = { title: "Dashboard" };
 
 export default async function DashboardPage() {
   const user = await requirePageUser();
+  const access = await loadAccessContext(user);
   const location = await resolveLocationFilter();
-  const [data, deadlineDashboard] = await Promise.all([
+  const canSeeVehicles = accessHas(access, "vehicles:view") || accessHas(access, "titles:view");
+  const canSeeTransfers = accessHas(access, "transfers:view");
+  const [data, deadlineDashboard, earnings, submissions] = await Promise.all([
     getDashboardData(user, location.scope),
     getTitleDeadlineDashboard(location.scope, 8),
+    getEarningsDashboard({ viewerId: user.id, viewerRole: access.role, canViewAll: false }).catch(() => null),
+    listSubmissionEarnings({ userId: user.id, limit: 5 }).catch(() => []),
   ]);
 
   const stats = [
-    { label: "Vehicles tracked", value: String(data.counts.vehicles), href: "/vehicles" },
-    { label: "Titles held by VIP Motors", value: String(data.counts.titlesHeld), href: "/vehicles?holder=VIP+Motors" },
-    {
-      label: "Titles with another dealer",
-      value: String(data.counts.titlesWithDealer),
-      href: "/vehicles?holder=Another+dealer",
-    },
-    {
-      label: "Titles waiting to be received",
-      value: String(data.counts.titlesWaiting),
-      href: "/vehicles?titleStatus=waiting_to_receive",
-    },
-    {
-      label: "Customer transfers outstanding",
-      value: String(data.counts.outstandingTransfers),
-      href: "/transfers?outstanding=1",
-    },
+    ...(accessHas(access, "vehicles:view")
+      ? [{ label: "Vehicles tracked", value: String(data.counts.vehicles), href: "/vehicles" }]
+      : []),
+    ...(accessHas(access, "titles:view")
+      ? [
+          { label: "Titles held by VIP Motors", value: String(data.counts.titlesHeld), href: "/vehicles?holder=VIP+Motors" },
+          { label: "Titles with another dealer", value: String(data.counts.titlesWithDealer), href: "/vehicles?holder=Another+dealer" },
+          { label: "Titles waiting to be received", value: String(data.counts.titlesWaiting), href: "/vehicles?titleStatus=waiting_to_receive" },
+        ]
+      : []),
+    ...(canSeeTransfers
+      ? [{ label: "Customer transfers outstanding", value: String(data.counts.outstandingTransfers), href: "/transfers?outstanding=1" }]
+      : []),
   ];
 
   return (
@@ -64,6 +67,59 @@ export default async function DashboardPage() {
         />
       </div>
 
+      <section className="card mt-4 p-4" aria-label="My dashboard">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900">My earnings &amp; time</h2>
+            <p className="text-xs text-slate-500">Only your own information is shown here.</p>
+          </div>
+          <Link href="/earnings" className="btn-secondary min-h-[40px] text-sm">Open Earnings &amp; Pay</Link>
+        </div>
+        <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+            <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">This week hours</p>
+            <p className="mt-1 text-lg font-extrabold text-slate-900">{data.hoursThisWeek ?? 0} h</p>
+          </div>
+          <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+            <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">This week expected</p>
+            <p className="mt-1 text-lg font-extrabold text-slate-900">{formatMoney(earnings?.cards?.currentWeekExpected ?? 0)}</p>
+          </div>
+          <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+            <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">This week received</p>
+            <p className="mt-1 text-lg font-extrabold text-slate-900">{formatMoney(earnings?.cards?.currentWeekReceived ?? 0)}</p>
+          </div>
+          <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+            <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Outstanding pay</p>
+            <p className="mt-1 text-lg font-extrabold text-slate-900">{formatMoney(earnings?.cards?.currentOutstandingBalance ?? 0)}</p>
+          </div>
+        </div>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <Link href="/timesheet" className="btn-secondary min-h-[44px] text-sm">My timesheet</Link>
+          <Link href="/weekly-summary" className="btn-secondary min-h-[44px] text-sm">My weekly summary</Link>
+          <Link href="/earnings" className="btn-secondary min-h-[44px] text-sm">My payments</Link>
+        </div>
+        <div className="mt-3">
+          <h3 className="text-sm font-semibold text-slate-900">My recent title submissions</h3>
+          {submissions.length === 0 ? (
+            <p className="mt-1 text-xs text-slate-500">No BMV submissions recorded by you yet. Per-title pay starts when a BMV submission is saved.</p>
+          ) : (
+            <ul className="mt-1 divide-y divide-slate-100 text-sm">
+              {submissions.slice(0, 5).map((item) => (
+                <li key={item.submission_id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                  <span className="font-medium text-slate-900">{item.vehicle_label || item.vin || "Vehicle"}</span>
+                  <span className="text-xs text-slate-500">
+                    {formatDate(item.submission_date)} · {formatMoney(item.amount)}
+                    {item.status === "reversed" ? " · reversed" : ""}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </section>
+
+      {canSeeVehicles || canSeeTransfers ? (
+      <>
       <div className="mt-4 grid grid-cols-1 gap-2 min-[420px]:grid-cols-3">
         <Link href="/vehicles/new" className="btn-primary w-full">
           <PlusIcon className="h-4 w-4" /> Add Vehicle
@@ -248,6 +304,8 @@ export default async function DashboardPage() {
             Add Vehicle
           </Link>
         </div>
+      ) : null}
+      </>
       ) : null}
     </div>
   );

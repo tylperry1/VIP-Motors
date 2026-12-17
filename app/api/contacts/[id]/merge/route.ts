@@ -3,6 +3,7 @@ import { requireUser } from "@/lib/auth";
 import { mergeContacts } from "@/lib/contacts";
 import { isAdminRole } from "@/lib/roles";
 import { optionalText } from "@/lib/validation";
+import { requireAccess } from "@/lib/access";
 
 export const dynamic = "force-dynamic";
 
@@ -10,6 +11,7 @@ type Params = { params: Promise<{ id: string }> };
 
 export async function POST(request: Request, { params }: Params) {
   return apiHandler(async () => {
+    await requireAccess("customers:edit");
     const user = await requireUser();
     if (!isAdminRole(user.role)) {
       throw new ApiError(403, "Only administrators can merge duplicate contacts.");

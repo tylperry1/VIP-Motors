@@ -6,10 +6,12 @@ import { formatDateTime } from "@/lib/format";
 import { USER_ROLES, canManageRole, roleLabel, type UserRole } from "@/lib/roles";
 import type { ManagedUser } from "@/lib/users";
 
-const ROLE_BADGE: Record<UserRole, string> = {
+const ROLE_BADGE: Record<string, string> = {
   master_admin: "bg-brand-50 text-brand-700 ring-brand-200",
   admin: "bg-brand-50 text-brand-700 ring-brand-200",
   manager: "bg-amber-50 text-amber-800 ring-amber-200",
+  title_processor: "bg-sky-50 text-sky-800 ring-sky-200",
+  sales_office: "bg-violet-50 text-violet-800 ring-violet-200",
   user: "bg-slate-100 text-slate-600 ring-slate-200",
 };
 

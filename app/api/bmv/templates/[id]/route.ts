@@ -6,6 +6,7 @@ import {
   updateBmvTemplate,
   validateBmvTemplateInput,
 } from "@/lib/bmv-documents";
+import { requireAccess } from "@/lib/access";
 
 export const dynamic = "force-dynamic";
 
@@ -13,6 +14,7 @@ type Params = { params: Promise<{ id: string }> };
 
 export async function GET(_request: Request, { params }: Params) {
   return apiHandler(async () => {
+    await requireAccess("bmv:view");
     await requireUser();
     const { id } = await params;
     const template = await getBmvTemplate(id);
@@ -23,6 +25,7 @@ export async function GET(_request: Request, { params }: Params) {
 
 export async function PATCH(request: Request, { params }: Params) {
   return apiHandler(async () => {
+    await requireAccess("bmv:manage");
     const user = await requireAdmin();
     const { id } = await params;
     const body = await readJson(request);

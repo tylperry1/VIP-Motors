@@ -2,11 +2,13 @@ import { ApiError, apiHandler, readJson } from "@/lib/api";
 import { requireUser } from "@/lib/auth";
 import { addContactRole, checkContactDuplicates } from "@/lib/contacts";
 import { createDealer, getDealer, listDealers, validateDealerInput } from "@/lib/dealers";
+import { requireAccess } from "@/lib/access";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
   return apiHandler(async () => {
+    await requireAccess("dealers:view");
     await requireUser();
     const url = new URL(request.url);
     const dealers = await listDealers(url.searchParams.get("search") ?? "");
@@ -16,6 +18,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   return apiHandler(async () => {
+    await requireAccess("dealers:create");
     const user = await requireUser();
     const body = await readJson(request);
 

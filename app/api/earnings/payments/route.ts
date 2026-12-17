@@ -1,21 +1,26 @@
 import { ApiError, apiHandler, readJson } from "@/lib/api";
-import { requireUser } from "@/lib/auth";
-import { listPayments, recordPayment } from "@/lib/earnings";
-import { canSupervise } from "@/lib/roles";
+import { requireAccess } from "@/lib/access";
+import { recordPayment } from "@/lib/earnings";
 import { isUuid } from "@/lib/validation";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
   return apiHandler(async () => {
-    const user = await requireUser();
+    const { user, access } = await requireAccess("payments:view");
     const url = new URL(request.url);
     const requestedUserId = url.searchParams.get("userId") ?? "";
-    if (requestedUserId && requestedUserId !== user.id && !canSupervise(user.role)) {
+    const canSeeAll = access.master || access.permissions.has("*") || access.permissions.has("payments:view_all") || access.permissions.has("payments:manage");
+    if (requestedUserId && requestedUserId !== user.id && !canSeeAll) {
       throw new ApiError(403, "You can only view your own payment history.");
     }
-    const userId = requestedUserId && isUuid(requestedUserId) ? requestedUserId : canSupervise(user.role) && !requestedUserId ? undefined : user.id;
-    const payments = await listPayments({
+    // Never trust a browser-supplied employee id for another employee.
+    const userId = canSeeAll
+      ? requestedUserId && isUuid(requestedUserId)
+        ? requestedUserId
+        : undefined
+      : user.id;
+    const payments = await (await import("@/lib/earnings")).listPayments({
       userId,
       weekStart: url.searchParams.get("weekStart") ?? undefined,
       weekFrom: url.searchParams.get("from") ?? undefined,
@@ -28,7 +33,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   return apiHandler(async () => {
-    const user = await requireUser();
+    const { user } = await requireAccess("payments:create");
     const body = await readJson(request);
     const payment = await recordPayment(user, body);
     return Response.json({ payment }, { status: 201 });

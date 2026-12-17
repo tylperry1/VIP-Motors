@@ -1,6 +1,7 @@
 import { cookies } from "next/headers";
 import { listLocations } from "./locations";
 import { isUuid } from "./validation";
+import { loadAccessContext, type AccessContext } from "./access";
 
 export const LOCATION_FILTER_COOKIE = "vip_location_filter";
 
@@ -117,13 +118,40 @@ export function describeLocationScope(scope: LocationScope, locations: Dealershi
   return `${labels[0]} + ${labels.length - 1} more`;
 }
 
+/** The location scope a user is allowed to see, based on their database assignments. */
+export function accessLocationScope(access: AccessContext): LocationScope {
+  if (access.allLocations) return { mode: "all" };
+  if (access.locationIds.length === 0) return { mode: "none" };
+  return { mode: "filter", ids: [...access.locationIds], includeUnassigned: false };
+}
+
+export function intersectLocationScopes(a: LocationScope, b: LocationScope): LocationScope {
+  return intersectScopes(a, b);
+}
+
 export async function resolveLocationFilter(
   pageInput?: string | string[] | null,
+  access?: AccessContext,
 ): Promise<LocationFilterContext> {
   const { selection, locations } = await readGlobalLocationSelection();
   const pageTokens = normalizePageLocationTokens(pageInput, locations);
   const globalScope = scopeFromSelection(selection);
-  const scope = intersectScopes(globalScope, scopeFromTokens(pageTokens));
+  let scope = intersectScopes(globalScope, scopeFromTokens(pageTokens));
+  // The user's assigned dealership locations always cap what they can see.
+  // The global selector can narrow the view but never widen it.
+  let effectiveAccess = access;
+  if (!effectiveAccess) {
+    try {
+      const { getCurrentUser } = await import("./auth");
+      const user = await getCurrentUser();
+      if (user) effectiveAccess = await loadAccessContext(user);
+    } catch {
+      effectiveAccess = undefined;
+    }
+  }
+  if (effectiveAccess) {
+    scope = intersectScopes(scope, accessLocationScope(effectiveAccess));
+  }
   return {
     selection,
     locations,

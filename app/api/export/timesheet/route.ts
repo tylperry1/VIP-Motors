@@ -5,6 +5,7 @@ import { resolveLocationFilter } from "@/lib/location-filter";
 import { canSupervise } from "@/lib/roles";
 import { getTimesheetSummary, listEntries } from "@/lib/timesheet";
 import { isUuid } from "@/lib/validation";
+import { requireAccess } from "@/lib/access";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -21,13 +22,17 @@ function formatStamp(value: string | null): string {
 
 export async function GET(request: Request) {
   return apiHandler(async () => {
-    const user = await requireUser();
+    const { user, access } = await requireAccess("timesheets:export");
     const url = new URL(request.url);
     const requestedUser = url.searchParams.get("userId") ?? "";
     const userId = requestedUser && requestedUser !== user.id ? requestedUser : user.id;
-    if (userId !== user.id && !canSupervise(user.role)) {
-      throw new ApiError(403, "You can only export your own timesheet.");
+    if (userId !== user.id) {
+      const { canWorkWithEmployeeTimesheet } = await import("@/lib/timesheet");
+      if (!(await canWorkWithEmployeeTimesheet(user, userId, "export"))) {
+        throw new ApiError(403, "You can only export your own timesheet.");
+      }
     }
+    void access;
     if (!isUuid(userId)) throw new ApiError(400, "Invalid user.");
 
     const from = url.searchParams.get("from") ?? "";

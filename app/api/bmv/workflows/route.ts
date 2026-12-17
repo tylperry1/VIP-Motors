@@ -6,11 +6,13 @@ import {
   validateBmvWorkflowInput,
 } from "@/lib/bmv-documents";
 import { resolveLocationFilter } from "@/lib/location-filter";
+import { requireAccess } from "@/lib/access";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
   return apiHandler(async () => {
+    await requireAccess("bmv:view");
     await requireUser();
     const url = new URL(request.url);
     const { scope } = await resolveLocationFilter(url.searchParams.getAll("locations"));
@@ -38,6 +40,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   return apiHandler(async () => {
+    await requireAccess("bmv:create");
     const user = await requireUser();
     const body = await readJson(request);
     const result = validateBmvWorkflowInput(body);

@@ -44,7 +44,7 @@ export async function POST(request: Request) {
     const passwordHash = await hashPassword(password);
 
     await query(
-      "UPDATE users SET password_hash = $2, session_version = session_version + 1 WHERE id = $1",
+      "UPDATE users SET password_hash = $2, session_version = session_version + 1, must_accept_invite = false WHERE id = $1",
       [record.user_id, passwordHash],
     );
     await query("UPDATE password_reset_tokens SET used_at = now() WHERE id = $1", [record.id]);

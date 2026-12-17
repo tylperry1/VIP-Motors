@@ -1,16 +1,38 @@
 /** Role helpers shared by server and client code (no database imports). */
 
-export type UserRole = "master_admin" | "admin" | "manager" | "user";
+export type UserRole = "master_admin" | "admin" | "manager" | "title_processor" | "sales_office" | "user";
 
 export const USER_ROLES: { value: UserRole; label: string; description: string }[] = [
   {
     value: "master_admin",
-    label: "Master Admin",
-    description: "Owns the platform: billing-level settings, security policy and audit trail.",
+    label: "Master Administrator",
+    description: "Full platform access, all locations, users, roles, permissions and compensation.",
   },
-  { value: "admin", label: "Administrator", description: "Manages users, resources and dealership settings." },
-  { value: "manager", label: "Dealership Manager", description: "Runs title work and can review the team's records." },
-  { value: "user", label: "Staff", description: "Works vehicles, documents and checklists." },
+  {
+    value: "admin",
+    label: "Dealership Administrator",
+    description: "Manages assigned dealership locations, employees and operational records.",
+  },
+  {
+    value: "manager",
+    label: "Manager",
+    description: "Operational access to assigned locations. Approves time entries when permitted.",
+  },
+  {
+    value: "title_processor",
+    label: "Title Processor",
+    description: "Vehicles, titles, BMV Document Center and customer title transfers.",
+  },
+  {
+    value: "sales_office",
+    label: "Sales / Office",
+    description: "Customer records, assigned vehicles and limited title visibility.",
+  },
+  {
+    value: "user",
+    label: "Employee",
+    description: "Own dashboard, time clock, timesheets, weekly summaries and earnings.",
+  },
 ];
 
 export const USER_ROLE_VALUES = USER_ROLES.map((role) => role.value);

@@ -1,6 +1,7 @@
 import { ApiError, apiHandler, readJson } from "@/lib/api";
 import { requireAdmin, requireUser } from "@/lib/auth";
 import { getTagRuleDetail, updateTagRule } from "@/lib/title-deadlines";
+import { requireAccess } from "@/lib/access";
 
 export const dynamic = "force-dynamic";
 
@@ -18,6 +19,7 @@ export async function GET(_request: Request, { params }: Params) {
 
 export async function PATCH(request: Request, { params }: Params) {
   return apiHandler(async () => {
+    await requireAccess("administration:edit");
     const user = await requireAdmin();
     const { id } = await params;
     const body = await readJson(request);

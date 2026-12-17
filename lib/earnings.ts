@@ -123,23 +123,40 @@ export type WeeklyEarningsRateUsage = {
 
 export type WeeklyEarningsTitle = {
   id: string;
+  earnings_id: string | null;
+  submission_id: string;
+  title_transaction_id: string;
   vehicle_id: string;
   vin: string;
   vehicle_label: string;
+  customer_name: string | null;
+  deal_number: string | null;
+  dealership_location_id: string | null;
+  dealership_location_name: string | null;
+  bmv_location_name: string | null;
+  /** The BMV submission date. Per-title earnings belong to this date's week. */
+  submission_date: string;
+  submitted_by: string | null;
+  submitted_by_name: string | null;
+  /** Kept for compatibility: the same value as submission_date. */
   completed_at: string;
   completion_date: string;
   source: string;
   rate_id: string | null;
   pay_per_title: number | null;
   earnings: number;
-  dealership_location_id: string | null;
+  status: "active" | "reversed";
+  reversed_at: string | null;
+  reversal_reason: string | null;
 };
 
 export type WeeklyEarningsExcludedTitle = {
   id: string;
+  submission_id: string;
   vehicle_id: string;
   vin: string;
   vehicle_label: string;
+  submission_date: string;
   completed_at: string;
   completion_date: string;
   source: string;
@@ -512,6 +529,7 @@ async function flagSubmittedWeeks(
     rangeEnd: string | null;
     rateId?: string | null;
     titleCompletionId?: string | null;
+    submissionId?: string | null;
     reason: string;
     actor: EarningsActor;
   },
@@ -520,8 +538,8 @@ async function flagSubmittedWeeks(
   const inserted = await client.query<{ id: string }>(
     `INSERT INTO weekly_report_review_flags
        (user_id, week_start, week_end, report_id, revision_id, rate_id, title_completion_id,
-        reason, flagged_by, flagged_by_name)
-     SELECT wr.user_id, wr.week_start, wr.week_end, wr.id, rev.id, $3, $4, $5, $6, $7
+        reason, flagged_by, flagged_by_name, submission_id)
+     SELECT wr.user_id, wr.week_start, wr.week_end, wr.id, rev.id, $3, $4, $5, $6, $7, $9::uuid
        FROM weekly_reports wr
        JOIN LATERAL (
          SELECT id FROM weekly_report_revisions rv
@@ -540,6 +558,7 @@ async function flagSubmittedWeeks(
              AND f.resolved_at IS NULL
              AND f.rate_id IS NOT DISTINCT FROM $3::uuid
              AND f.title_completion_id IS NOT DISTINCT FROM $4::uuid
+             AND f.submission_id IS NOT DISTINCT FROM $9::uuid
              AND f.reason = $5
         )
      RETURNING id`,
@@ -552,6 +571,7 @@ async function flagSubmittedWeeks(
       params.actor.id,
       params.actor.name,
       rangeEnd,
+      params.submissionId ?? null,
     ],
   );
   return inserted.rowCount ?? 0;
@@ -755,16 +775,7 @@ type LoadedEntry = {
   location_name: string;
 };
 
-type LoadedTitle = {
-  id: string;
-  vehicle_id: string;
-  vin: string;
-  vehicle_label: string;
-  completed_at: string;
-  completion_date: string;
-  source: string;
-  dealership_location_id: string | null;
-};
+type LoadedTitle = WeeklyEarningsTitle;
 
 function computeEntryHours(clockIn: string, clockOut: string | null, breakMinutes: number): number | null {
   if (!clockOut) return null;
@@ -804,6 +815,7 @@ async function loadUserEntries(
       WHERE e.user_id = $1
         AND e.deleted_at IS NULL
         AND e.clock_out IS NOT NULL
+        AND e.approved_at IS NOT NULL
         AND (e.clock_in AT TIME ZONE '${TZ}')::date BETWEEN $2::date AND $3::date
         AND ${scope.sql}
       ORDER BY e.clock_in ASC, e.created_at ASC, e.id ASC`,
@@ -832,6 +844,12 @@ async function loadUserEntries(
   return result;
 }
 
+/**
+ * Per-title earnings come from recorded BMV submissions (title_bmv_submissions)
+ * and their single earnings record (employee_title_earnings). The earnings
+ * record stores the employee, the rate and the submission date that applied
+ * when the submission was saved, so later edits never create new pay.
+ */
 async function loadQualifyingTitles(
   userId: string,
   startDate: string,
@@ -840,43 +858,85 @@ async function loadQualifyingTitles(
 ): Promise<LoadedTitle[]> {
   if (!isUuid(userId)) return [];
   const params: unknown[] = [userId, startDate, endDate];
-  const scope = locationScopeClause("COALESCE(r.dealership_location_id, v.dealership_location_id)", locationScope, params.length + 1);
+  const scope = locationScopeClause("COALESCE(s.dealership_location_id, v.dealership_location_id)", locationScope, params.length + 1);
   params.push(...scope.params);
   const rows = await query<{
     id: string;
+    earnings_id: string | null;
+    submission_id: string;
+    title_transaction_id: string;
     vehicle_id: string;
     vin: string;
     vehicle_label: string;
-    completed_at: unknown;
-    completion_date: string;
-    source: string;
+    customer_name: string | null;
+    deal_number: string | null;
     dealership_location_id: string | null;
+    dealership_location_name: string | null;
+    bmv_location_name: string | null;
+    submission_date: string;
+    submitted_by: string | null;
+    submitted_by_name: string | null;
+    source: string;
+    rate_id: string | null;
+    pay_per_title: number | string | null;
+    earnings: number | string | null;
+    status: "active" | "reversed";
+    reversed_at: unknown;
+    reversal_reason: string | null;
   }>(
-    `WITH ranked AS (
-       SELECT tc.id, tc.vehicle_id, tc.completed_at, tc.completed_by, tc.source, tc.dealership_location_id,
-              ROW_NUMBER() OVER (PARTITION BY tc.vehicle_id ORDER BY tc.completed_at ASC, tc.id ASC) AS rn
-         FROM title_completions tc
-         JOIN vehicles v ON v.id = tc.vehicle_id AND v.deleted_at IS NULL
-        WHERE tc.excluded_at IS NULL
-     )
-     SELECT r.id, r.vehicle_id, v.vin,
-            concat_ws(' ', v.year, v.make, v.model) AS vehicle_label,
-            r.completed_at,
-            (r.completed_at AT TIME ZONE '${TZ}')::date::text AS completion_date,
-            r.source,
-            COALESCE(r.dealership_location_id, v.dealership_location_id) AS dealership_location_id
-       FROM ranked r
-       JOIN vehicles v ON v.id = r.vehicle_id AND v.deleted_at IS NULL
-      WHERE r.rn = 1
-        AND r.completed_by = $1
-        AND (r.completed_at AT TIME ZONE '${TZ}')::date BETWEEN $2::date AND $3::date
+    `SELECT e.id AS earnings_id, e.id, s.id AS submission_id, s.title_transaction_id, s.vehicle_id,
+            COALESCE(s.vin, v.vin) AS vin,
+            COALESCE(s.vehicle_label, concat_ws(' ', v.year, v.make, v.model)) AS vehicle_label,
+            s.customer_name, s.deal_number,
+            COALESCE(s.dealership_location_id, v.dealership_location_id) AS dealership_location_id,
+            COALESCE(s.dealership_location_name, l.name) AS dealership_location_name,
+            s.bmv_location_name,
+            e.submission_date::text AS submission_date,
+            e.user_id AS submitted_by,
+            COALESCE(s.submitted_by_name, u.name) AS submitted_by_name,
+            s.source,
+            e.rate_id,
+            e.pay_per_title,
+            e.amount AS earnings,
+            e.status,
+            e.reversed_at,
+            e.reversal_reason
+       FROM employee_title_earnings e
+       JOIN title_bmv_submissions s ON s.id = e.submission_id
+       JOIN vehicles v ON v.id = e.vehicle_id AND v.deleted_at IS NULL
+       LEFT JOIN locations l ON l.id = COALESCE(s.dealership_location_id, v.dealership_location_id)
+       LEFT JOIN users u ON u.id = e.user_id
+      WHERE e.user_id = $1
+        AND e.submission_date BETWEEN $2::date AND $3::date
         AND ${scope.sql}
-      ORDER BY r.completed_at ASC, r.id ASC`,
+      ORDER BY e.submission_date ASC, e.created_at ASC, e.id ASC`,
     params,
   );
   return rows.map((row) => ({
-    ...row,
-    completed_at: isoString(row.completed_at),
+    id: row.id,
+    earnings_id: row.earnings_id,
+    submission_id: row.submission_id,
+    title_transaction_id: row.title_transaction_id,
+    vehicle_id: row.vehicle_id,
+    vin: row.vin,
+    vehicle_label: row.vehicle_label,
+    customer_name: row.customer_name ?? null,
+    deal_number: row.deal_number ?? null,
+    dealership_location_id: row.dealership_location_id ?? null,
+    dealership_location_name: row.dealership_location_name ?? null,
+    bmv_location_name: row.bmv_location_name ?? null,
+    submission_date: row.submission_date,
+    submitted_by: row.submitted_by ?? null,
+    submitted_by_name: row.submitted_by_name ?? null,
+    completed_at: row.submission_date,
+    completion_date: row.submission_date,
+    source: row.source,
+    rate_id: row.rate_id ?? null,
+    pay_per_title: row.pay_per_title === null || row.pay_per_title === undefined ? null : round2(Number(row.pay_per_title)),
+    earnings: round2(Number(row.earnings) || 0),
+    status: row.status,
+    reversed_at: row.reversed_at ? isoString(row.reversed_at) : null,
+    reversal_reason: row.reversal_reason ?? null,
   }));
 }
 
@@ -888,38 +948,45 @@ async function loadExcludedTitles(
 ): Promise<WeeklyEarningsExcludedTitle[]> {
   if (!isUuid(userId)) return [];
   const params: unknown[] = [userId, startDate, endDate];
-  const scope = locationScopeClause("COALESCE(tc.dealership_location_id, v.dealership_location_id)", locationScope, params.length + 1);
+  const scope = locationScopeClause("COALESCE(s.dealership_location_id, v.dealership_location_id)", locationScope, params.length + 1);
   params.push(...scope.params);
   const rows = await query<{
     id: string;
+    submission_id: string;
     vehicle_id: string;
     vin: string;
     vehicle_label: string;
-    completed_at: unknown;
-    completion_date: string;
+    submission_date: string;
     source: string;
     excluded_at: unknown;
     excluded_by_name: string | null;
     exclusion_reason: string | null;
   }>(
-    `SELECT tc.id, tc.vehicle_id, v.vin,
-            concat_ws(' ', v.year, v.make, v.model) AS vehicle_label,
-            tc.completed_at,
-            (tc.completed_at AT TIME ZONE '${TZ}')::date::text AS completion_date,
-            tc.source, tc.excluded_at, u.name AS excluded_by_name, tc.exclusion_reason
-       FROM title_completions tc
-       JOIN vehicles v ON v.id = tc.vehicle_id AND v.deleted_at IS NULL
-       LEFT JOIN users u ON u.id = tc.excluded_by
-      WHERE tc.completed_by = $1
-        AND tc.excluded_at IS NOT NULL
-        AND (tc.completed_at AT TIME ZONE '${TZ}')::date BETWEEN $2::date AND $3::date
+    `SELECT e.id, s.id AS submission_id, s.vehicle_id, COALESCE(s.vin, v.vin) AS vin,
+            COALESCE(s.vehicle_label, concat_ws(' ', v.year, v.make, v.model)) AS vehicle_label,
+            e.submission_date::text AS submission_date, s.source, e.reversed_at AS excluded_at,
+            ru.name AS excluded_by_name, e.reversal_reason AS exclusion_reason
+       FROM employee_title_earnings e
+       JOIN title_bmv_submissions s ON s.id = e.submission_id
+       JOIN vehicles v ON v.id = e.vehicle_id AND v.deleted_at IS NULL
+       LEFT JOIN users ru ON ru.id = e.reversed_by
+      WHERE e.user_id = $1
+        AND e.status = 'reversed'
+        AND e.submission_date BETWEEN $2::date AND $3::date
         AND ${scope.sql}
-      ORDER BY tc.completed_at DESC, tc.id DESC`,
+      ORDER BY e.submission_date DESC, e.id DESC`,
     params,
   );
   return rows.map((row) => ({
-    ...row,
-    completed_at: isoString(row.completed_at),
+    id: row.id,
+    submission_id: row.submission_id,
+    vehicle_id: row.vehicle_id,
+    vin: row.vin,
+    vehicle_label: row.vehicle_label,
+    submission_date: row.submission_date,
+    completed_at: row.submission_date,
+    completion_date: row.submission_date,
+    source: row.source,
     excluded_at: isoString(row.excluded_at),
     excluded_by_name: row.excluded_by_name ?? null,
     exclusion_reason: row.exclusion_reason ?? null,
@@ -1496,17 +1563,19 @@ function buildWeeklyEarnings(input: WeeklyBuildInput): WeeklyEarningsData {
   const entries = input.entries.filter(
     (entry) => entry.work_date >= input.weekStart && entry.work_date <= weekEnd,
   );
+  // Only active earnings records count. The rate and amount were fixed when
+  // the BMV submission was saved; reversed records are listed separately.
   const titles = input.titles
-    .filter((title) => title.completion_date >= input.weekStart && title.completion_date <= weekEnd)
-    .map((title) => {
-      const rate = rateForDate(input.rates, title.completion_date);
-      return {
-        ...title,
-        rate_id: rate?.id ?? null,
-        pay_per_title: rate ? rate.pay_per_title : null,
-        earnings: rate ? round2(rate.pay_per_title) : 0,
-      } satisfies WeeklyEarningsTitle;
-    });
+    .filter(
+      (title) =>
+        title.status === "active" &&
+        title.submission_date >= input.weekStart &&
+        title.submission_date <= weekEnd,
+    )
+    .map((title) => ({
+      ...title,
+      earnings: round2(title.earnings),
+    })) satisfies WeeklyEarningsTitle[];
   const payments = input.payments.filter((payment) => payment.week_start === input.weekStart);
   const activePayments = payments.filter((payment) => !payment.voided_at);
 
@@ -1539,7 +1608,7 @@ function buildWeeklyEarnings(input: WeeklyBuildInput): WeeklyEarningsData {
     const rate = title.rate_id ? input.rates.find((r) => r.id === title.rate_id) ?? null : null;
     const usage = usageFor(rate);
     usage.titleCount += 1;
-    usage.titleDates.push(title.completion_date);
+    usage.titleDates.push(title.submission_date);
   }
 
   const ratesUsed: WeeklyEarningsRateUsage[] = [];
@@ -1571,7 +1640,10 @@ function buildWeeklyEarnings(input: WeeklyBuildInput): WeeklyEarningsData {
       continue;
     }
     const hourlyCentsForRate = toCents(usage.hours * rate.hourly_wage);
-    const titleCentsForRate = toCents(usage.titleCount * rate.pay_per_title);
+    // Each submission keeps the amount fixed on its earnings record.
+    const titleCentsForRate = titles
+      .filter((title) => title.rate_id === rate.id)
+      .reduce((sum, title) => sum + toCents(title.earnings), 0);
     hourlyCents += hourlyCentsForRate;
     titleCents += titleCentsForRate;
     const workDates = [...usage.workDates, ...usage.titleDates].sort();
@@ -1619,7 +1691,7 @@ function buildWeeklyEarnings(input: WeeklyBuildInput): WeeklyEarningsData {
   }
   if (unmatchedTitles > 0) {
     warnings.push(
-      `No compensation rate is configured for ${unmatchedTitles} completed ${unmatchedTitles === 1 ? "title" : "titles"} in this week. ${unmatchedTitles === 1 ? "It shows" : "They show"} $0.00 title earnings.`,
+      `No compensation rate is configured for ${unmatchedTitles} BMV ${unmatchedTitles === 1 ? "submission" : "submissions"} in this week. ${unmatchedTitles === 1 ? "It shows" : "They show"} $0.00 title earnings.`,
     );
   }
 
@@ -1698,7 +1770,9 @@ function buildWeeklyEarnings(input: WeeklyBuildInput): WeeklyEarningsData {
     has_multiple_rates: hasMultipleRates,
     rates_used: ratesUsed,
     titles,
-    excluded_titles: input.excludedTitles ?? [],
+    excluded_titles: (input.excludedTitles ?? []).filter(
+      (title) => title.submission_date >= input.weekStart && title.submission_date <= weekEnd,
+    ),
     hourly_entries: hourlyEntries,
     location_breakdown: locationBreakdown,
     payments,
@@ -1779,8 +1853,8 @@ async function earliestAndLatestWeek(userId: string): Promise<{ earliest: string
          SELECT (clock_in AT TIME ZONE '${TZ}')::date AS d
            FROM time_entries WHERE user_id = $1 AND deleted_at IS NULL
          UNION ALL
-         SELECT (completed_at AT TIME ZONE '${TZ}')::date AS d
-           FROM title_completions WHERE completed_by = $1 AND excluded_at IS NULL
+         SELECT submission_date AS d
+           FROM employee_title_earnings WHERE user_id = $1
          UNION ALL
          SELECT week_start AS d FROM employee_payments WHERE user_id = $1 AND voided_at IS NULL
          UNION ALL
@@ -1847,7 +1921,7 @@ function sliceTotals(
 ): { hours: number; titles: number; hourlyEarnings: number; titleEarnings: number; expected: number } {
   const entries = bundle.entries.filter((entry) => entry.work_date >= startDate && entry.work_date <= endDate);
   const titles = bundle.titles.filter(
-    (title) => title.completion_date >= startDate && title.completion_date <= endDate,
+    (title) => title.status === "active" && title.submission_date >= startDate && title.submission_date <= endDate,
   );
   const hoursByRate = new Map<string, { rate: CompensationRate | null; hours: number }>();
   let totalHours = 0;
@@ -1860,8 +1934,7 @@ function sliceTotals(
   }
   let titleCents = 0;
   for (const title of titles) {
-    const rate = rateForDate(bundle.rates, title.completion_date);
-    if (rate) titleCents += toCents(rate.pay_per_title);
+    titleCents += toCents(title.earnings);
   }
   let hourlyCents = 0;
   for (const item of hoursByRate.values()) {
@@ -1943,8 +2016,10 @@ export async function getEarningsDashboard(params: {
   from?: string | null;
   to?: string | null;
   locationScope?: LocationScope;
+  canViewAll?: boolean;
 }): Promise<DashboardData> {
-  const supervise = canSupervise(params.viewerRole);
+  // Only an explicit view-all grant opens other employees' earnings.
+  const supervise = params.canViewAll ?? false;
   const requestedUserId = params.userId && isUuid(params.userId) ? params.userId : null;
   if (!supervise && requestedUserId && requestedUserId !== params.viewerId) {
     throw new ApiError(403, "You can only view your own earnings.");
@@ -1959,7 +2034,7 @@ export async function getEarningsDashboard(params: {
            OR id IN (
              SELECT user_id FROM employee_compensation_rates
              UNION SELECT user_id FROM employee_payments
-             UNION SELECT completed_by FROM title_completions WHERE completed_by IS NOT NULL
+             UNION SELECT user_id FROM employee_title_earnings
            )
         ORDER BY is_active DESC, lower(name) ASC`,
     );
@@ -2176,138 +2251,699 @@ export async function getEmployeeEarningsHistory(userId: string): Promise<{
   return { rates, periods, earliestWeek: startWeek, latestWeek: endWeek };
 }
 
-/* ------------------------------------------------------------------ title completion corrections */
+/* ------------------------------------------------------------------ BMV submission earnings */
 
-export async function correctTitleCompletion(
+export type TitleSubmissionEarnings = {
+  submission_id: string;
+  title_transaction_id: string;
+  earnings_id: string | null;
+  vehicle_id: string;
+  vin: string;
+  vehicle_label: string;
+  customer_name: string | null;
+  deal_number: string | null;
+  dealership_location_id: string | null;
+  dealership_location_name: string | null;
+  bmv_location_name: string | null;
+  submission_date: string;
+  week_start: string;
+  week_end: string;
+  submitted_by: string | null;
+  submitted_by_name: string | null;
+  rate_id: string | null;
+  pay_per_title: number | null;
+  amount: number | null;
+  status: "qualifying" | "reversed";
+  earnings_status: "active" | "reversed" | null;
+  source: string;
+  reversed_at: string | null;
+  reversal_reason: string | null;
+  created_at: string;
+  audits: Array<{
+    id: string;
+    action: string;
+    reason: string | null;
+    changed_by_name: string | null;
+    changed_at: string;
+    previous_values: Record<string, unknown> | null;
+    new_values: Record<string, unknown> | null;
+  }>;
+};
+
+/**
+ * Creates the single qualifying earnings record for a saved BMV submission.
+ * Must run inside the transaction that saved the title activity. The UNIQUE
+ * constraint on submission_id makes a second record impossible.
+ */
+export async function createEarningsForSubmission(
+  client: PoolClient,
+  params: { submissionId: string; actorId: string | null; actorName: string | null },
+): Promise<{ earningsId: string | null; created: boolean }> {
+  const rows = await client.query<{
+    id: string;
+    vehicle_id: string;
+    submission_date: string;
+    submitted_by: string | null;
+    rate_id: string | null;
+    pay_per_title: number | string | null;
+    source: string;
+  }>(
+    `SELECT id, vehicle_id, submission_date, submitted_by, rate_id, pay_per_title, source
+       FROM title_bmv_submissions WHERE id = $1 FOR UPDATE`,
+    [params.submissionId],
+  );
+  const submission = rows.rows[0];
+  if (!submission) return { earningsId: null, created: false };
+  const existing = await client.query<{ id: string }>(
+    "SELECT id FROM employee_title_earnings WHERE submission_id = $1 LIMIT 1",
+    [submission.id],
+  );
+  if (existing.rows[0]) return { earningsId: existing.rows[0].id, created: false };
+  if (!submission.submitted_by) return { earningsId: null, created: false };
+  const weekStart = mondayOf(submission.submission_date);
+  const amount = round2(Number(submission.pay_per_title) || 0);
+  const inserted = await client.query<{ id: string }>(
+    `INSERT INTO employee_title_earnings
+       (submission_id, vehicle_id, user_id, original_user_id, rate_id, pay_per_title, amount,
+        submission_date, week_start, week_end, status)
+     VALUES ($1,$2,$3,$3,$4,$5,$6,$7,$8,$9,'active')
+     ON CONFLICT (submission_id) DO NOTHING
+     RETURNING id`,
+    [
+      submission.id,
+      submission.vehicle_id,
+      submission.submitted_by,
+      submission.rate_id,
+      amount,
+      amount,
+      submission.submission_date,
+      weekStart,
+      weekEndFor(weekStart),
+    ],
+  );
+  if (!inserted.rows[0]) {
+    const again = await client.query<{ id: string }>(
+      "SELECT id FROM employee_title_earnings WHERE submission_id = $1 LIMIT 1",
+      [submission.id],
+    );
+    return { earningsId: again.rows[0]?.id ?? null, created: false };
+  }
+  const earningsId = inserted.rows[0].id;
+  await client.query(
+    `INSERT INTO title_earnings_audits
+       (submission_id, earnings_id, action, reason, changed_by, changed_by_name, new_values)
+     VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb)`,
+    [
+      submission.id,
+      earningsId,
+      submission.source === "reconciled" ? "reconciled" : "earned",
+      submission.source === "reconciled"
+        ? "Historical BMV submission reconciled to the new trigger."
+        : "BMV submission recorded.",
+      params.actorId,
+      params.actorName,
+      JSON.stringify({
+        user_id: submission.submitted_by,
+        rate_id: submission.rate_id,
+        pay_per_title: amount,
+        amount,
+        submission_date: submission.submission_date,
+        week_start: weekStart,
+        week_end: weekEndFor(weekStart),
+      }),
+    ],
+  );
+  return { earningsId, created: true };
+}
+
+/**
+ * When a saved BMV submission is edited, the earnings record keeps the
+ * employee, rate and amount fixed at submission time. If the submission date
+ * changes, the earnings move to the week of the new submission date and an
+ * audit row records the change. No second payment is created.
+ */
+export async function syncEarningsForEditedSubmission(
+  client: PoolClient,
+  params: { submissionId: string; actorId: string | null; actorName: string | null },
+): Promise<void> {
+  const rows = await client.query<{
+    earnings_id: string;
+    earnings_date: string;
+    earnings_user: string;
+    earnings_status: string;
+    submission_date: string;
+  }>(
+    `SELECT e.id AS earnings_id, e.submission_date::text AS earnings_date, e.user_id AS earnings_user,
+            e.status AS earnings_status, s.submission_date::text AS submission_date
+       FROM title_bmv_submissions s
+       JOIN employee_title_earnings e ON e.submission_id = s.id
+      WHERE s.id = $1
+      FOR UPDATE OF e`,
+    [params.submissionId],
+  );
+  const row = rows.rows[0];
+  if (!row || row.earnings_status !== "active") return;
+  if (row.earnings_date === row.submission_date) return;
+  const weekStart = mondayOf(row.submission_date);
+  await client.query(
+    `UPDATE employee_title_earnings
+        SET submission_date = $2, week_start = $3, week_end = $4
+      WHERE id = $1`,
+    [row.earnings_id, row.submission_date, weekStart, weekEndFor(weekStart)],
+  );
+  await client.query(
+    `INSERT INTO title_earnings_audits
+       (submission_id, earnings_id, action, reason, changed_by, changed_by_name, previous_values, new_values)
+     VALUES ($1,$2,'corrected',$3,$4,$5,$6::jsonb,$7::jsonb)`,
+    [
+      params.submissionId,
+      row.earnings_id,
+      "BMV submission date changed. Earnings moved to the new submission week. No additional payment created.",
+      params.actorId,
+      params.actorName,
+      JSON.stringify({ submission_date: row.earnings_date, week_start: mondayOf(row.earnings_date) }),
+      JSON.stringify({ submission_date: row.submission_date, week_start: weekStart }),
+    ],
+  );
+  await flagSubmittedWeeks(client, {
+    userId: row.earnings_user,
+    rangeStart: weekStart,
+    rangeEnd: weekEndFor(weekStart),
+    submissionId: params.submissionId,
+    reason: `A BMV submission date was changed to ${row.submission_date} after the weekly report was submitted.`,
+    actor: { id: params.actorId ?? "", name: params.actorName ?? "System", email: "", role: "system" },
+  });
+}
+
+/** Reverses the earnings record for a submission. Authorized review only. */
+export async function reverseSubmissionEarnings(
   actor: EarningsActor,
-  completionId: string,
+  submissionId: string,
   input: Record<string, unknown>,
-): Promise<{ flaggedReports: number; action: "excluded" | "restored" }> {
-  if (!canSupervise(actor.role)) {
-    throw new ApiError(403, "Only managers and administrators can correct title completions.");
+): Promise<{ flaggedReports: number }> {
+  if (!isAdminRole(actor.role)) {
+    throw new ApiError(403, "Only administrators can reverse a BMV submission.");
   }
-  if (!isUuid(completionId)) throw new ApiError(404, "Title completion not found.");
-  const rawAction = text(input.action);
-  const parsedAction: "excluded" | "restored" | null =
-    rawAction === "restore" || rawAction === "restored"
-      ? "restored"
-      : rawAction === "exclude" || rawAction === "excluded"
-        ? "excluded"
-        : null;
+  if (!isUuid(submissionId)) throw new ApiError(404, "BMV submission not found.");
   const errors: Record<string, string> = {};
-  if (!parsedAction) errors.action = "Select exclude or restore.";
   const reason = validateRequiredNote(input.reason, "reason", errors);
-  if (Object.keys(errors).length > 0 || !parsedAction) {
-    throw new ApiError(400, "Correct the highlighted fields.", errors);
-  }
-  const action = parsedAction;
+  if (Object.keys(errors).length > 0) throw new ApiError(400, "Enter a reason to reverse this submission.", errors);
 
   const result = await withTransaction(async (client) => {
     const rows = await client.query<{
       id: string;
       vehicle_id: string;
-      completed_at: unknown;
-      completed_by: string | null;
-      source: string;
-      excluded_at: unknown;
-      excluded_by: string | null;
-      exclusion_reason: string | null;
-      title_status: string | null;
-      completed_date: string;
-      employee_name: string | null;
-      employee_email: string | null;
+      submission_date: string;
+      submitted_by: string | null;
+      status: string;
+      earnings_id: string | null;
+      earnings_user: string | null;
+      earnings_amount: number | string | null;
     }>(
-      `SELECT tc.id, tc.vehicle_id, tc.completed_at, tc.completed_by, tc.source,
-              tc.excluded_at, tc.excluded_by, tc.exclusion_reason,
-              tr.title_status,
-              (tc.completed_at AT TIME ZONE '${TZ}')::date::text AS completed_date,
-              u.name AS employee_name, u.email AS employee_email
-         FROM title_completions tc
-         LEFT JOIN title_records tr ON tr.vehicle_id = tc.vehicle_id AND tr.deleted_at IS NULL
-         LEFT JOIN users u ON u.id = tc.completed_by
-        WHERE tc.id = $1
-        LIMIT 1
-        FOR UPDATE OF tc`,
-      [completionId],
+      `SELECT s.id, s.vehicle_id, s.submission_date::text AS submission_date, s.submitted_by, s.status,
+              e.id AS earnings_id, e.user_id AS earnings_user, e.amount AS earnings_amount
+         FROM title_bmv_submissions s
+         LEFT JOIN employee_title_earnings e ON e.submission_id = s.id
+        WHERE s.id = $1
+        FOR UPDATE OF s`,
+      [submissionId],
     );
-    const completion = rows.rows[0];
-    if (!completion) throw new ApiError(404, "Title completion not found.");
-    if (!completion.completed_by) {
-      throw new ApiError(409, "This title completion has no employee attribution, so it cannot affect employee earnings.");
-    }
-    if (action === "excluded" && completion.excluded_at) {
-      throw new ApiError(409, "This title completion is already excluded.");
-    }
-    if (action === "restored") {
-      if (!completion.excluded_at) throw new ApiError(409, "This title completion is already counted.");
-      if (completion.title_status !== "completed") {
-        throw new ApiError(
-          409,
-          "This vehicle's title is not currently marked Completed. Restore the title status before restoring this completion.",
-        );
-      }
-    }
-
-    const previous = {
-      excluded_at: completion.excluded_at ? isoString(completion.excluded_at) : null,
-      excluded_by: completion.excluded_by,
-      exclusion_reason: completion.exclusion_reason,
-    };
-    if (action === "excluded") {
-      await client.query(
-        `UPDATE title_completions
-            SET excluded_at = now(), excluded_by = $2, exclusion_reason = $3
-          WHERE id = $1`,
-        [completionId, actor.id, reason],
-      );
-    } else {
-      await client.query(
-        `UPDATE title_completions
-            SET excluded_at = NULL, excluded_by = NULL, exclusion_reason = NULL
-          WHERE id = $1`,
-        [completionId],
-      );
-    }
-    const next = action === "excluded" ? { excluded_at: new Date().toISOString(), excluded_by: actor.id, exclusion_reason: reason } : { excluded_at: null, excluded_by: null, exclusion_reason: null };
+    const row = rows.rows[0];
+    if (!row) throw new ApiError(404, "BMV submission not found.");
+    if (row.status === "reversed") throw new ApiError(409, "This BMV submission is already reversed.");
     await client.query(
-      `INSERT INTO title_completion_corrections
-         (title_completion_id, action, reason, corrected_by, corrected_by_name, previous_values, new_values)
-       VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb)`,
-      [completionId, action, reason, actor.id, actor.name, JSON.stringify(previous), JSON.stringify(next)],
+      `UPDATE title_bmv_submissions
+          SET status = 'reversed', reversed_at = now(), reversed_by = $2, reversal_reason = $3,
+              updated_by = $2, updated_by_name = $4
+        WHERE id = $1`,
+      [submissionId, actor.id, reason, actor.name],
     );
-
-    const weekStart = mondayOf(completion.completed_date);
-    const flagged = await flagSubmittedWeeks(client, {
-      userId: completion.completed_by,
-      rangeStart: weekStart,
-      rangeEnd: weekEndFor(weekStart),
-      titleCompletionId: completionId,
-      reason:
-        action === "excluded"
-          ? `Title completion on ${completion.completed_date} was excluded from title earnings: ${reason}`
-          : `Title completion on ${completion.completed_date} was restored to title earnings: ${reason}`,
-      actor,
-    });
-    return { completion, weekStart, flagged };
+    if (row.earnings_id) {
+      await client.query(
+        `UPDATE employee_title_earnings
+            SET status = 'reversed', reversed_at = now(), reversed_by = $2, reversal_reason = $3
+          WHERE id = $1 AND status = 'active'`,
+        [row.earnings_id, actor.id, reason],
+      );
+      await client.query(
+        `INSERT INTO title_earnings_audits
+           (submission_id, earnings_id, action, reason, changed_by, changed_by_name, previous_values, new_values)
+         VALUES ($1,$2,'reversed',$3,$4,$5,$6::jsonb,$7::jsonb)`,
+        [
+          submissionId,
+          row.earnings_id,
+          reason,
+          actor.id,
+          actor.name,
+          JSON.stringify({ status: "active", user_id: row.earnings_user, amount: round2(Number(row.earnings_amount) || 0) }),
+          JSON.stringify({ status: "reversed" }),
+        ],
+      );
+    }
+    let flagged = 0;
+    if (row.earnings_user) {
+      const weekStart = mondayOf(row.submission_date);
+      flagged = await flagSubmittedWeeks(client, {
+        userId: row.earnings_user,
+        rangeStart: weekStart,
+        rangeEnd: weekEndFor(weekStart),
+        submissionId,
+        reason: `BMV submission on ${row.submission_date} was reversed after the weekly report was submitted: ${reason}`,
+        actor,
+      });
+    }
+    return { row, flagged };
   });
 
   await recordAuditEvent({
-    event_type: action === "excluded" ? "earnings.title_completion_excluded" : "earnings.title_completion_restored",
+    event_type: "earnings.bmv_submission_reversed",
     actorId: actor.id,
     actorEmail: actor.email,
-    targetUserId: result.completion.completed_by,
-    targetEmail: result.completion.employee_email,
+    targetUserId: result.row.earnings_user ?? result.row.submitted_by,
     details: {
-      titleCompletionId: completionId,
-      vehicleId: result.completion.vehicle_id,
-      completedAt: isoString(result.completion.completed_at),
-      weekStart: result.weekStart,
+      submissionId,
+      vehicleId: result.row.vehicle_id,
+      submissionDate: result.row.submission_date,
       reason,
       flaggedReports: result.flagged,
     },
   });
+  return { flaggedReports: result.flagged };
+}
 
-  return { flaggedReports: result.flagged, action };
+/** Corrects who is credited for a BMV submission. Authorized administrators only. */
+export async function correctSubmissionAttribution(
+  actor: EarningsActor,
+  submissionId: string,
+  input: Record<string, unknown>,
+): Promise<{ flaggedReports: number; userId: string }> {
+  if (!isAdminRole(actor.role)) {
+    throw new ApiError(403, "Only administrators can correct earnings attribution.");
+  }
+  if (!isUuid(submissionId)) throw new ApiError(404, "BMV submission not found.");
+  const errors: Record<string, string> = {};
+  const newUserId = text(input.user_id ?? input.userId);
+  if (!isUuid(newUserId)) errors.user_id = "Select the employee who should receive this earnings record.";
+  const reason = validateRequiredNote(input.reason, "reason", errors);
+  if (Object.keys(errors).length > 0) throw new ApiError(400, "Correct the highlighted fields.", errors);
+
+  const result = await withTransaction(async (client) => {
+    const rows = await client.query<{
+      id: string;
+      vehicle_id: string;
+      submission_date: string;
+      submitted_by: string | null;
+      status: string;
+      earnings_id: string | null;
+      earnings_user: string | null;
+      earnings_status: string | null;
+    }>(
+      `SELECT s.id, s.vehicle_id, s.submission_date::text AS submission_date, s.submitted_by, s.status,
+              e.id AS earnings_id, e.user_id AS earnings_user, e.status AS earnings_status
+         FROM title_bmv_submissions s
+         LEFT JOIN employee_title_earnings e ON e.submission_id = s.id
+        WHERE s.id = $1
+        FOR UPDATE OF s`,
+      [submissionId],
+    );
+    const row = rows.rows[0];
+    if (!row) throw new ApiError(404, "BMV submission not found.");
+    if (row.status === "reversed" || row.earnings_status === "reversed") {
+      throw new ApiError(409, "Reversed submissions cannot be reattributed.");
+    }
+    const employee = await client.query<{ id: string; name: string; email: string }>(
+      "SELECT id, name, email FROM users WHERE id = $1 LIMIT 1",
+      [newUserId],
+    );
+    if (!employee.rows[0]) throw new ApiError(404, "Employee not found.", { user_id: "Employee not found." });
+    if (row.earnings_user === newUserId) {
+      throw new ApiError(409, "This submission is already credited to that employee.");
+    }
+    if (!row.earnings_id) {
+      // Reconciled submissions without an earnings record yet: create it, then attribute it.
+      const created = await createEarningsForSubmission(client, { submissionId, actorId: actor.id, actorName: actor.name });
+      if (!created.earningsId) throw new ApiError(409, "This submission has no recorded employee.");
+      await client.query("UPDATE employee_title_earnings SET user_id = $2 WHERE id = $1", [created.earningsId, newUserId]);
+    } else {
+      await client.query(
+        `UPDATE employee_title_earnings
+            SET user_id = $2, attributed_by = $3, attributed_at = now(), attribution_reason = $4
+          WHERE id = $1`,
+        [row.earnings_id, newUserId, actor.id, reason],
+      );
+    }
+    await client.query(
+      `UPDATE title_bmv_submissions
+          SET submitted_by = $2, submitted_by_name = $3, updated_by = $4, updated_by_name = $5
+        WHERE id = $1`,
+      [submissionId, newUserId, employee.rows[0].name, actor.id, actor.name],
+    );
+    const earningsIdRow = await client.query<{ id: string }>(
+      "SELECT id FROM employee_title_earnings WHERE submission_id = $1 LIMIT 1",
+      [submissionId],
+    );
+    await client.query(
+      `INSERT INTO title_earnings_audits
+         (submission_id, earnings_id, action, reason, changed_by, changed_by_name, previous_values, new_values)
+       VALUES ($1,$2,'reattributed',$3,$4,$5,$6::jsonb,$7::jsonb)`,
+      [
+        submissionId,
+        earningsIdRow.rows[0]?.id ?? null,
+        reason,
+        actor.id,
+        actor.name,
+        JSON.stringify({ user_id: row.earnings_user, submitted_by: row.submitted_by }),
+        JSON.stringify({ user_id: newUserId, submitted_by: newUserId }),
+      ],
+    );
+    const weekStart = mondayOf(row.submission_date);
+    let flagged = 0;
+    for (const affected of [row.earnings_user, newUserId].filter((value): value is string => Boolean(value))) {
+      flagged += await flagSubmittedWeeks(client, {
+        userId: affected,
+        rangeStart: weekStart,
+        rangeEnd: weekEndFor(weekStart),
+        submissionId,
+        reason: `BMV submission earnings on ${row.submission_date} were reattributed after the weekly report was submitted: ${reason}`,
+        actor,
+      });
+    }
+    return { flagged, employee: employee.rows[0], previousUser: row.earnings_user };
+  });
+
+  await recordAuditEvent({
+    event_type: "earnings.attribution_corrected",
+    actorId: actor.id,
+    actorEmail: actor.email,
+    targetUserId: newUserId,
+    targetEmail: result.employee.email,
+    details: { submissionId, previousUserId: result.previousUser, newUserId, reason, flaggedReports: result.flagged },
+  });
+  return { flaggedReports: result.flagged, userId: newUserId };
+}
+
+/** Lists BMV submissions and their earnings records for administrators. */
+export async function listSubmissionEarnings(params: {
+  userId?: string | null;
+  from?: string | null;
+  to?: string | null;
+  status?: string | null;
+  limit?: number;
+}): Promise<TitleSubmissionEarnings[]> {
+  const where: string[] = [];
+  const values: unknown[] = [];
+  if (params.userId && isUuid(params.userId)) {
+    values.push(params.userId);
+    where.push(`(s.submitted_by = $${values.length} OR e.user_id = $${values.length})`);
+  }
+  if (params.from && validDateString(params.from)) {
+    values.push(params.from);
+    where.push(`s.submission_date >= $${values.length}::date`);
+  }
+  if (params.to && validDateString(params.to)) {
+    values.push(params.to);
+    where.push(`s.submission_date <= $${values.length}::date`);
+  }
+  if (params.status === "reversed") where.push("s.status = 'reversed'");
+  if (params.status === "pending") where.push("e.id IS NULL AND s.status = 'qualifying'");
+  if (params.status === "earned") where.push("e.id IS NOT NULL AND e.status = 'active'");
+  const limit = Math.min(Math.max(params.limit ?? 300, 1), 1000);
+  values.push(limit);
+  const rows = await query<{
+    submission_id: string;
+    title_transaction_id: string;
+    earnings_id: string | null;
+    vehicle_id: string;
+    vin: string;
+    vehicle_label: string;
+    customer_name: string | null;
+    deal_number: string | null;
+    dealership_location_id: string | null;
+    dealership_location_name: string | null;
+    bmv_location_name: string | null;
+    submission_date: string;
+    submitted_by: string | null;
+    submitted_by_name: string | null;
+    rate_id: string | null;
+    pay_per_title: number | string | null;
+    amount: number | string | null;
+    status: "qualifying" | "reversed";
+    earnings_status: "active" | "reversed" | null;
+    source: string;
+    reversed_at: unknown;
+    reversal_reason: string | null;
+    created_at: unknown;
+  }>(
+    `SELECT s.id AS submission_id, s.title_transaction_id, e.id AS earnings_id, s.vehicle_id,
+            COALESCE(s.vin, v.vin) AS vin,
+            COALESCE(s.vehicle_label, concat_ws(' ', v.year, v.make, v.model)) AS vehicle_label,
+            s.customer_name, s.deal_number, s.dealership_location_id,
+            COALESCE(s.dealership_location_name, l.name) AS dealership_location_name,
+            s.bmv_location_name, s.submission_date::text AS submission_date,
+            COALESCE(e.user_id, s.submitted_by) AS submitted_by,
+            COALESCE(u.name, s.submitted_by_name) AS submitted_by_name,
+            COALESCE(e.rate_id, s.rate_id) AS rate_id,
+            COALESCE(e.pay_per_title, s.pay_per_title) AS pay_per_title,
+            e.amount, s.status, e.status AS earnings_status, s.source,
+            COALESCE(e.reversed_at, s.reversed_at) AS reversed_at,
+            COALESCE(e.reversal_reason, s.reversal_reason) AS reversal_reason,
+            s.created_at
+       FROM title_bmv_submissions s
+       JOIN vehicles v ON v.id = s.vehicle_id
+       LEFT JOIN employee_title_earnings e ON e.submission_id = s.id
+       LEFT JOIN users u ON u.id = COALESCE(e.user_id, s.submitted_by)
+       LEFT JOIN locations l ON l.id = s.dealership_location_id
+      ${where.length > 0 ? `WHERE ${where.join(" AND ")}` : ""}
+      ORDER BY s.submission_date DESC, s.created_at DESC, s.id DESC
+      LIMIT $${values.length}`,
+    values,
+  );
+  if (rows.length === 0) return [];
+  const ids = rows.map((row) => row.submission_id);
+  const audits = await query<{
+    id: string;
+    submission_id: string;
+    action: string;
+    reason: string | null;
+    changed_by_name: string | null;
+    changed_at: unknown;
+    previous_values: unknown;
+    new_values: unknown;
+  }>(
+    `SELECT id, submission_id, action, reason, changed_by_name, changed_at, previous_values, new_values
+       FROM title_earnings_audits
+      WHERE submission_id = ANY($1::uuid[])
+      ORDER BY changed_at DESC, id DESC`,
+    [ids],
+  );
+  const bySubmission = new Map<string, TitleSubmissionEarnings["audits"]>();
+  for (const audit of audits) {
+    const list = bySubmission.get(audit.submission_id) ?? [];
+    list.push({
+      id: audit.id,
+      action: audit.action,
+      reason: audit.reason ?? null,
+      changed_by_name: audit.changed_by_name ?? null,
+      changed_at: isoString(audit.changed_at),
+      previous_values: parseJsonObject(audit.previous_values),
+      new_values: parseJsonObject(audit.new_values),
+    });
+    bySubmission.set(audit.submission_id, list);
+  }
+  return rows.map((row) => {
+    const weekStart = mondayOf(row.submission_date);
+    return {
+      submission_id: row.submission_id,
+      title_transaction_id: row.title_transaction_id,
+      earnings_id: row.earnings_id,
+      vehicle_id: row.vehicle_id,
+      vin: row.vin,
+      vehicle_label: row.vehicle_label,
+      customer_name: row.customer_name ?? null,
+      deal_number: row.deal_number ?? null,
+      dealership_location_id: row.dealership_location_id ?? null,
+      dealership_location_name: row.dealership_location_name ?? null,
+      bmv_location_name: row.bmv_location_name ?? null,
+      submission_date: row.submission_date,
+      week_start: weekStart,
+      week_end: weekEndFor(weekStart),
+      submitted_by: row.submitted_by ?? null,
+      submitted_by_name: row.submitted_by_name ?? null,
+      rate_id: row.rate_id ?? null,
+      pay_per_title: row.pay_per_title === null || row.pay_per_title === undefined ? null : round2(Number(row.pay_per_title)),
+      amount: row.amount === null || row.amount === undefined ? null : round2(Number(row.amount)),
+      status: row.status,
+      earnings_status: row.earnings_status ?? null,
+      source: row.source,
+      reversed_at: row.reversed_at ? isoString(row.reversed_at) : null,
+      reversal_reason: row.reversal_reason ?? null,
+      created_at: isoString(row.created_at),
+      audits: bySubmission.get(row.submission_id) ?? [],
+    };
+  });
+}
+
+export type ReconciliationResult = {
+  dryRun: boolean;
+  candidates: number;
+  created: number;
+  skippedNoEmployee: number;
+  skippedNoRate: number;
+  skippedExisting: number;
+  items: Array<{
+    submission_id: string;
+    vehicle_label: string;
+    vin: string;
+    submission_date: string;
+    submitted_by_name: string | null;
+    pay_per_title: number | null;
+    action: "create" | "skip_existing" | "skip_no_employee" | "skip_no_rate";
+  }>;
+};
+
+/**
+ * Authorized reconciliation for historical BMV submissions that were saved
+ * before the new trigger. Dry run by default. Applying requires a reason and
+ * writes one audit row per earnings record created. Submitted weekly reports
+ * are never recalculated; affected weeks get a review flag instead.
+ */
+export async function reconcileHistoricalSubmissions(
+  actor: EarningsActor,
+  input: Record<string, unknown>,
+): Promise<ReconciliationResult> {
+  if (!isAdminRole(actor.role)) {
+    throw new ApiError(403, "Only administrators can run the earnings reconciliation.");
+  }
+  const dryRun = !(input.apply === true || input.dry_run === false);
+  const errors: Record<string, string> = {};
+  const reason = dryRun ? "Dry run" : validateRequiredNote(input.reason, "reason", errors);
+  if (!dryRun && Object.keys(errors).length > 0) {
+    throw new ApiError(400, "Enter a reason for the reconciliation.", errors);
+  }
+  const from = text(input.from);
+  const to = text(input.to);
+  if (from && !validDateString(from)) throw new ApiError(400, "Enter a valid start date.");
+  if (to && !validDateString(to)) throw new ApiError(400, "Enter a valid end date.");
+
+  const result = await withTransaction(async (client) => {
+    const rows = await client.query<{
+      id: string;
+      vehicle_id: string;
+      vin: string;
+      vehicle_label: string;
+      submission_date: string;
+      submitted_by: string | null;
+      submitted_by_name: string | null;
+      rate_id: string | null;
+      pay_per_title: number | string | null;
+      has_earnings: boolean;
+    }>(
+      `SELECT s.id, s.vehicle_id, COALESCE(s.vin, v.vin) AS vin,
+              COALESCE(s.vehicle_label, concat_ws(' ', v.year, v.make, v.model)) AS vehicle_label,
+              s.submission_date::text AS submission_date, s.submitted_by, s.submitted_by_name,
+              s.rate_id, s.pay_per_title,
+              EXISTS (SELECT 1 FROM employee_title_earnings e WHERE e.submission_id = s.id) AS has_earnings
+         FROM title_bmv_submissions s
+         JOIN vehicles v ON v.id = s.vehicle_id
+        WHERE s.status = 'qualifying'
+          AND ($1::date IS NULL OR s.submission_date >= $1::date)
+          AND ($2::date IS NULL OR s.submission_date <= $2::date)
+        ORDER BY s.submission_date ASC, s.created_at ASC
+        FOR UPDATE OF s`,
+      [from || null, to || null],
+    );
+    const items: ReconciliationResult["items"] = [];
+    let created = 0;
+    let skippedNoEmployee = 0;
+    let skippedNoRate = 0;
+    let skippedExisting = 0;
+    for (const row of rows.rows) {
+      if (row.has_earnings) {
+        skippedExisting += 1;
+        items.push({
+          submission_id: row.id, vehicle_label: row.vehicle_label, vin: row.vin,
+          submission_date: row.submission_date, submitted_by_name: row.submitted_by_name,
+          pay_per_title: row.pay_per_title === null ? null : round2(Number(row.pay_per_title)),
+          action: "skip_existing",
+        });
+        continue;
+      }
+      if (!row.submitted_by) {
+        skippedNoEmployee += 1;
+        items.push({
+          submission_id: row.id, vehicle_label: row.vehicle_label, vin: row.vin,
+          submission_date: row.submission_date, submitted_by_name: row.submitted_by_name,
+          pay_per_title: row.pay_per_title === null ? null : round2(Number(row.pay_per_title)),
+          action: "skip_no_employee",
+        });
+        continue;
+      }
+      let rateId = row.rate_id;
+      let payPerTitle = row.pay_per_title === null ? null : round2(Number(row.pay_per_title));
+      if (payPerTitle === null) {
+        const rates = await client.query<{ id: string; pay_per_title: number | string }>(
+          `SELECT id, pay_per_title FROM employee_compensation_rates
+            WHERE user_id = $1 AND superseded_by_id IS NULL
+              AND effective_start_date <= $2::date
+              AND (effective_end_date IS NULL OR effective_end_date >= $2::date)
+            ORDER BY effective_start_date DESC, created_at DESC LIMIT 1`,
+          [row.submitted_by, row.submission_date],
+        );
+        if (!rates.rows[0]) {
+          skippedNoRate += 1;
+          items.push({
+            submission_id: row.id, vehicle_label: row.vehicle_label, vin: row.vin,
+            submission_date: row.submission_date, submitted_by_name: row.submitted_by_name,
+            pay_per_title: null, action: "skip_no_rate",
+          });
+          continue;
+        }
+        rateId = rates.rows[0].id;
+        payPerTitle = round2(Number(rates.rows[0].pay_per_title) || 0);
+      }
+      items.push({
+        submission_id: row.id, vehicle_label: row.vehicle_label, vin: row.vin,
+        submission_date: row.submission_date, submitted_by_name: row.submitted_by_name,
+        pay_per_title: payPerTitle, action: "create",
+      });
+      if (dryRun) continue;
+      await client.query(
+        "UPDATE title_bmv_submissions SET rate_id = $2, pay_per_title = $3 WHERE id = $1",
+        [row.id, rateId, payPerTitle],
+      );
+      const made = await createEarningsForSubmission(client, { submissionId: row.id, actorId: actor.id, actorName: actor.name });
+      if (made.created) {
+        created += 1;
+        const weekStart = mondayOf(row.submission_date);
+        await flagSubmittedWeeks(client, {
+          userId: row.submitted_by,
+          rangeStart: weekStart,
+          rangeEnd: weekEndFor(weekStart),
+          submissionId: row.id,
+          reason: `Historical BMV submission on ${row.submission_date} was reconciled to per-title earnings after the weekly report was submitted: ${reason}`,
+          actor,
+        });
+      }
+    }
+    return {
+      candidates: items.filter((item) => item.action === "create").length,
+      created,
+      skippedNoEmployee,
+      skippedNoRate,
+      skippedExisting,
+      items,
+    };
+  });
+
+  if (!dryRun) {
+    await recordAuditEvent({
+      event_type: "earnings.historical_reconciliation",
+      actorId: actor.id,
+      actorEmail: actor.email,
+      details: { reason, created: result.created, candidates: result.candidates, from: from || null, to: to || null },
+    });
+  }
+  return { dryRun, ...result };
 }
 
 /* ------------------------------------------------------------------ review flags */

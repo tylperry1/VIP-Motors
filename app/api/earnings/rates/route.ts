@@ -1,20 +1,20 @@
 import { ApiError, apiHandler, readJson } from "@/lib/api";
-import { requireAdmin, requireUser } from "@/lib/auth";
+import { canViewAllEarnings, requireAccess } from "@/lib/access";
 import { listCompensationRates, setCompensationRate } from "@/lib/earnings";
 import { query } from "@/lib/db";
-import { isAdminRole } from "@/lib/roles";
 import { isUuid } from "@/lib/validation";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
   return apiHandler(async () => {
-    const user = await requireUser();
-    if (!isAdminRole(user.role)) {
-      throw new ApiError(403, "Only administrators can view compensation rate history.");
-    }
+    const { user, access } = await requireAccess("compensation:view", "You do not have permission to view compensation rates.");
     const url = new URL(request.url);
-    const userId = url.searchParams.get("userId") ?? "";
+    const requested = url.searchParams.get("userId") ?? "";
+    if (requested && requested !== user.id && !(access.master || canViewAllEarnings(access, "earnings"))) {
+      throw new ApiError(403, "You can only view your own compensation rate.");
+    }
+    const userId = requested || user.id;
     if (!isUuid(userId)) throw new ApiError(400, "Select a valid employee.");
     const employee = await query<{ id: string; name: string; email: string; role: string; is_active: boolean }>(
       "SELECT id, name, email, role, is_active FROM users WHERE id = $1 LIMIT 1",
@@ -31,7 +31,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   return apiHandler(async () => {
-    const user = await requireAdmin();
+    const { user } = await requireAccess("compensation:edit", "Only authorized administrators can configure compensation rates.");
     const body = await readJson(request);
     const result = await setCompensationRate(user, body);
     return Response.json({ rate: result.rate, flaggedReports: result.flaggedReports }, { status: 201 });

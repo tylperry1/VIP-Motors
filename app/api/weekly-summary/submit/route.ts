@@ -1,5 +1,5 @@
 import { ApiError, apiHandler, readJson } from "@/lib/api";
-import { requireUser } from "@/lib/auth";
+import { accessHas, requireAccess } from "@/lib/access";
 import { isUuid } from "@/lib/validation";
 import { submitWeeklyReport } from "@/lib/weekly-summary";
 
@@ -7,11 +7,14 @@ export const dynamic = "force-dynamic";
 
 export async function POST(request: Request) {
   return apiHandler(async () => {
-    const user = await requireUser();
+    const { user, access } = await requireAccess("weekly_summary:create", "You do not have permission to submit a weekly summary.");
     const body = await readJson(request);
     const requestedUserId = typeof body.userId === "string" ? body.userId : "";
     if (requestedUserId && requestedUserId !== user.id && !isUuid(requestedUserId)) {
       throw new ApiError(400, "Select a valid employee.");
+    }
+    if (requestedUserId && requestedUserId !== user.id && !accessHas(access, "weekly_summary:approve")) {
+      throw new ApiError(403, "You can only submit your own weekly summary.");
     }
     const weekStart = typeof body.weekStart === "string" ? body.weekStart.trim() : "";
     const result = await submitWeeklyReport({

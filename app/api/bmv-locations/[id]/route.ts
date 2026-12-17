@@ -8,6 +8,7 @@ import {
 } from "@/lib/bmv-locations";
 import { isAdminRole } from "@/lib/roles";
 import { isUuid } from "@/lib/validation";
+import { requireAccess } from "@/lib/access";
 
 export const dynamic = "force-dynamic";
 
@@ -29,6 +30,7 @@ export async function GET(_request: Request, { params }: Params) {
 
 export async function PATCH(request: Request, { params }: Params) {
   return apiHandler(async () => {
+    await requireAccess("administration:edit");
     const user = await requireUser();
     if (!isAdminRole(user.role)) {
       throw new ApiError(403, "Administrator access is required to edit BMV locations.");

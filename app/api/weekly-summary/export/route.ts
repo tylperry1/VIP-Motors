@@ -2,6 +2,7 @@ import { ApiError, apiHandler } from "@/lib/api";
 import { requireUser } from "@/lib/auth";
 import { resolveExportSource } from "@/lib/weekly-export-source";
 import { buildWeeklyReportExcel, buildWeeklyReportPdf } from "@/lib/weekly-export";
+import { requireAccess } from "@/lib/access";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -9,6 +10,7 @@ export const maxDuration = 60;
 
 export async function GET(request: Request) {
   return apiHandler(async () => {
+    await requireAccess("weekly_summary:export");
     const user = await requireUser();
     const url = new URL(request.url);
     const format = (url.searchParams.get("format") ?? "pdf").toLowerCase();

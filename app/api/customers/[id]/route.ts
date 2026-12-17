@@ -8,6 +8,8 @@ import {
   validateCustomerInput,
 } from "@/lib/customers";
 import { isUuid } from "@/lib/validation";
+import { requireAccess } from "@/lib/access";
+import { assertRecordLocation } from "@/lib/record-scope";
 
 export const dynamic = "force-dynamic";
 
@@ -15,10 +17,12 @@ type Params = { params: Promise<{ id: string }> };
 
 export async function GET(_request: Request, { params }: Params) {
   return apiHandler(async () => {
-    await requireUser();
+    const { user } = await requireAccess("customers:view");
     const { id } = await params;
     if (!isUuid(id)) throw new ApiError(404, "Customer not found.");
-    const profile = await getCustomerProfile(id);
+    await assertRecordLocation(id, "customer");
+    const profile = await getCustomerProfile(id, { mode: "all" });
+    void user;
     if (!profile) throw new ApiError(404, "Customer not found.");
     return Response.json(profile);
   });
@@ -26,9 +30,10 @@ export async function GET(_request: Request, { params }: Params) {
 
 export async function PATCH(request: Request, { params }: Params) {
   return apiHandler(async () => {
-    const user = await requireUser();
+    const { user } = await requireAccess("customers:edit");
     const { id } = await params;
     if (!isUuid(id)) throw new ApiError(404, "Customer not found.");
+    await assertRecordLocation(id, "customer");
     const body = await readJson(request);
     const result = validateCustomerInput(body);
     if (!result.ok) throw new ApiError(400, "Please correct the highlighted fields.", result.errors);
@@ -59,8 +64,10 @@ export async function PATCH(request: Request, { params }: Params) {
 // Deleting is never permanent: it archives the customer and keeps every linked record.
 export async function DELETE(_request: Request, { params }: Params) {
   return apiHandler(async () => {
+    await requireAccess("customers:delete");
     const user = await requireUser();
     const { id } = await params;
+    await assertRecordLocation(id, "customer");
     if (!isUuid(id)) throw new ApiError(404, "Customer not found.");
     const customer = await archiveCustomer(id, true, user.id);
     return Response.json({ ok: true, archived: true, customer });

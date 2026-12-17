@@ -1,6 +1,7 @@
 import { ApiError, apiHandler, readJson } from "@/lib/api";
 import { requireAdmin } from "@/lib/auth";
 import { setBmvStateActive } from "@/lib/bmv-documents";
+import { requireAccess } from "@/lib/access";
 
 export const dynamic = "force-dynamic";
 
@@ -8,6 +9,7 @@ type Params = { params: Promise<{ code: string }> };
 
 export async function PATCH(request: Request, { params }: Params) {
   return apiHandler(async () => {
+    await requireAccess("bmv:manage");
     const user = await requireAdmin();
     const { code } = await params;
     const body = await readJson(request);

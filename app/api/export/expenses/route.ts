@@ -4,6 +4,7 @@ import { requireUser } from "@/lib/auth";
 import { EXPENSE_CATEGORIES, PAYMENT_METHODS } from "@/lib/constants";
 import { getExpenseTotals, listExpensesForExport } from "@/lib/expenses";
 import { resolveLocationFilter } from "@/lib/location-filter";
+import { requireAccess } from "@/lib/access";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -11,6 +12,7 @@ export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
   return apiHandler(async () => {
+    await requireAccess("expenses:export");
     await requireUser();
     const url = new URL(request.url);
     const { scope } = await resolveLocationFilter(url.searchParams.getAll("locations"));

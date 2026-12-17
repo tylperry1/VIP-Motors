@@ -135,6 +135,7 @@ export async function POST(request: Request) {
     if (!used[0]) throw new ApiError(400, "This sign-in attempt has already been used. Start again.");
 
     await createSession(challenge.user_id);
+    await query("UPDATE users SET last_login_at = now() WHERE id = $1", [challenge.user_id]);
     await query(
       `INSERT INTO auth_attempts (email, user_id, ip, outcome, stage)
        VALUES ($1, $2, $3, 'success', $4)`,

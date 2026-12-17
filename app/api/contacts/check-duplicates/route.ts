@@ -1,11 +1,13 @@
 import { apiHandler } from "@/lib/api";
 import { requireUser } from "@/lib/auth";
 import { checkContactDuplicates } from "@/lib/contacts";
+import { requireAccess } from "@/lib/access";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
   return apiHandler(async () => {
+    await requireAccess("customers:view");
     await requireUser();
     const url = new URL(request.url);
     const duplicates = await checkContactDuplicates({

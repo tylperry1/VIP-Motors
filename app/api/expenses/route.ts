@@ -2,11 +2,13 @@ import { ApiError, apiHandler, readJson } from "@/lib/api";
 import { requireUser } from "@/lib/auth";
 import { resolveLocationFilter } from "@/lib/location-filter";
 import { createExpense, getExpenseTotals, listExpenses, validateExpenseInput } from "@/lib/expenses";
+import { requireAccess } from "@/lib/access";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
   return apiHandler(async () => {
+    await requireAccess("expenses:view");
     await requireUser();
     const url = new URL(request.url);
     const { scope } = await resolveLocationFilter(url.searchParams.getAll("locations"));
@@ -31,6 +33,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   return apiHandler(async () => {
+    await requireAccess("expenses:create");
     const user = await requireUser();
     const body = await readJson(request);
     const result = validateExpenseInput(body);

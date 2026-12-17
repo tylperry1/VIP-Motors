@@ -7,11 +7,13 @@ import {
   searchVehicleOptions,
   validateVehicleInput,
 } from "@/lib/vehicles";
+import { requireAccess } from "@/lib/access";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
   return apiHandler(async () => {
+    await requireAccess("vehicles:view");
     await requireUser();
     const url = new URL(request.url);
     const { scope } = await resolveLocationFilter(url.searchParams.getAll("locations"));
@@ -40,6 +42,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   return apiHandler(async () => {
+    await requireAccess("vehicles:create");
     const user = await requireUser();
     const body = await readJson(request);
     const result = validateVehicleInput(body);

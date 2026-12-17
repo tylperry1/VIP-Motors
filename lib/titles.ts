@@ -265,7 +265,9 @@ export async function listTitleTransactions(
        LEFT JOIN customers c ON c.id = t.customer_id
        LEFT JOIN bmv_locations b ON b.id = t.bmv_location_id
        LEFT JOIN users u ON u.id = t.created_by
-      WHERE t.vehicle_id = $1 AND t.deleted_at IS NULL AND ${scope.sql}
+      WHERE t.vehicle_id = $1 AND t.deleted_at IS NULL
+        AND (t.excluded_at IS NULL OR t.transaction_type <> 'bmv_submission')
+        AND ${scope.sql}
       ORDER BY t.transaction_date ASC, t.created_at ASC`,
     [vehicleId, ...scope.params],
   );
@@ -285,6 +287,7 @@ function titleStatusFor(transactionType: string, newHolder: string | null): stri
 type TransactionInput = {
   transaction_type: string;
   transaction_date: string;
+  submitted_by?: string | null;
   new_holder: string | null;
   new_location: string | null;
   given_by: string | null;
@@ -387,6 +390,13 @@ function validateTransactionInput(body: Record<string, unknown>): {
     destination_state = destination_state.toUpperCase();
     if (!STATE_CODES.includes(destination_state)) errors.destination_state = "Select a valid destination state.";
   }
+  // The employee who submitted the title. Defaults to the signed-in user when a
+  // BMV submission is saved.
+  let submitted_by = optionalText(body.submitted_by ?? body.submitted_by_user_id ?? body.submittedBy);
+  if (submitted_by && !isUuid(submitted_by)) errors.submitted_by = "Select a valid employee.";
+  if (transaction_type === "bmv_submission" && submitted_by && isUuid(submitted_by)) {
+    // existence is checked in the transaction
+  }
   const receipt_date = optionalDate(body.receipt_date, "receipt_date", errors);
   const submission_date = optionalDate(body.submission_date, "submission_date", errors);
   const return_date = optionalDate(body.return_date, "return_date", errors);
@@ -398,6 +408,7 @@ function validateTransactionInput(body: Record<string, unknown>): {
     values: {
       transaction_type,
       transaction_date,
+      submitted_by: submitted_by || null,
       new_holder,
       new_location,
       given_by,
@@ -449,6 +460,7 @@ export async function createTitleTransaction(
   vehicleId: string,
   body: Record<string, unknown>,
   userId: string,
+  options: { editingSubmissionId?: string | null } = {},
 ): Promise<TitleTransaction> {
   if (!isUuid(vehicleId)) throw new ApiError(404, "Vehicle not found.");
   const validation = validateTransactionInput(body);
@@ -459,6 +471,20 @@ export async function createTitleTransaction(
 
   return withTransaction(async (client) => {
     const current = await lockTitleRecord(client, vehicleId);
+    const editingSubmissionId = options.editingSubmissionId && isUuid(options.editingSubmissionId) ? options.editingSubmissionId : null;
+    if (editingSubmissionId) {
+      const existingSubmission = await client.query<{ id: string; title_transaction_id: string; status: string }>(
+        "SELECT id, title_transaction_id, status FROM title_bmv_submissions WHERE id = $1 AND vehicle_id = $2 LIMIT 1",
+        [editingSubmissionId, vehicleId],
+      );
+      if (!existingSubmission.rows[0]) throw new ApiError(404, "BMV submission not found.");
+      if (existingSubmission.rows[0].status === "reversed") {
+        throw new ApiError(409, "Reversed BMV submissions cannot be edited.");
+      }
+      if (values.transaction_type !== "bmv_submission") {
+        throw new ApiError(400, "Only a BMV submission can be edited through this action.");
+      }
+    }
 
     let dealer: Dealer | null = null;
     if (values.dealer_id || (values.dealer && values.dealer.name)) {
@@ -574,6 +600,21 @@ export async function createTitleTransaction(
       values.return_date ??
       (values.transaction_type === "bmv_return" ? values.transaction_date : null);
 
+    // Employee who submitted the title to the BMV. Defaults to the signed-in user.
+    let submittedById = values.transaction_type === "bmv_submission" ? values.submitted_by ?? userId : null;
+    if (submittedById) {
+      const employee = await client.query<{ id: string; name: string }>(
+        "SELECT id, name FROM users WHERE id = $1 LIMIT 1",
+        [submittedById],
+      );
+      if (!employee.rows[0]) {
+        if (values.submitted_by) {
+          throw new ApiError(400, "Select a valid employee.", { submitted_by: "Employee not found." });
+        }
+        submittedById = null;
+      }
+    }
+
     const inserted = await client.query<{ id: string }>(
       `INSERT INTO title_transactions
          (vehicle_id, transaction_type, transaction_date, previous_holder, new_holder,
@@ -653,6 +694,68 @@ export async function createTitleTransaction(
         values.destination_state ?? null,
       ],
     );
+
+    // ---------------------------------------------------------------- BMV submission earnings trigger
+    // Only a successfully saved BMV submission creates the single qualifying
+    // earnings record. Other title activities never trigger per-title earnings.
+    if (values.transaction_type === "bmv_submission") {
+      if (editingSubmissionId) {
+        await updateBmvSubmission(client, {
+          submissionId: editingSubmissionId,
+          transactionId: inserted.rows[0].id,
+          vehicleId,
+          submittedById,
+          bmvLocation,
+          customerId,
+          effectiveSubmissionDate,
+        });
+        const { syncEarningsForEditedSubmission } = await import("./earnings");
+        await syncEarningsForEditedSubmission(client, { submissionId: editingSubmissionId, actorId: userId, actorName: null });
+        await client.query(
+          `UPDATE title_transactions
+              SET excluded_at = now(), excluded_by = $2, exclusion_reason = 'Replaced by an edited BMV submission'
+            WHERE id = (SELECT title_transaction_id FROM title_bmv_submissions WHERE id = $1)
+              AND id <> $3 AND excluded_at IS NULL`,
+          [editingSubmissionId, userId, inserted.rows[0].id],
+        );
+      } else {
+        const { createEarningsForSubmission } = await import("./earnings");
+        const actorRow = submittedById === userId ? await client.query<{ name: string }>("SELECT name FROM users WHERE id = $1", [userId]) : { rows: [] as Array<{ name: string }> };
+        const submission = await client.query<{ id: string }>(
+          `INSERT INTO title_bmv_submissions
+             (title_transaction_id, vehicle_id, vin, vehicle_label, customer_id, customer_name,
+              deal_number, dealership_location_id, dealership_location_name, bmv_location_id,
+              bmv_location_name, submission_date, submitted_by, submitted_by_name, rate_id,
+              pay_per_title, status, source, created_by, created_by_name)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,'qualifying','recorded',$17,$18)
+           ON CONFLICT (title_transaction_id) DO NOTHING
+           RETURNING id`,
+          [
+            inserted.rows[0].id,
+            vehicleId,
+            current.vin,
+            await vehicleLabelFor(client, vehicleId),
+            customerId,
+            customerName,
+            await dealNumberFor(client, vehicleId),
+            current.dealership_location_id,
+            current.dealership_location,
+            bmvLocation?.id ?? null,
+            bmvLocation?.name ?? null,
+            effectiveSubmissionDate,
+            submittedById,
+            await employeeNameFor(client, submittedById),
+            await applicableRateFor(client, submittedById, effectiveSubmissionDate ?? values.transaction_date),
+            await applicablePayPerTitle(client, submittedById, effectiveSubmissionDate ?? values.transaction_date),
+            userId,
+            actorRow.rows[0]?.name ?? null,
+          ],
+        );
+        if (submission.rows[0]) {
+          await createEarningsForSubmission(client, { submissionId: submission.rows[0].id, actorId: userId, actorName: actorRow.rows[0]?.name ?? null });
+        }
+      }
+    }
 
     const created = await client.query<TitleTransaction>(
       `SELECT t.*, d.name AS dealer_name,
@@ -841,4 +944,148 @@ export async function listTitleRecords(
       LIMIT 300`,
     params,
   );
+}
+
+
+/* ------------------------------------------------------------------ BMV submission helpers */
+
+async function vehicleLabelFor(client: PoolClient, vehicleId: string): Promise<string> {
+  const rows = await client.query<{ label: string }>(
+    "SELECT concat_ws(' ', year, make, model) AS label FROM vehicles WHERE id = $1 LIMIT 1",
+    [vehicleId],
+  );
+  return rows.rows[0]?.label ?? "";
+}
+
+async function dealNumberFor(client: PoolClient, vehicleId: string): Promise<string | null> {
+  const rows = await client.query<{ deal_number: string | null }>(
+    "SELECT NULLIF(trim(COALESCE(deal_number, '')), '') AS deal_number FROM vehicles WHERE id = $1 LIMIT 1",
+    [vehicleId],
+  );
+  return rows.rows[0]?.deal_number ?? null;
+}
+
+async function employeeNameFor(client: PoolClient, userId: string | null): Promise<string | null> {
+  if (!userId) return null;
+  const rows = await client.query<{ name: string }>("SELECT name FROM users WHERE id = $1 LIMIT 1", [userId]);
+  return rows.rows[0]?.name ?? null;
+}
+
+async function applicableRateFor(client: PoolClient, userId: string | null, date: string): Promise<string | null> {
+  if (!userId) return null;
+  const rows = await client.query<{ id: string }>(
+    `SELECT id FROM employee_compensation_rates
+      WHERE user_id = $1 AND superseded_by_id IS NULL
+        AND effective_start_date <= $2::date
+        AND (effective_end_date IS NULL OR effective_end_date >= $2::date)
+      ORDER BY effective_start_date DESC, created_at DESC, id DESC
+      LIMIT 1`,
+    [userId, date],
+  );
+  return rows.rows[0]?.id ?? null;
+}
+
+async function applicablePayPerTitle(client: PoolClient, userId: string | null, date: string): Promise<number | null> {
+  if (!userId) return null;
+  const rows = await client.query<{ pay_per_title: number | string }>(
+    `SELECT pay_per_title FROM employee_compensation_rates
+      WHERE user_id = $1 AND superseded_by_id IS NULL
+        AND effective_start_date <= $2::date
+        AND (effective_end_date IS NULL OR effective_end_date >= $2::date)
+      ORDER BY effective_start_date DESC, created_at DESC, id DESC
+      LIMIT 1`,
+    [userId, date],
+  );
+  return rows.rows[0] ? Math.round(Number(rows.rows[0].pay_per_title) * 100) / 100 : null;
+}
+
+async function updateBmvSubmission(
+  client: PoolClient,
+  params: {
+    submissionId: string;
+    transactionId: string;
+    vehicleId: string;
+    submittedById: string | null;
+    bmvLocation: { id: string; name: string } | null;
+    customerId: string | null;
+    effectiveSubmissionDate: string | null;
+  },
+): Promise<void> {
+  const existing = await client.query<{ submitted_by: string | null; submission_date: string; pay_per_title: number | string | null; rate_id: string | null }>(
+    "SELECT submitted_by, submission_date::text AS submission_date, pay_per_title, rate_id FROM title_bmv_submissions WHERE id = $1 FOR UPDATE",
+    [params.submissionId],
+  );
+  const row = existing.rows[0];
+  if (!row) return;
+  const nextDate = params.effectiveSubmissionDate ?? row.submission_date;
+  // The employee credited at submission is kept unless an administrator
+  // corrects the attribution later. Keep the original rate and amount too.
+  await client.query(
+    `UPDATE title_bmv_submissions
+        SET title_transaction_id = $2, bmv_location_id = $3, bmv_location_name = $4,
+            customer_id = COALESCE($5, customer_id), submission_date = $6,
+            vin = (SELECT vin FROM vehicles WHERE id = $7),
+            vehicle_label = (SELECT concat_ws(' ', year, make, model) FROM vehicles WHERE id = $7),
+            deal_number = (SELECT NULLIF(trim(COALESCE(deal_number, '')), '') FROM vehicles WHERE id = $7)
+      WHERE id = $1`,
+    [
+      params.submissionId,
+      params.transactionId,
+      params.bmvLocation?.id ?? null,
+      params.bmvLocation?.name ?? null,
+      params.customerId,
+      nextDate,
+      params.vehicleId,
+    ],
+  );
+}
+
+/** Marks a submission's earnings as reversed when the title activity itself is excluded. */
+export async function markSubmissionExcluded(
+  client: PoolClient,
+  transactionId: string,
+  actorId: string | null,
+  actorName: string | null,
+  reason: string,
+): Promise<string | null> {
+  const rows = await client.query<{ id: string }>(
+    "SELECT id FROM title_bmv_submissions WHERE title_transaction_id = $1 LIMIT 1",
+    [transactionId],
+  );
+  if (!rows.rows[0]) return null;
+  const submissionId = rows.rows[0].id;
+  const earnings = await client.query<{ id: string; user_id: string; status: string; amount: number | string }>(
+    "SELECT id, user_id, status, amount FROM employee_title_earnings WHERE submission_id = $1 FOR UPDATE",
+    [submissionId],
+  );
+  await client.query(
+    `UPDATE title_bmv_submissions
+        SET status = 'reversed', reversed_at = now(), reversed_by = $2, reversal_reason = $3
+      WHERE id = $1 AND status <> 'reversed'`,
+    [submissionId, actorId, reason],
+  );
+  const earning = earnings.rows[0];
+  if (earning && earning.status === "active") {
+    await client.query(
+      `UPDATE employee_title_earnings
+          SET status = 'reversed', reversed_at = now(), reversed_by = $2, reversal_reason = $3
+        WHERE id = $1`,
+      [earning.id, actorId, reason],
+    );
+    await client.query(
+      `INSERT INTO title_earnings_audits
+         (submission_id, earnings_id, action, reason, changed_by, changed_by_name, previous_values, new_values)
+       VALUES ($1,$2,'reversed',$3,$4,$5,$6::jsonb,$7::jsonb)`,
+      [
+        submissionId,
+        earning.id,
+        reason,
+        actorId,
+        actorName,
+        JSON.stringify({ status: "active", user_id: earning.user_id, amount: Number(earning.amount) }),
+        JSON.stringify({ status: "reversed" }),
+      ],
+    );
+  }
+  return submissionId;
 }
