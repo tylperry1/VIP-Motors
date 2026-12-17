@@ -68,11 +68,11 @@ export default async function WeeklyReportHistoryPage({ searchParams }: { search
         </Link>
       </div>
 
-      <form method="get" className="card mt-4 flex flex-col gap-3 p-4 sm:flex-row sm:flex-wrap sm:items-end">
+      <form method="get" className="card mt-4 flex flex-col gap-4 p-4 sm:flex-row sm:flex-wrap sm:items-end">
         {supervise ? (
           <div className="w-full sm:min-w-[220px] sm:flex-1">
             <label htmlFor="history-employee" className="label">Employee</label>
-            <select id="history-employee" name="userId" defaultValue={filterUserId ?? ""} className="input py-2">
+            <select id="history-employee" name="userId" defaultValue={filterUserId ?? ""} className="input">
               <option value="">All employees</option>
               {employees.map((employee) => (
                 <option key={employee.id} value={employee.id}>

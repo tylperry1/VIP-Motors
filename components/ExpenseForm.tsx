@@ -334,6 +334,7 @@ export function ExpenseForm({
         <div className="sm:col-span-2">
           <label htmlFor="expense-customer" className="label">Related customer (optional)</label>
           <CustomerPicker
+            id="expense-customer"
             value={customerId}
             initialLabel={customerLabel}
             onChange={(customer) => selectCustomer(customer ? { id: customer.id, name: customer.name } : null)}
@@ -349,6 +350,7 @@ export function ExpenseForm({
         <div>
           <label htmlFor="expense-vehicle" className="label">Related vehicle (optional)</label>
           <VehiclePicker
+            id="expense-vehicle"
             value={vehicleId}
             initialLabel={vehicleLabel}
             initialSublabel={vehicleVin}
@@ -380,6 +382,7 @@ export function ExpenseForm({
         <div className="sm:col-span-2">
           <label htmlFor="expense-dealer" className="label">Related dealer (optional)</label>
           <DealerPicker
+            id="expense-dealer"
             value={dealerId}
             initialLabel={dealerLabel}
             onChange={(dealer) => {
@@ -415,6 +418,7 @@ export function ExpenseForm({
                 multiple
                 accept={RECEIPT_INPUT_ACCEPT}
                 className="sr-only"
+                style={{ width: 1, height: 1, maxWidth: 1 }}
                 onChange={(event) => {
                   const picked = event.target.files ? Array.from(event.target.files) : [];
                   if (picked.length > 0) {
@@ -433,6 +437,7 @@ export function ExpenseForm({
                 accept="image/*"
                 capture="environment"
                 className="sr-only"
+                style={{ width: 1, height: 1, maxWidth: 1 }}
                 onChange={(event) => {
                   const picked = event.target.files ? Array.from(event.target.files) : [];
                   if (picked.length > 0) {

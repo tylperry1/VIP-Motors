@@ -317,15 +317,14 @@ export function AppShell({
       <div className="min-w-0 lg:pl-[248px]">
         <header className="sticky top-0 z-20 border-b border-slate-200 bg-white px-3 pt-[env(safe-area-inset-top)] sm:px-6 lg:px-8">
           <div className="flex min-h-14 items-center justify-between gap-3 sm:min-h-16">
-            <Link href="/dashboard" className="flex min-h-[44px] min-w-0 items-center gap-2 lg:hidden">
-              <span className="text-base font-extrabold tracking-tight text-navy-900">VIP Motors</span>
-              <span className="hidden text-[10px] font-semibold uppercase tracking-[0.18em] text-brand-600 min-[380px]:inline">
+            <Link href="/dashboard" className="flex min-h-[44px] min-w-0 shrink-0 items-center gap-2 whitespace-nowrap lg:hidden">
+              <span className="text-[15px] font-extrabold tracking-tight text-navy-900 min-[380px]:text-base">VIP Motors</span>
+              <span className="hidden text-[10px] font-semibold uppercase tracking-[0.18em] text-brand-600 min-[520px]:inline">
                 Title Tracker
               </span>
             </Link>
             <div className="hidden min-w-0 items-center gap-3 lg:flex">
               <span className="text-sm font-medium text-slate-500">VIP Motors</span>
-              <GlobalLocationSelector variant="header" />
             </div>
             <div className="min-w-0 lg:hidden">
               <GlobalLocationSelector variant="header" />
@@ -404,12 +403,12 @@ export function AppShell({
                 key={item.href}
                 href={item.href}
                 aria-current={active ? "page" : undefined}
-                className={`flex min-h-[60px] flex-col items-center justify-center gap-1 px-1 py-2 text-[11px] font-semibold leading-tight transition-colors ${
+                className={`flex min-h-[60px] min-w-0 flex-col items-center justify-center gap-1 px-1 py-2 text-[11px] font-semibold leading-tight transition-colors ${
                   active ? "bg-brand-50 text-brand-800" : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
                 }`}
               >
                 <Icon className={`h-5 w-5 ${active ? "text-brand-700" : "text-slate-500"}`} />
-                <span className="max-w-full truncate">{item.label}</span>
+                <span className="max-w-full whitespace-nowrap max-[359px]:text-[10px]">{item.label}</span>
               </Link>
             );
           })}

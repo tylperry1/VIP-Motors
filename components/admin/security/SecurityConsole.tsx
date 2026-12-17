@@ -270,7 +270,7 @@ export function SecurityConsole({
 
               <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
                 <div>
-                  <label htmlFor="grace" className="block text-xs font-semibold uppercase tracking-wide text-slate-500">
+                  <label htmlFor="grace" className="mb-2 block text-xs font-semibold uppercase tracking-wide text-slate-500">
                     Enrollment grace period (days)
                   </label>
                   <input
@@ -278,7 +278,7 @@ export function SecurityConsole({
                     type="number"
                     min={0}
                     max={365}
-                    className="input mt-1 w-32"
+                    className="input max-w-[10rem]"
                     value={settings?.grace_period_days ?? 14}
                     onChange={(event) =>
                       setDraft((current) =>
@@ -399,7 +399,7 @@ export function SecurityConsole({
                             Manage my 2FA
                           </a>
                         ) : (
-                          <div className="grid grid-cols-2 gap-2">
+                          <div className="grid grid-cols-1 gap-2 min-[480px]:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
                             <button
                               type="button"
                               className="btn-secondary w-full"
@@ -667,14 +667,14 @@ function ReauthDialog({
           ) : null}
 
           <div>
-            <label htmlFor="reauth-password" className="block text-xs font-semibold uppercase tracking-wide text-slate-500">
+            <label htmlFor="reauth-password" className="mb-2 block text-xs font-semibold uppercase tracking-wide text-slate-500">
               Your password
             </label>
             <input
               id="reauth-password"
               type="password"
               autoComplete="current-password"
-              className="input mt-1"
+              className="input"
               value={password}
               onChange={(event) => setPassword(event.target.value)}
               required
@@ -682,7 +682,7 @@ function ReauthDialog({
           </div>
 
           <div>
-            <div className="flex items-center justify-between">
+            <div className="mb-2 flex items-center justify-between">
               <label htmlFor="reauth-code" className="block text-xs font-semibold uppercase tracking-wide text-slate-500">
                 {useRecovery ? "Your recovery code" : "Your authenticator code"}
               </label>
@@ -701,7 +701,7 @@ function ReauthDialog({
               id="reauth-code"
               inputMode={useRecovery ? "text" : "numeric"}
               autoComplete="one-time-code"
-              className="input mt-1 font-mono tracking-widest"
+              className="input font-mono tracking-widest"
               value={code}
               onChange={(event) => setCode(event.target.value)}
               placeholder={useRecovery ? "XXXXX-XXXXX" : "000000"}
@@ -712,12 +712,12 @@ function ReauthDialog({
           </div>
 
           <div>
-            <label htmlFor="reauth-reason" className="block text-xs font-semibold uppercase tracking-wide text-slate-500">
+            <label htmlFor="reauth-reason" className="mb-2 block text-xs font-semibold uppercase tracking-wide text-slate-500">
               Reason (recorded in the audit log)
             </label>
             <input
               id="reauth-reason"
-              className="input mt-1"
+              className="input"
               value={reason}
               onChange={(event) => setReason(event.target.value)}
               placeholder="Lost phone, compromised codes…"

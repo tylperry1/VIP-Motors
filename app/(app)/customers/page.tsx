@@ -100,7 +100,7 @@ export default async function CustomersPage({ searchParams }: { searchParams: Se
         </div>
       </div>
 
-      <form method="get" className="card mt-5 grid grid-cols-1 gap-3 p-4 sm:grid-cols-2 lg:grid-cols-5">
+      <form method="get" className="card mt-5 grid grid-cols-1 gap-4 p-4 sm:grid-cols-2 lg:grid-cols-6">
         <div className="relative lg:col-span-2">
           <label htmlFor="customer-search" className="label">
             Search customers
@@ -131,7 +131,7 @@ export default async function CustomersPage({ searchParams }: { searchParams: Se
           idPrefix="customers-location"
         />
         {filters.location ? <input type="hidden" name="location" value={filters.location} /> : null}
-        <div>
+        <div className="lg:col-span-2">
           <label htmlFor="customer-sort" className="label">
             Sort by
           </label>
@@ -143,20 +143,22 @@ export default async function CustomersPage({ searchParams }: { searchParams: Se
                 </option>
               ))}
             </select>
-            <select name="order" defaultValue={filters.order} aria-label="Sort direction" className="input w-24 shrink-0">
+            <select name="order" defaultValue={filters.order} aria-label="Sort direction" className="input w-24 flex-none" style={{ width: "6rem", flex: "0 0 6rem" }}>
               <option value="asc">A–Z ↑</option>
               <option value="desc">Z–A ↓</option>
             </select>
           </div>
         </div>
-        <div className="flex items-end gap-2 sm:col-span-2 lg:col-span-5">
-          <button type="submit" className="btn-primary">
-            Apply
-          </button>
-          <Link href="/customers" className="btn-secondary">
-            Clear filters
-          </Link>
-          <span className="ml-auto self-center text-xs text-slate-500">
+        <div className="flex flex-col gap-2 sm:col-span-2 lg:col-span-5 lg:flex-row lg:items-end">
+          <div className="grid grid-cols-1 gap-2 min-[420px]:grid-cols-2 lg:flex">
+            <button type="submit" className="btn-primary w-full lg:w-auto">
+              Apply
+            </button>
+            <Link href="/customers" className="btn-secondary w-full lg:w-auto">
+              Clear filters
+            </Link>
+          </div>
+          <span className="text-xs text-slate-500 lg:ml-auto lg:self-center">
             {customers.length} customer{customers.length === 1 ? "" : "s"} match · {location.label}
           </span>
         </div>

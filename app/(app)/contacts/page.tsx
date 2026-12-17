@@ -63,7 +63,7 @@ export default async function ContactsPage({ searchParams }: { searchParams: Sea
         </div>
       </div>
 
-      <form method="get" className="card mt-5 grid grid-cols-1 gap-3 p-4 sm:grid-cols-2 lg:grid-cols-6">
+      <form method="get" className="card mt-5 grid grid-cols-1 gap-4 p-4 sm:grid-cols-2 lg:grid-cols-6">
         <div className="relative lg:col-span-2">
           <label htmlFor="contact-search" className="label">
             Search all contacts

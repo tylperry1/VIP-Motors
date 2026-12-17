@@ -97,7 +97,7 @@ export default async function BmvWorkflowsPage({ searchParams }: { searchParams:
         </Link>
       </div>
 
-      <form method="get" action="/bmv-documents/workflows" className="card mt-4 grid grid-cols-1 gap-3 p-4 sm:grid-cols-2 lg:grid-cols-4">
+      <form method="get" action="/bmv-documents/workflows" className="card mt-4 grid grid-cols-1 gap-4 p-4 sm:grid-cols-2 lg:grid-cols-4">
         <div>
           <label htmlFor="bmv-filter-state" className="label">
             State

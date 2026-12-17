@@ -58,7 +58,7 @@ export default async function EarningsSettingsPage({ searchParams }: { searchPar
       {selected ? (
         <>
           <section className="card mt-5 p-4 sm:p-5" aria-label="Select employee">
-            <form method="get" action="/earnings/settings" className="flex flex-col gap-3 sm:flex-row sm:items-end">
+            <form method="get" action="/earnings/settings" className="flex flex-col gap-4 sm:flex-row sm:items-end">
               <div className="w-full sm:max-w-md">
                 <label htmlFor="settings-employee" className="label">
                   Employee

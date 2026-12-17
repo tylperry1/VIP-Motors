@@ -434,7 +434,12 @@ async function main() {
   check("Global selector excludes BMV/Customer/Another Dealer/Other aliases", !allDash.html.includes(`value="${bmvId}"`) && !allDash.html.includes(`value="${loc.Customer}"`) && !allDash.html.includes(`value="${loc["Another Dealer"]}"`) && !allDash.html.includes(`value="${loc.Other}"`));
   check("Global selector excludes non-dealership directory entries", !allDash.html.includes("Midwest Title Group"));
   check("Global selector includes All Locations and Unassigned options", allDash.html.includes('value="all"') && allDash.html.includes('value="unassigned"'));
-  check("Dashboard has prominent selector and main navigation selector", allDash.html.includes("Applies to the dashboard and every section") && allDash.html.includes('aria-label="Global dealership location"'));
+  check(
+    "Dashboard has one global location selector in navigation and no duplicate dashboard card",
+    allDash.html.includes('aria-label="Global dealership location"') &&
+      allDash.html.includes("Global dealership location") &&
+      !allDash.html.includes("Applies to the dashboard and every section"),
+  );
 
   // -------------------------------------------------------- dashboard switching
   for (const [label, scope, expectedLabel] of [

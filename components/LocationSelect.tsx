@@ -2,7 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ChevronDownIcon, PlusIcon } from "./Icons";
+import { DropdownMenu, DropdownTrigger, useDropdownKeyboard } from "./Dropdown";
+import { PlusIcon } from "./Icons";
 
 export type LocationOption = {
   id?: string;
@@ -40,7 +41,7 @@ export function LocationSelect({
   const [newName, setNewName] = useState("");
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
-  const containerRef = useRef<HTMLDivElement>(null);
+  const anchorRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!open) {
@@ -49,14 +50,6 @@ export function LocationSelect({
       setCreateError(null);
     }
   }, [open]);
-
-  useEffect(() => {
-    function onDocClick(event: MouseEvent) {
-      if (!containerRef.current?.contains(event.target as Node)) setOpen(false);
-    }
-    document.addEventListener("mousedown", onDocClick);
-    return () => document.removeEventListener("mousedown", onDocClick);
-  }, []);
 
   const names = useMemo(() => {
     const map = new Map<string, string>();
@@ -115,128 +108,205 @@ export function LocationSelect({
     }
   }
 
+  const showClearOption = allowClear && query.trim() === "";
+  const offset = showClearOption ? 1 : 0;
+  const itemCount = offset + filtered.length;
+
+  function chooseIndex(index: number) {
+    if (showClearOption && index === 0) {
+      onChange("");
+      setOpen(false);
+      return;
+    }
+    const name = filtered[index - offset];
+    if (!name) return;
+    onChange(name);
+    setOpen(false);
+    setQuery("");
+  }
+
+  const { activeIndex, setActiveIndex, handleKeyDown } = useDropdownKeyboard({
+    count: filtered.length,
+    onSelect: (index) => chooseIndex(index + offset),
+    onClose: () => setOpen(false),
+  });
+
+  function handleSearchKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
+    if (adding) return;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp" || event.key === "Home" || event.key === "End") {
+      event.preventDefault();
+      const next =
+        event.key === "ArrowDown"
+          ? itemCount === 0
+            ? -1
+            : (activeIndex + 1) % itemCount
+          : event.key === "ArrowUp"
+            ? itemCount === 0
+              ? -1
+              : activeIndex <= 0
+                ? itemCount - 1
+                : activeIndex - 1
+            : event.key === "Home"
+              ? itemCount > 0
+                ? 0
+                : -1
+              : itemCount > 0
+                ? itemCount - 1
+                : -1;
+      setActiveIndex(next);
+    } else if (event.key === "Enter") {
+      if (activeIndex >= 0 && activeIndex < itemCount) {
+        event.preventDefault();
+        chooseIndex(activeIndex);
+      }
+    } else {
+      handleKeyDown(event);
+    }
+  }
+
   return (
-    <div ref={containerRef} className="relative">
-      <button
-        type="button"
+    <div ref={anchorRef} className="relative min-w-0">
+      <DropdownTrigger
         id={id}
+        display={value || placeholder}
+        hasValue={Boolean(value)}
+        open={open}
         disabled={disabled}
-        onClick={() => setOpen((current) => !current)}
-        className="input flex items-center justify-between gap-2 text-left"
-        aria-haspopup="listbox"
-        aria-expanded={open}
+        onToggle={() => setOpen((current) => !current)}
+        onClear={
+          allowClear
+            ? () => {
+                onChange("");
+                setOpen(false);
+              }
+            : undefined
+        }
+        clearLabel="Clear location"
+        title={value || undefined}
+      />
+      <DropdownMenu
+        open={open}
+        anchorRef={anchorRef}
+        onClose={() => setOpen(false)}
+        minWidth={260}
+        maxWidth={460}
+        ariaLabel="Locations"
       >
-        <span className={`truncate ${value ? "" : "text-slate-400"}`}>{value || placeholder}</span>
-        <ChevronDownIcon className="h-4 w-4 shrink-0 text-slate-400" />
-      </button>
+        <div className="dropdown-search-wrap">
+          <input
+            autoFocus
+            value={query}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setActiveIndex(-1);
+            }}
+            onKeyDown={handleSearchKeyDown}
+            placeholder="Search locations…"
+            className="dropdown-search"
+            aria-label="Search locations"
+          />
+        </div>
 
-      {open ? (
-        <div className="absolute left-0 right-0 z-50 mt-1 max-h-[70vh] overflow-y-auto rounded-lg border border-slate-200 bg-white shadow-xl">
-          <div className="border-b border-slate-100 p-2">
-            <input
-              autoFocus
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="Search locations…"
-              className="input py-2"
-              aria-label="Search locations"
-            />
-          </div>
-
-          {allowAdd ? (
-            <div className="border-b border-slate-100 p-2">
-              {adding ? (
-                <div className="space-y-2 rounded-lg bg-slate-50 p-2">
-                  <input
-                    autoFocus
-                    className="input py-2"
-                    placeholder="New location name"
-                    value={newName}
-                    onChange={(event) => setNewName(event.target.value)}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter") {
-                        event.preventDefault();
-                        void createLocation();
-                      }
-                    }}
-                  />
-                  {createError ? <p className="text-xs font-medium text-red-600">{createError}</p> : null}
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      className="btn-primary px-3 py-1.5 text-xs"
-                      disabled={creating}
-                      onClick={() => void createLocation()}
-                    >
-                      {creating ? "Saving…" : "Save location"}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-secondary px-3 py-1.5 text-xs"
-                      disabled={creating}
-                      onClick={() => {
-                        setAdding(false);
-                        setCreateError(null);
-                      }}
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  className="flex min-h-[44px] w-full items-center gap-2 rounded-md px-2 py-2 text-left text-sm font-medium text-brand-700 hover:bg-brand-50"
-                  onClick={() => {
-                    setAdding(true);
-                    setNewName(query.trim());
-                    setCreateError(null);
+        {allowAdd ? (
+          <div className="dropdown-section">
+            {adding ? (
+              <div className="space-y-3 rounded-lg bg-slate-50 p-2.5">
+                <input
+                  autoFocus
+                  className={`input ${createError ? "input-error" : ""}`}
+                  placeholder="New location name"
+                  value={newName}
+                  onChange={(event) => setNewName(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      void createLocation();
+                    }
+                    if (event.key === "Escape") {
+                      event.preventDefault();
+                      setAdding(false);
+                      setCreateError(null);
+                    }
                   }}
-                >
-                  <PlusIcon className="h-3.5 w-3.5" />
-                  Add new location
-                </button>
-              )}
-            </div>
-          ) : null}
-
-          <div role="listbox">
-            {allowClear ? (
+                  aria-label="New location name"
+                />
+                {createError ? <p className="field-error">{createError}</p> : null}
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    className="btn-primary px-3 py-1.5 text-xs"
+                    disabled={creating}
+                    onClick={() => void createLocation()}
+                  >
+                    {creating ? "Saving…" : "Save location"}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-secondary px-3 py-1.5 text-xs"
+                    disabled={creating}
+                    onClick={() => {
+                      setAdding(false);
+                      setCreateError(null);
+                    }}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            ) : (
               <button
                 type="button"
+                className="flex min-h-[44px] w-full items-center gap-2 rounded-md px-2 py-2 text-left text-sm font-medium text-brand-700 hover:bg-brand-50"
                 onClick={() => {
-                  onChange("");
-                  setOpen(false);
+                  setAdding(true);
+                  setNewName(query.trim());
+                  setCreateError(null);
                 }}
-                className="block min-h-[44px] w-full px-3 py-2 text-left text-sm text-slate-500 hover:bg-slate-50"
               >
-                {emptyLabel}
+                <PlusIcon className="h-3.5 w-3.5" />
+                Add new location
               </button>
-            ) : null}
-            {filtered.length === 0 ? (
-              <p className="px-3 py-2 text-sm text-slate-400">No locations found.</p>
-            ) : (
-              filtered.map((name) => (
+            )}
+          </div>
+        ) : null}
+
+        <div className="dropdown-list" role="listbox" aria-label="Locations">
+          {showClearOption ? (
+            <button
+              type="button"
+              role="option"
+              aria-selected={false}
+              onMouseEnter={() => setActiveIndex(0)}
+              onClick={() => chooseIndex(0)}
+              className={`dropdown-option ${activeIndex === 0 && !adding ? "is-active" : ""}`}
+            >
+              <span className="dropdown-option-title">{emptyLabel}</span>
+            </button>
+          ) : null}
+          {filtered.length === 0 ? (
+            <p className="dropdown-empty">No locations found.</p>
+          ) : (
+            filtered.map((name, index) => {
+              const itemIndex = index + offset;
+              return (
                 <button
                   key={name}
                   type="button"
                   role="option"
                   aria-selected={name === value}
-                  onClick={() => {
-                    onChange(name);
-                    setOpen(false);
-                  }}
-                  className={`block min-h-[44px] w-full px-3 py-2 text-left text-sm hover:bg-slate-50 ${
-                    name === value ? "bg-brand-50 font-semibold" : ""
+                  onMouseEnter={() => setActiveIndex(itemIndex)}
+                  onClick={() => chooseIndex(itemIndex)}
+                  className={`dropdown-option ${name === value ? "is-selected" : ""} ${
+                    activeIndex === itemIndex && !adding ? "is-active" : ""
                   }`}
                 >
-                  <span className="block truncate text-slate-800">{name}</span>
+                  <span className="dropdown-option-title">{name}</span>
                 </button>
-              ))
-            )}
-          </div>
+              );
+            })
+          )}
         </div>
-      ) : null}
+      </DropdownMenu>
     </div>
   );
 }

@@ -42,7 +42,7 @@
 
 @layer components {
   .label {
-    @apply mb-1.5 block text-[13px] font-semibold text-slate-700;
+    @apply mb-2 block text-[13px] font-semibold text-slate-700;
   }
 
   .input {
@@ -101,6 +101,56 @@
     }
   }
 
+  /* Screen-reader-only file inputs inside labels stay in their own box, so
+     they cannot stretch the page width on narrow screens. */
+  main .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    max-width: 1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  main input.sr-only[type="file"] {
+    width: 1px;
+    max-width: 1px;
+    min-width: 0;
+  }
+
+  /* Every form control fills its parent and can shrink. This keeps padding,
+     borders and internal icons inside the field on narrow screens. */
+  main input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="range"]),
+  main select:not([multiple]),
+  main textarea {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+  }
+
+  /* Grid and flex children may shrink below their content width, so long
+     values and dropdown triggers cannot push the layout past the screen. */
+  main .grid > *,
+  main .flex > * {
+    min-width: 0;
+  }
+
+  /* Fixed-width grid and flex children (sort order, grace period, display
+     order) can shrink to fit but never grow past the screen. */
+  main .grid > [class*="w-"],
+  main .flex > [class*="w-"] {
+    max-width: 100%;
+  }
+
+  /* The parent must also allow its child to shrink. */
+  main .grid > *,
+  main .flex > * {
+    min-width: 0;
+  }
+
   /* Touch screens need a bigger hit area than the 32px desktop control. */
   @media (max-width: 1023px), (pointer: coarse) {
     .icon-button {
@@ -117,6 +167,418 @@
     scrollbar-width: thin;
   }
 }
+
+/* --------------------------------------------------------------------------
+   Dropdown design system
+   One set of tokens and rules for native selects, searchable triggers and
+   floating menus. These rules are intentionally outside @layer utilities so
+   legacy one-off utility classes (py-2, text-xs, etc.) cannot override them.
+   -------------------------------------------------------------------------- */
+:root {
+  --dropdown-height: 44px;
+  --dropdown-padding-x: 12px;
+  --dropdown-radius: 8px;
+  --dropdown-font-size: 14px;
+  --dropdown-font-size-mobile: 16px;
+  --dropdown-label-gap: 8px;
+  --field-gap: 16px;
+  --section-gap: 20px;
+  --dropdown-menu-gap: 6px;
+  --dropdown-z: 80;
+  --dropdown-border: #cbd5e1;
+  --dropdown-border-focus: #b28f45;
+  --dropdown-ring-focus: #f2e7cd;
+  --dropdown-error: #f87171;
+  --dropdown-error-focus: #ef4444;
+  --dropdown-ring-error: #fee2e2;
+  --dropdown-text: #0f172a;
+  --dropdown-placeholder: #94a3b8;
+  --dropdown-icon: #64748b;
+  --dropdown-surface: #ffffff;
+  --dropdown-surface-muted: #f8fafc;
+  --dropdown-disabled-bg: #f8fafc;
+  --dropdown-disabled-text: #64748b;
+  --dropdown-selected-bg: #faf6ec;
+  --dropdown-selected-text: #6f5220;
+  --dropdown-shadow: 0 1px 1px rgba(15, 23, 42, 0.03);
+  --dropdown-menu-shadow: 0 20px 25px -5px rgba(15, 23, 42, 0.16), 0 8px 10px -6px rgba(15, 23, 42, 0.12);
+}
+
+select:not([multiple]) {
+  -webkit-appearance: none;
+  appearance: none;
+  max-width: 100%;
+  height: var(--dropdown-height);
+  min-height: var(--dropdown-height);
+  padding: 0 2.25rem 0 var(--dropdown-padding-x);
+  border: 1px solid var(--dropdown-border);
+  border-radius: var(--dropdown-radius);
+  background-color: var(--dropdown-surface);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+  background-size: 16px 16px;
+  color: var(--dropdown-text);
+  font-size: var(--dropdown-font-size);
+  font-weight: 400;
+  line-height: 1.25rem;
+  text-overflow: ellipsis;
+  box-shadow: var(--dropdown-shadow);
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+  cursor: pointer;
+}
+
+select:not([multiple]):focus {
+  outline: none;
+  border-color: var(--dropdown-border-focus);
+  box-shadow: 0 0 0 2px var(--dropdown-ring-focus);
+}
+
+select:not([multiple]):disabled {
+  cursor: not-allowed;
+  background-color: var(--dropdown-disabled-bg);
+  color: var(--dropdown-disabled-text);
+  opacity: 1;
+}
+
+select:not([multiple]).input-error {
+  border-color: var(--dropdown-error);
+}
+
+select:not([multiple]).input-error:focus {
+  border-color: var(--dropdown-error-focus);
+  box-shadow: 0 0 0 2px var(--dropdown-ring-error);
+}
+
+select option {
+  color: var(--dropdown-text);
+  background: var(--dropdown-surface);
+}
+
+.dropdown-trigger-wrap {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+}
+
+.dropdown-control {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  height: var(--dropdown-height);
+  min-height: var(--dropdown-height);
+  padding: 0 var(--dropdown-padding-x);
+  border: 1px solid var(--dropdown-border);
+  border-radius: var(--dropdown-radius);
+  background-color: var(--dropdown-surface);
+  color: var(--dropdown-text);
+  font-size: var(--dropdown-font-size);
+  font-weight: 400;
+  line-height: 1.25rem;
+  text-align: left;
+  box-shadow: var(--dropdown-shadow);
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+  cursor: pointer;
+}
+
+button.dropdown-control {
+  padding-right: 2.25rem;
+}
+
+button.dropdown-control.has-clear {
+  padding-right: 4.75rem;
+}
+
+.dropdown-control:focus-visible,
+.dropdown-control:focus {
+  outline: none;
+  border-color: var(--dropdown-border-focus);
+  box-shadow: 0 0 0 2px var(--dropdown-ring-focus);
+}
+
+.dropdown-control:disabled {
+  cursor: not-allowed;
+  background-color: var(--dropdown-disabled-bg);
+  color: var(--dropdown-disabled-text);
+  opacity: 1;
+}
+
+.dropdown-control.input-error {
+  border-color: var(--dropdown-error);
+}
+
+.dropdown-control.input-error:focus {
+  border-color: var(--dropdown-error-focus);
+  box-shadow: 0 0 0 2px var(--dropdown-ring-error);
+}
+
+.dropdown-value {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dropdown-placeholder {
+  color: var(--dropdown-placeholder);
+}
+
+.dropdown-leading {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+}
+
+.dropdown-chevron {
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  width: 16px;
+  height: 16px;
+  transform: translateY(-50%);
+  color: var(--dropdown-icon);
+  pointer-events: none;
+  transition: transform 150ms ease;
+}
+
+.dropdown-chevron.is-open {
+  transform: translateY(-50%) rotate(180deg);
+}
+
+.dropdown-clear {
+  position: absolute;
+  right: 30px;
+  top: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 6px;
+  color: var(--dropdown-placeholder);
+  background: transparent;
+  transform: translateY(-50%);
+  transition: color 150ms ease, background-color 150ms ease;
+}
+
+.dropdown-clear:hover {
+  color: #475569;
+  background: #f1f5f9;
+}
+
+.dropdown-clear:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--dropdown-ring-focus);
+}
+
+.dropdown-menu {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid #e2e8f0;
+  border-radius: var(--dropdown-radius);
+  background: var(--dropdown-surface);
+  box-shadow: var(--dropdown-menu-shadow);
+  z-index: var(--dropdown-z);
+}
+
+.dropdown-search-wrap {
+  flex: 0 0 auto;
+  padding: 8px;
+  border-bottom: 1px solid #f1f5f9;
+  background: var(--dropdown-surface);
+}
+
+.dropdown-search {
+  display: block;
+  width: 100%;
+  height: var(--dropdown-height);
+  min-height: var(--dropdown-height);
+  padding: 0 var(--dropdown-padding-x);
+  border: 1px solid var(--dropdown-border);
+  border-radius: var(--dropdown-radius);
+  background: var(--dropdown-surface);
+  color: var(--dropdown-text);
+  font-size: var(--dropdown-font-size);
+  line-height: 1.25rem;
+  outline: none;
+}
+
+.dropdown-search:focus {
+  border-color: var(--dropdown-border-focus);
+  box-shadow: 0 0 0 2px var(--dropdown-ring-focus);
+}
+
+.dropdown-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+}
+
+.dropdown-section {
+  flex: 0 0 auto;
+  padding: 8px;
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.dropdown-option {
+  display: block;
+  width: 100%;
+  min-height: var(--dropdown-height);
+  padding: 8px 10px;
+  border-radius: 6px;
+  color: #1e293b;
+  font-size: var(--dropdown-font-size);
+  line-height: 1.3;
+  text-align: left;
+  background: transparent;
+  transition: background-color 120ms ease;
+}
+
+.dropdown-option:hover,
+.dropdown-option.is-active {
+  background: var(--dropdown-surface-muted);
+}
+
+.dropdown-option.is-selected {
+  background: var(--dropdown-selected-bg);
+  color: var(--dropdown-selected-text);
+  font-weight: 600;
+}
+
+.dropdown-option-title {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dropdown-option-multiline .dropdown-option-title {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.dropdown-option-subtitle {
+  display: block;
+  margin-top: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 400;
+  color: #64748b;
+}
+
+.dropdown-option-multiline .dropdown-option-subtitle {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.dropdown-empty {
+  padding: 12px 10px;
+  color: var(--dropdown-placeholder);
+  font-size: var(--dropdown-font-size);
+}
+
+.dropdown-footer {
+  flex: 0 0 auto;
+  padding: 6px 8px;
+  border-top: 1px solid #f1f5f9;
+}
+
+.dropdown-footer-link {
+  display: inline-flex;
+  min-height: var(--dropdown-height);
+  align-items: center;
+  padding: 0 8px;
+  color: var(--dropdown-selected-text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.dropdown-check-option {
+  display: flex;
+  min-height: var(--dropdown-height);
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  color: #334155;
+  font-size: var(--dropdown-font-size);
+  cursor: pointer;
+}
+
+.dropdown-check-option:hover {
+  background: var(--dropdown-surface-muted);
+}
+
+.global-location-header {
+  width: min(42vw, 220px);
+  min-width: 96px;
+}
+
+.global-location-header select {
+  width: 100%;
+  text-overflow: ellipsis;
+}
+
+/* Narrow phones trim the header dropdown padding so its label stays readable. */
+@media (max-width: 379px) {
+  .global-location-header select {
+    padding-left: 0.5rem;
+    padding-right: 1.5rem;
+  }
+}
+
+.global-location-nav select {
+  width: 100%;
+}
+
+.form-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--field-gap);
+}
+
+.form-section-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--section-gap);
+}
+
+@media (max-width: 1023px) {
+  select:not([multiple]),
+  .dropdown-control,
+  .dropdown-search {
+    font-size: var(--dropdown-font-size-mobile);
+  }
+
+  .dropdown-option,
+  .dropdown-check-option {
+    font-size: 15px;
+  }
+
+  .dropdown-clear {
+    right: 26px;
+    width: 40px;
+    height: 40px;
+  }
+
+  button.dropdown-control.has-clear {
+    padding-right: 5.25rem;
+  }
+
+  .dropdown-search {
+    font-size: var(--dropdown-font-size-mobile);
+  }
+}
+
 
 @media print {
   aside,

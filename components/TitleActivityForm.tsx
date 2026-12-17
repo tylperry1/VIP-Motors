@@ -824,7 +824,7 @@ export function TitleActivityForm({
                       onChange={(event) => setDealer({ ...dealer, city: event.target.value })}
                     />
                   </div>
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-2 gap-4">
                     <div>
                       <label htmlFor="dealer_state" className="label">
                         State
@@ -917,6 +917,7 @@ export function TitleActivityForm({
                 Customer
               </label>
               <CustomerPicker
+                id="tx-customer"
                 value={customerId}
                 initialLabel={customerLabel}
                 onChange={(customer) => {

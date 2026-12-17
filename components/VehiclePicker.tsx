@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ChevronDownIcon, XIcon } from "./Icons";
+import { DropdownMenu, DropdownTrigger, useDropdownKeyboard } from "./Dropdown";
 
 export type VehicleOption = {
   id: string;
@@ -21,6 +21,7 @@ export type VehicleOption = {
 };
 
 export function VehiclePicker({
+  id,
   value,
   initialLabel,
   initialSublabel,
@@ -28,6 +29,7 @@ export function VehiclePicker({
   placeholder = "Search by VIN, year, make or model…",
   customerId,
 }: {
+  id?: string;
   value: string;
   initialLabel?: string;
   initialSublabel?: string;
@@ -41,7 +43,7 @@ export function VehiclePicker({
   const [loading, setLoading] = useState(false);
   const [selectedLabel, setSelectedLabel] = useState(initialLabel ?? "");
   const [selectedSublabel, setSelectedSublabel] = useState(initialSublabel ?? "");
-  const containerRef = useRef<HTMLDivElement>(null);
+  const anchorRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setSelectedLabel(initialLabel ?? "");
@@ -49,15 +51,10 @@ export function VehiclePicker({
   }, [initialLabel, initialSublabel]);
 
   useEffect(() => {
-    function onDocClick(event: MouseEvent) {
-      if (!containerRef.current?.contains(event.target as Node)) setOpen(false);
+    if (!open) {
+      setQuery("");
+      return;
     }
-    document.addEventListener("mousedown", onDocClick);
-    return () => document.removeEventListener("mousedown", onDocClick);
-  }, []);
-
-  useEffect(() => {
-    if (!open) return;
     const controller = new AbortController();
     const timer = setTimeout(async () => {
       setLoading(true);
@@ -98,79 +95,77 @@ export function VehiclePicker({
     onChange(null);
   }
 
-  return (
-    <div ref={containerRef} className="relative">
-      <button
-        type="button"
-        onClick={() => setOpen((current) => !current)}
-        className="input flex items-center justify-between gap-2 !py-0 text-left"
-        aria-haspopup="listbox"
-        aria-expanded={open}
-      >
-        <span className={`truncate ${value && selectedLabel ? "" : "text-slate-400"}`}>
-          {value && selectedLabel ? `${selectedLabel}${selectedSublabel ? ` · ${selectedSublabel}` : ""}` : placeholder}
-        </span>
-        <span className="flex shrink-0 items-center gap-1">
-          {value ? (
-            <span
-              role="button"
-              tabIndex={0}
-              aria-label="Clear vehicle"
-              onClick={(event) => {
-                event.stopPropagation();
-                clear();
-              }}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" || event.key === " ") {
-                  event.preventDefault();
-                  clear();
-                }
-              }}
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded text-slate-400 hover:bg-slate-100 hover:text-slate-600"
-            >
-              <XIcon className="h-3.5 w-3.5" />
-            </span>
-          ) : null}
-          <ChevronDownIcon className="h-4 w-4 text-slate-400" />
-        </span>
-      </button>
+  const { activeIndex, setActiveIndex, handleKeyDown } = useDropdownKeyboard({
+    count: options.length,
+    onSelect: (index) => {
+      const option = options[index];
+      if (option) choose(option);
+    },
+    onClose: () => setOpen(false),
+  });
 
-      {open ? (
-        <div className="absolute left-0 right-0 z-40 mt-1 max-h-[70vh] overflow-y-auto rounded-lg border border-slate-200 bg-white shadow-xl">
-          <div className="border-b border-slate-100 p-2">
-            <input
-              autoFocus
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="Type to search vehicles…"
-              className="input py-2"
-            />
-          </div>
-          <div>
-            {loading ? <p className="px-3 py-2 text-sm text-slate-400">Searching…</p> : null}
-            {!loading && options.length === 0 ? (
-              <p className="px-3 py-2 text-sm text-slate-400">No vehicles found.</p>
-            ) : (
-              options.map((option) => (
+  const display =
+    value && selectedLabel
+      ? `${selectedLabel}${selectedSublabel ? ` · ${selectedSublabel}` : ""}`
+      : placeholder;
+
+  return (
+    <div ref={anchorRef} className="relative min-w-0">
+      <DropdownTrigger
+        id={id}
+        display={display}
+        hasValue={Boolean(value)}
+        open={open}
+        onToggle={() => setOpen((current) => !current)}
+        onClear={clear}
+        clearLabel="Clear vehicle"
+        title={value && selectedLabel ? display : undefined}
+      />
+      <DropdownMenu
+        open={open}
+        anchorRef={anchorRef}
+        onClose={() => setOpen(false)}
+        minWidth={280}
+        maxWidth={540}
+        ariaLabel="Vehicle search results"
+      >
+        <div className="dropdown-search-wrap">
+          <input
+            autoFocus
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={handleKeyDown}
+            placeholder="Type to search vehicles…"
+            className="dropdown-search"
+            aria-label="Search vehicles"
+          />
+        </div>
+        <div className="dropdown-list" role="listbox" aria-label="Vehicles">
+          {loading ? <p className="dropdown-empty">Searching…</p> : null}
+          {!loading && options.length === 0 ? <p className="dropdown-empty">No vehicles found.</p> : null}
+          {!loading
+            ? options.map((option, index) => (
                 <button
                   key={option.id}
                   type="button"
+                  role="option"
+                  aria-selected={option.id === value}
+                  onMouseEnter={() => setActiveIndex(index)}
                   onClick={() => choose(option)}
-                  className={`block min-h-[44px] w-full px-3 py-2 text-left text-sm hover:bg-slate-50 ${
-                    option.id === value ? "bg-brand-50 font-semibold" : ""
+                  className={`dropdown-option ${option.id === value ? "is-selected" : ""} ${
+                    activeIndex === index ? "is-active" : ""
                   }`}
                 >
-                  <span className="block truncate text-slate-800">{option.label}</span>
-                  <span className="block truncate text-xs text-slate-500">
+                  <span className="dropdown-option-title">{option.label}</span>
+                  <span className="dropdown-option-subtitle">
                     {option.vin}
                     {option.deal_number ? ` · Deal ${option.deal_number}` : ""}
                   </span>
                 </button>
               ))
-            )}
-          </div>
+            : null}
         </div>
-      ) : null}
+      </DropdownMenu>
     </div>
   );
 }

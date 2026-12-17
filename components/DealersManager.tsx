@@ -413,7 +413,7 @@ export function DealersManager({
                     onChange={(event) => setDraft({ ...draft, city: event.target.value })}
                   />
                 </div>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-2 gap-4">
                   <div>
                     <label htmlFor="dealer-form-state" className="label">State</label>
                     <select

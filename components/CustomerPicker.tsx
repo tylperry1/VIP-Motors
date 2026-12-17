@@ -1,11 +1,13 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ChevronDownIcon, PlusIcon, XIcon } from "./Icons";
+import { DropdownMenu, DropdownTrigger, useDropdownKeyboard } from "./Dropdown";
+import { PlusIcon } from "./Icons";
 import { LocationSelect, type LocationOption } from "./LocationSelect";
 import type { Customer, DuplicateMatch } from "@/lib/customers";
 
 export function CustomerPicker({
+  id,
   value,
   initialLabel,
   onChange,
@@ -13,6 +15,7 @@ export function CustomerPicker({
   allowCreate = true,
   locations,
 }: {
+  id?: string;
   value: string;
   initialLabel?: string;
   onChange: (customer: Customer | null) => void;
@@ -35,7 +38,7 @@ export function CustomerPicker({
   const [createError, setCreateError] = useState<string | null>(null);
   const [duplicates, setDuplicates] = useState<DuplicateMatch[]>([]);
   const [creating, setCreating] = useState(false);
-  const containerRef = useRef<HTMLDivElement>(null);
+  const anchorRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setSelectedLabel(initialLabel ?? "");
@@ -46,15 +49,12 @@ export function CustomerPicker({
   }, [locations]);
 
   useEffect(() => {
-    function onDocClick(event: MouseEvent) {
-      if (!containerRef.current?.contains(event.target as Node)) setOpen(false);
+    if (!open) {
+      setQuery("");
+      setAdding(false);
+      setCreateError(null);
+      return;
     }
-    document.addEventListener("mousedown", onDocClick);
-    return () => document.removeEventListener("mousedown", onDocClick);
-  }, []);
-
-  useEffect(() => {
-    if (!open) return;
     const controller = new AbortController();
     const timer = setTimeout(async () => {
       setLoading(true);
@@ -104,6 +104,15 @@ export function CustomerPicker({
     setSelectedLabel("");
     onChange(null);
   }
+
+  const { activeIndex, setActiveIndex, handleKeyDown } = useDropdownKeyboard({
+    count: customers.length,
+    onSelect: (index) => {
+      const customer = customers[index];
+      if (customer) choose(customer);
+    },
+    onClose: () => setOpen(false),
+  });
 
   function startAdding() {
     const clean = query.trim();
@@ -197,68 +206,51 @@ export function CustomerPicker({
   }
 
   return (
-    <div ref={containerRef} className="relative">
-      <button
-        type="button"
-        onClick={() => setOpen((current) => !current)}
-        className="input flex items-center justify-between gap-2 !py-0 text-left"
-        aria-haspopup="listbox"
-        aria-expanded={open}
+    <div ref={anchorRef} className="relative min-w-0">
+      <DropdownTrigger
+        id={id}
+        display={value && selectedLabel ? selectedLabel : placeholder}
+        hasValue={Boolean(value)}
+        open={open}
+        onToggle={() => setOpen((current) => !current)}
+        onClear={clear}
+        clearLabel="Clear customer"
+        title={value && selectedLabel ? selectedLabel : undefined}
+      />
+      <DropdownMenu
+        open={open}
+        anchorRef={anchorRef}
+        onClose={() => setOpen(false)}
+        minWidth={300}
+        maxWidth={560}
+        ariaLabel="Customer search results"
       >
-        <span className={`truncate ${value && selectedLabel ? "" : "text-slate-400"}`}>
-          {value && selectedLabel ? selectedLabel : placeholder}
-        </span>
-        <span className="flex shrink-0 items-center gap-1">
-          {value ? (
-            <span
-              role="button"
-              tabIndex={0}
-              aria-label="Clear customer"
-              onClick={(event) => {
-                event.stopPropagation();
-                clear();
-              }}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" || event.key === " ") {
-                  event.preventDefault();
-                  clear();
-                }
-              }}
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded text-slate-400 hover:bg-slate-100 hover:text-slate-600"
-            >
-              <XIcon className="h-3.5 w-3.5" />
-            </span>
-          ) : null}
-          <ChevronDownIcon className="h-4 w-4 text-slate-400" />
-        </span>
-      </button>
-
-      {open ? (
-        <div className="absolute left-0 right-0 z-40 mt-1 max-h-[70vh] overflow-y-auto rounded-lg border border-slate-200 bg-white shadow-xl">
-          <div className="border-b border-slate-100 p-2">
-            <input
-              autoFocus
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="Search by name, phone, email, VIN or deal…"
-              className="input py-2"
-            />
-          </div>
-
+        <div className="dropdown-search-wrap">
+          <input
+            autoFocus
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={handleKeyDown}
+            placeholder="Search by name, phone, email, VIN or deal…"
+            className="dropdown-search"
+            aria-label="Search customers"
+          />
+        </div>
+        <div className="dropdown-list" role="listbox" aria-label="Customers">
           {allowCreate ? (
-            <div className="border-b border-slate-100 p-2">
+            <div className="border-b border-slate-100 p-2 pb-3">
               {adding ? (
                 <div className="space-y-2 rounded-lg bg-slate-50 p-2">
                   <div className="grid grid-cols-1 gap-2 min-[380px]:grid-cols-2">
                     <input
-                      className="input py-2"
+                      className="input"
                       placeholder="First name"
                       value={firstName}
                       onChange={(event) => setFirstName(event.target.value)}
                       aria-label="New customer first name"
                     />
                     <input
-                      className="input py-2"
+                      className="input"
                       placeholder="Last name"
                       value={lastName}
                       onChange={(event) => setLastName(event.target.value)}
@@ -266,14 +258,14 @@ export function CustomerPicker({
                     />
                   </div>
                   <input
-                    className="input py-2"
+                    className="input"
                     placeholder="Phone (optional)"
                     value={newPhone}
                     onChange={(event) => setNewPhone(event.target.value)}
                     aria-label="New customer phone"
                   />
                   <input
-                    className="input py-2"
+                    className="input"
                     type="email"
                     placeholder="Email (optional)"
                     value={newEmail}
@@ -338,7 +330,7 @@ export function CustomerPicker({
                     The new customer is selected here without closing or resetting the current form.
                   </p>
                 </div>
-              ) : (
+                            ) : (
                 <button
                   type="button"
                   className="flex min-h-[44px] w-full items-center gap-2 rounded-md px-2 py-2 text-left text-sm font-medium text-brand-700 hover:bg-brand-50"
@@ -351,32 +343,32 @@ export function CustomerPicker({
             </div>
           ) : null}
 
-          <div>
-            {loading ? <p className="px-3 py-2 text-sm text-slate-400">Searching…</p> : null}
-            {!loading && customers.length === 0 ? (
-              <p className="px-3 py-2 text-sm text-slate-400">No customers found.</p>
-            ) : (
-              customers.map((customer) => (
+          {loading ? <p className="dropdown-empty">Searching…</p> : null}
+          {!loading && customers.length === 0 ? <p className="dropdown-empty">No customers found.</p> : null}
+          {!loading
+            ? customers.map((customer, index) => (
                 <button
                   key={customer.id}
                   type="button"
+                  role="option"
+                  aria-selected={customer.id === value}
+                  onMouseEnter={() => setActiveIndex(index)}
                   onClick={() => choose(customer)}
-                  className={`block min-h-[44px] w-full px-3 py-2 text-left text-sm hover:bg-slate-50 ${
-                    customer.id === value ? "bg-brand-50 font-semibold" : ""
+                  className={`dropdown-option ${customer.id === value ? "is-selected" : ""} ${
+                    activeIndex === index ? "is-active" : ""
                   }`}
                 >
-                  <span className="block truncate text-slate-800">{customer.name || customer.customer_number}</span>
-                  <span className="block truncate text-xs text-slate-500">
+                  <span className="dropdown-option-title">{customer.name || customer.customer_number}</span>
+                  <span className="dropdown-option-subtitle">
                     {[customer.customer_number, customer.phone, customer.email, customer.dealership_location]
                       .filter(Boolean)
                       .join(" · ")}
                   </span>
                 </button>
               ))
-            )}
-          </div>
+            : null}
         </div>
-      ) : null}
+      </DropdownMenu>
     </div>
   );
 }

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import { SearchSelect } from "./SearchSelect";
 import { AlertIcon, CheckCircleIcon } from "./Icons";
 import { formatHours, formatLongDate, formatTime } from "@/lib/format";
 
@@ -81,8 +82,6 @@ export function QuickClock({
   const [notes, setNotes] = useState("");
   const [breakMinutes, setBreakMinutes] = useState("0");
   const [clockLocationId, setClockLocationId] = useState(defaultLocationId ?? "");
-  const [locationOpen, setLocationOpen] = useState(false);
-  const [locationSearch, setLocationSearch] = useState("");
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 1000);
@@ -110,9 +109,6 @@ export function QuickClock({
   const elapsed = active ? elapsedSince(active.clock_in, now) : null;
   const isWorking = Boolean(active);
   const selectedLocation = locations.find((location) => location.id === clockLocationId) ?? null;
-  const filteredLocations = locations.filter((location) =>
-    location.name.toLowerCase().includes(locationSearch.trim().toLowerCase()),
-  );
   const canClockIn = isWorking || Boolean(selectedLocation);
 
   async function refreshActiveAfterConflict() {
@@ -279,64 +275,23 @@ export function QuickClock({
         )}
 
         {!isWorking ? (
-          <div className={isWidget ? "mt-2" : "mt-3"}>
-            <label htmlFor="quick-clock-location-search" className="label">
+          <div className={isWidget ? "mt-3" : "mt-4"}>
+            <label htmlFor="quick-clock-location" className="label">
               Dealership location (required)
             </label>
-            <button
+            <SearchSelect
               id="quick-clock-location"
-              type="button"
-              className="input flex min-h-[44px] items-center justify-between gap-2 py-2 text-left"
-              aria-haspopup="listbox"
-              aria-expanded={locationOpen}
-              onClick={() => setLocationOpen((open) => !open)}
+              options={locations.map((location) => ({ value: location.id, label: location.name }))}
+              value={selectedLocation ? clockLocationId : ""}
+              onChange={(next) => {
+                setClockLocationId(next);
+                setError(null);
+              }}
+              placeholder="Select dealership location…"
+              allowClear={Boolean(selectedLocation)}
+              emptyLabel="Clear location"
               disabled={busy}
-            >
-              <span className={selectedLocation ? "truncate text-slate-900" : "truncate text-slate-400"}>
-                {selectedLocation ? selectedLocation.name : "Select dealership location…"}
-              </span>
-              <span aria-hidden="true" className="shrink-0 text-slate-400">▾</span>
-            </button>
-            {locationOpen ? (
-              <div className="mt-1 rounded-lg border border-slate-200 bg-white p-2 shadow-lg">
-                <input
-                  id="quick-clock-location-search"
-                  autoFocus
-                  className="input min-h-[44px] py-2"
-                  placeholder="Search dealership locations…"
-                  value={locationSearch}
-                  onChange={(event) => setLocationSearch(event.target.value)}
-                  aria-label="Search dealership locations"
-                />
-                <div className="mt-1 max-h-56 overflow-y-auto" role="listbox" aria-label="Dealership locations">
-                  {locations.length === 0 ? (
-                    <p className="px-2 py-2 text-sm text-slate-500">No active dealership locations are available.</p>
-                  ) : filteredLocations.length === 0 ? (
-                    <p className="px-2 py-2 text-sm text-slate-500">No matching dealership location.</p>
-                  ) : (
-                    filteredLocations.map((location) => (
-                      <button
-                        key={location.id}
-                        type="button"
-                        role="option"
-                        aria-selected={location.id === clockLocationId}
-                        className={`flex min-h-[44px] w-full items-center rounded-md px-2 py-2 text-left text-sm hover:bg-slate-50 ${
-                          location.id === clockLocationId ? "bg-brand-50 font-semibold text-brand-800" : "text-slate-800"
-                        }`}
-                        onClick={() => {
-                          setClockLocationId(location.id);
-                          setLocationOpen(false);
-                          setLocationSearch("");
-                          setError(null);
-                        }}
-                      >
-                        {location.name}
-                      </button>
-                    ))
-                  )}
-                </div>
-              </div>
-            ) : null}
+            />
             {locations.length === 0 ? (
               <p className="mt-1 text-xs text-amber-700">
                 Add an active dealership location in the Location Directory before clocking in.

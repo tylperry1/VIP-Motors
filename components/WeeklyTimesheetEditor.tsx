@@ -205,7 +205,7 @@ export function WeeklyTimesheetEditor({
                       {editing ? (
                         <div className="space-y-3">
                           <p className="text-xs text-slate-500">Times use {BUSINESS_TIMEZONE_LABEL}.</p>
-                          <div className="grid grid-cols-1 gap-3">
+                          <div className="grid grid-cols-1 gap-4">
                             <div>
                               <label htmlFor={`weekly-mobile-edit-in-${entry.id}`} className="label">
                                 Clock in
@@ -498,7 +498,7 @@ function FragmentRow({
             <p className="mb-2 text-xs text-slate-600">
               Times use {BUSINESS_TIMEZONE_LABEL}. The original entry is kept in the audit history.
             </p>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
               <div>
                 <label htmlFor={`weekly-edit-in-${entry.id}`} className="label">Clock in</label>
                 <input

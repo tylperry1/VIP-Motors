@@ -53,7 +53,7 @@ export default async function EarningsHistoryPage({ searchParams }: { searchPara
       {selected ? (
         <>
           <section className="card mt-5 p-4 sm:p-5" aria-label="Select employee">
-            <form method="get" action="/earnings/history" className="flex flex-col gap-3 sm:flex-row sm:items-end">
+            <form method="get" action="/earnings/history" className="flex flex-col gap-4 sm:flex-row sm:items-end">
               <div className="w-full sm:max-w-md">
                 <label htmlFor="history-employee" className="label">
                   Employee

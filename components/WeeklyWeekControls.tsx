@@ -56,13 +56,13 @@ export function WeeklyWeekControls({
           <p className="font-mono text-xs text-slate-500">{weekEnd}</p>
         </div>
         <div>
-          <label htmlFor="weekly-employee" className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+          <label htmlFor="weekly-employee" className="mb-2 block text-[11px] font-semibold uppercase tracking-wide text-slate-400">
             Employee
           </label>
           {canSupervise && users.length > 0 ? (
             <select
               id="weekly-employee"
-              className="input mt-1 py-2"
+              className="input"
               value={targetUserId}
               onChange={(event) => go(weekStart, event.target.value)}
             >

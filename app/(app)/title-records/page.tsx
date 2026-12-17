@@ -69,7 +69,7 @@ export default async function TitleRecordsPage({ searchParams }: { searchParams:
           </Link>
         </div>
 
-        <form method="get" className="card mt-4 grid grid-cols-1 gap-3 p-4 sm:grid-cols-2 lg:grid-cols-4">
+        <form method="get" className="card mt-4 grid grid-cols-1 gap-4 p-4 sm:grid-cols-2 lg:grid-cols-4">
           <div className="relative lg:col-span-2">
             <label htmlFor="title-record-search" className="label">
               Search title records

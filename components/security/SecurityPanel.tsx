@@ -123,7 +123,7 @@ function Field({
 }) {
   return (
     <div>
-      <label htmlFor={id} className="block text-xs font-semibold uppercase tracking-wide text-slate-500">
+      <label htmlFor={id} className="mb-2 block text-xs font-semibold uppercase tracking-wide text-slate-500">
         {label}
       </label>
       <input
@@ -134,7 +134,7 @@ function Field({
         autoComplete={type === "password" ? "current-password" : "one-time-code"}
         onChange={(event) => onChange(event.target.value)}
         placeholder={placeholder}
-        className={`input mt-1.5 ${mono ? "font-mono tracking-[0.2em]" : ""}`}
+        className={`input ${mono ? "font-mono tracking-[0.2em]" : ""}`}
       />
     </div>
   );

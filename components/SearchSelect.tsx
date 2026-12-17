@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDownIcon } from "./Icons";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { DropdownMenu, DropdownTrigger, useDropdownKeyboard } from "./Dropdown";
 
 export type SelectOption = {
   value: string;
@@ -32,19 +32,12 @@ export function SearchSelect({
   const selected = options.find((option) => option.value === value) ?? null;
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const containerRef = useRef<HTMLDivElement>(null);
+  const anchorRef = useRef<HTMLDivElement>(null);
+  const listId = useId();
 
   useEffect(() => {
     if (!open) setQuery("");
   }, [open]);
-
-  useEffect(() => {
-    function onDocClick(event: MouseEvent) {
-      if (!containerRef.current?.contains(event.target as Node)) setOpen(false);
-    }
-    document.addEventListener("mousedown", onDocClick);
-    return () => document.removeEventListener("mousedown", onDocClick);
-  }, []);
 
   const filtered = useMemo(() => {
     const term = query.trim().toLowerCase();
@@ -56,75 +49,154 @@ export function SearchSelect({
     );
   }, [options, query]);
 
-  return (
-    <div ref={containerRef} className="relative">
-      <button
-        type="button"
-        id={id}
-        disabled={disabled}
-        onClick={() => setOpen((current) => !current)}
-        className="input flex items-center justify-between gap-2 text-left"
-        aria-haspopup="listbox"
-        aria-expanded={open}
-      >
-        <span className={`truncate ${selected ? "" : "text-slate-400"}`}>
-          {selected ? selected.label : placeholder}
-        </span>
-        <ChevronDownIcon className="h-4 w-4 shrink-0 text-slate-400" />
-      </button>
+  const showClearOption = allowClear && query.trim() === "";
+  const itemCount = (showClearOption ? 1 : 0) + filtered.length;
 
-      {open ? (
-        <div className="absolute left-0 right-0 z-40 mt-1 overflow-hidden rounded-lg border border-slate-200 bg-white shadow-xl">
-          <div className="border-b border-slate-100 p-2">
-            <input
-              autoFocus
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="Type to filter…"
-              className="input py-2"
-              aria-label="Filter options"
-            />
-          </div>
-          <div className="max-h-60 overflow-y-auto" role="listbox">
-            {allowClear ? (
-              <button
-                type="button"
-                onClick={() => {
-                  onChange("");
-                  setOpen(false);
-                }}
-                className="block w-full px-3 py-2 text-left text-sm text-slate-500 hover:bg-slate-50"
-              >
-                {emptyLabel}
-              </button>
-            ) : null}
-            {filtered.length === 0 ? (
-              <p className="px-3 py-2 text-sm text-slate-400">No matches.</p>
-            ) : (
-              filtered.map((option) => (
+  function close() {
+    setOpen(false);
+  }
+
+  const { activeIndex, setActiveIndex, handleKeyDown } = useDropdownKeyboard({
+    count: filtered.length,
+    onSelect: (index) => {
+      const option = filtered[index];
+      if (!option) return;
+      onChange(option.value);
+      setOpen(false);
+    },
+    onClose: close,
+  });
+
+  function chooseIndex(index: number) {
+    if (showClearOption && index === 0) {
+      onChange("");
+      setOpen(false);
+      return;
+    }
+    const option = filtered[index - (showClearOption ? 1 : 0)];
+    if (!option) return;
+    onChange(option.value);
+    setOpen(false);
+  }
+
+  return (
+    <div ref={anchorRef} className="relative min-w-0">
+      <DropdownTrigger
+        id={id}
+        display={selected ? selected.label : placeholder}
+        hasValue={Boolean(selected)}
+        open={open}
+        disabled={disabled}
+        onToggle={() => setOpen((current) => !current)}
+        onClear={
+          allowClear
+            ? () => {
+                onChange("");
+                setOpen(false);
+              }
+            : undefined
+        }
+        clearLabel="Clear selection"
+        title={selected ? selected.label : undefined}
+      />
+
+      <DropdownMenu
+        open={open}
+        anchorRef={anchorRef}
+        onClose={close}
+        minWidth={260}
+        maxWidth={460}
+        ariaLabel={placeholder}
+      >
+        <div className="dropdown-search-wrap">
+          <input
+            autoFocus
+            value={query}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setActiveIndex(-1);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "ArrowDown" || event.key === "ArrowUp" || event.key === "Home" || event.key === "End") {
+                event.preventDefault();
+                const next =
+                  event.key === "ArrowDown"
+                    ? itemCount === 0
+                      ? -1
+                      : (activeIndex + 1) % itemCount
+                    : event.key === "ArrowUp"
+                      ? itemCount === 0
+                        ? -1
+                        : activeIndex <= 0
+                          ? itemCount - 1
+                          : activeIndex - 1
+                      : event.key === "Home"
+                        ? itemCount > 0
+                          ? 0
+                          : -1
+                        : itemCount > 0
+                          ? itemCount - 1
+                          : -1;
+                setActiveIndex(next);
+              } else if (event.key === "Enter") {
+                if (activeIndex >= 0 && activeIndex < itemCount) {
+                  event.preventDefault();
+                  chooseIndex(activeIndex);
+                }
+              } else if (event.key === "Escape") {
+                event.preventDefault();
+                handleKeyDown(event);
+              }
+            }}
+            placeholder="Type to filter…"
+            className="dropdown-search"
+            aria-label="Filter options"
+            aria-controls={listId}
+            aria-activedescendant={activeIndex >= 0 ? `${listId}-option-${activeIndex}` : undefined}
+          />
+        </div>
+        <div id={listId} className="dropdown-list" role="listbox" aria-label={placeholder}>
+          {showClearOption ? (
+            <button
+              id={`${listId}-option-0`}
+              type="button"
+              role="option"
+              aria-selected={false}
+              onMouseEnter={() => setActiveIndex(0)}
+              onClick={() => chooseIndex(0)}
+              className={`dropdown-option ${activeIndex === 0 ? "is-active" : ""}`}
+            >
+              <span className="dropdown-option-title">{emptyLabel}</span>
+            </button>
+          ) : null}
+          {filtered.length === 0 ? (
+            <p className="dropdown-empty">No matches.</p>
+          ) : (
+            filtered.map((option, index) => {
+              const itemIndex = index + (showClearOption ? 1 : 0);
+              return (
                 <button
                   key={option.value}
+                  id={`${listId}-option-${itemIndex}`}
                   type="button"
                   role="option"
                   aria-selected={option.value === value}
-                  onClick={() => {
-                    onChange(option.value);
-                    setOpen(false);
-                  }}
-                  className={`block w-full px-3 py-2 text-left text-sm hover:bg-slate-50 ${
-                    option.value === value ? "bg-brand-50 font-semibold" : ""
+                  onMouseEnter={() => setActiveIndex(itemIndex)}
+                  onClick={() => chooseIndex(itemIndex)}
+                  className={`dropdown-option ${option.value === value ? "is-selected" : ""} ${
+                    activeIndex === itemIndex ? "is-active" : ""
                   }`}
                 >
-                  <span className="block truncate text-slate-800">{option.label}</span>
+                  <span className="dropdown-option-title">{option.label}</span>
                   {option.sublabel ? (
-                    <span className="block truncate text-xs text-slate-500">{option.sublabel}</span>
+                    <span className="dropdown-option-subtitle">{option.sublabel}</span>
                   ) : null}
                 </button>
-              ))
-            )}
-          </div>
+              );
+            })
+          )}
         </div>
-      ) : null}
+      </DropdownMenu>
     </div>
   );
 }

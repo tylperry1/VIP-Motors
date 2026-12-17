@@ -162,7 +162,7 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Sea
         ))}
       </div>
 
-      <form method="get" className="card mt-4 grid grid-cols-1 gap-3 p-4 sm:grid-cols-2 lg:grid-cols-4">
+      <form method="get" className="card mt-4 grid grid-cols-1 gap-4 p-4 sm:grid-cols-2 lg:grid-cols-4">
         {view !== "all" ? <input type="hidden" name="view" value={view} /> : null}
         <div className="relative sm:col-span-2">
           <label htmlFor="search" className="label">Search / description / vehicle</label>

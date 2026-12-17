@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { DropdownMenu, DropdownTrigger } from "./Dropdown";
 import { AlertIcon, DownloadIcon, PencilIcon, TrashIcon } from "./Icons";
 import { BulkActionBar, BulkSelectCheckbox, BulkSelectionProvider } from "./BulkSelection";
 import { QuickClock, type QuickClockEntry } from "./QuickClock";
@@ -74,6 +75,8 @@ export function TimesheetClient({
   const [from, setFrom] = useState(() => initialFrom || `${todayIso().slice(0, 8)}01`);
   const [to, setTo] = useState(() => initialTo || todayIso());
   const [locationTokens, setLocationTokens] = useState<string[]>(initialLocationTokens);
+  const [locationMenuOpen, setLocationMenuOpen] = useState(false);
+  const locationFilterRef = useRef<HTMLDivElement>(null);
   const locationSummary =
     locationTokens.length === 0
       ? "All locations"
@@ -351,13 +354,13 @@ export function TimesheetClient({
 
       <section className="card p-4 sm:p-5">
         <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between">
-          <div className="grid grid-cols-1 gap-3 min-[380px]:grid-cols-2 sm:flex sm:flex-wrap sm:items-end">
+          <div className="grid grid-cols-1 gap-4 sm:flex sm:flex-wrap sm:items-end">
             {canSupervise ? (
-              <div>
+              <div className="sm:min-w-[12rem] sm:flex-1">
                 <label htmlFor="timesheet-user" className="label">User</label>
                 <select
                   id="timesheet-user"
-                  className="input py-2"
+                  className="input"
                   value={selectedUserId}
                   onChange={(event) => setSelectedUserId(event.target.value)}
                 >
@@ -370,38 +373,47 @@ export function TimesheetClient({
                 </select>
               </div>
             ) : null}
-            <div>
+            <div className="sm:min-w-[10rem] sm:flex-1">
               <label htmlFor="timesheet-from" className="label">From</label>
               <input
                 id="timesheet-from"
                 type="date"
-                className="input py-2"
+                className="input"
                 value={from}
                 onChange={(event) => setFrom(event.target.value)}
               />
             </div>
-            <div>
+            <div className="sm:min-w-[10rem] sm:flex-1">
               <label htmlFor="timesheet-to" className="label">To</label>
               <input
                 id="timesheet-to"
                 type="date"
-                className="input py-2"
+                className="input"
                 value={to}
                 onChange={(event) => setTo(event.target.value)}
               />
             </div>
-            <div>
+            <div ref={locationFilterRef} className="relative sm:min-w-[12rem] sm:flex-1">
               <span className="label">Dealership location</span>
-              <details className="relative">
-                <summary
-                  className="input flex min-h-[44px] cursor-pointer list-none items-center justify-between gap-2 py-2 text-left [&::-webkit-details-marker]:hidden"
-                  aria-label={`Timesheet location filter: ${locationSummary}`}
-                >
-                  <span className="min-w-0 truncate">{locationSummary}</span>
-                  <span aria-hidden="true" className="text-slate-400">▾</span>
-                </summary>
-                <div className="absolute left-0 z-40 mt-1 max-h-72 w-64 overflow-y-auto rounded-lg border border-slate-200 bg-white p-2 shadow-xl">
-                  <label className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-md px-2 py-2 text-sm text-slate-700 hover:bg-slate-50">
+              <DropdownTrigger
+                id="timesheet-location-filter"
+                display={locationSummary}
+                hasValue
+                open={locationMenuOpen}
+                onToggle={() => setLocationMenuOpen((current) => !current)}
+                ariaLabel={`Timesheet location filter: ${locationSummary}`}
+                title={locationSummary}
+              />
+              <DropdownMenu
+                open={locationMenuOpen}
+                anchorRef={locationFilterRef}
+                onClose={() => setLocationMenuOpen(false)}
+                minWidth={272}
+                maxWidth={340}
+                ariaLabel="Filter timesheet by dealership location"
+              >
+                <div className="dropdown-list max-h-72">
+                  <label className="dropdown-check-option">
                     <input
                       type="checkbox"
                       className="h-5 w-5 rounded border-slate-300"
@@ -417,10 +429,7 @@ export function TimesheetClient({
                     Unassigned
                   </label>
                   {locations.map((location) => (
-                    <label
-                      key={location.id}
-                      className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-md px-2 py-2 text-sm text-slate-700 hover:bg-slate-50"
-                    >
+                    <label key={location.id} className="dropdown-check-option">
                       <input
                         type="checkbox"
                         className="h-5 w-5 rounded border-slate-300"
@@ -439,12 +448,15 @@ export function TimesheetClient({
                   <button
                     type="button"
                     className="mt-1 flex min-h-[44px] w-full items-center justify-center rounded-md border border-slate-200 px-2 text-xs font-semibold text-brand-700 hover:bg-brand-50"
-                    onClick={() => setLocationTokens([])}
+                    onClick={() => {
+                      setLocationTokens([]);
+                      setLocationMenuOpen(false);
+                    }}
                   >
                     Clear filters
                   </button>
                 </div>
-              </details>
+              </DropdownMenu>
             </div>
           </div>
           <a href={exportHref} className="btn-secondary w-full sm:w-auto">
@@ -459,13 +471,13 @@ export function TimesheetClient({
         <p className="mt-1 text-xs text-slate-500">
           {isSelf ? "For yourself." : `For ${users.find((user) => user.id === selectedUserId)?.name ?? "the selected user"}.`}
         </p>
-        <form onSubmit={addManual} className="mt-4 grid grid-cols-1 items-end gap-3 sm:grid-cols-2 lg:grid-cols-6">
+        <form onSubmit={addManual} className="mt-4 grid grid-cols-1 items-end gap-4 sm:grid-cols-2 xl:grid-cols-6">
           <div>
             <label htmlFor="manual-date" className="label">Date</label>
             <input
               id="manual-date"
               type="date"
-              className="input py-2"
+              className="input"
               value={manualDate}
               onChange={(event) => setManualDate(event.target.value)}
               required
@@ -476,7 +488,7 @@ export function TimesheetClient({
             <input
               id="manual-start"
               type="time"
-              className="input py-2"
+              className="input"
               value={manualStart}
               onChange={(event) => setManualStart(event.target.value)}
               required
@@ -487,27 +499,27 @@ export function TimesheetClient({
             <input
               id="manual-end"
               type="time"
-              className="input py-2"
+              className="input"
               value={manualEnd}
               onChange={(event) => setManualEnd(event.target.value)}
               required
             />
           </div>
           <div>
-            <label htmlFor="manual-break" className="label">Break min</label>
+            <label htmlFor="manual-break" className="label">Break Minutes</label>
             <input
               id="manual-break"
-              className="input py-2"
+              className="input"
               inputMode="numeric"
               value={manualBreak}
               onChange={(event) => setManualBreak(event.target.value.replace(/\D/g, ""))}
             />
           </div>
-          <div>
+          <div className="sm:col-span-2">
             <label htmlFor="manual-location" className="label">Dealership location (required)</label>
             <select
               id="manual-location"
-              className="input py-2"
+              className="input"
               value={manualLocation}
               onChange={(event) => setManualLocation(event.target.value)}
               required
@@ -520,18 +532,18 @@ export function TimesheetClient({
               ))}
             </select>
           </div>
-          <div>
+          <div className="sm:col-span-2 xl:col-span-3">
             <label htmlFor="manual-notes-field" className="label">Notes explaining correction (required)</label>
             <input
               id="manual-notes-field"
-              className="input py-2"
+              className="input"
               value={manualNotes}
               onChange={(event) => setManualNotes(event.target.value)}
               placeholder="Why was this shift entered manually?"
               required
             />
           </div>
-          <button type="submit" className="btn-primary" disabled={busy}>
+          <button type="submit" className="btn-primary w-full xl:w-auto xl:justify-self-start" disabled={busy}>
             Add Entry
           </button>
         </form>
@@ -569,13 +581,13 @@ export function TimesheetClient({
                       {editing ? (
                         <div className="space-y-3">
                           <p className="text-xs text-slate-500">Times use {BUSINESS_TIMEZONE_LABEL}.</p>
-                          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
                             <div>
                               <label className="label" htmlFor={`edit-in-${entry.id}`}>Clock in</label>
                               <input
                                 id={`edit-in-${entry.id}`}
                                 type="datetime-local"
-                                className="input py-2"
+                                className="input"
                                 value={editIn}
                                 onChange={(event) => setEditIn(event.target.value)}
                               />
@@ -585,7 +597,7 @@ export function TimesheetClient({
                               <input
                                 id={`edit-out-${entry.id}`}
                                 type="datetime-local"
-                                className="input py-2"
+                                className="input"
                                 value={editOut}
                                 onChange={(event) => setEditOut(event.target.value)}
                               />
@@ -594,7 +606,7 @@ export function TimesheetClient({
                               <label className="label" htmlFor={`edit-break-${entry.id}`}>Break min</label>
                               <input
                                 id={`edit-break-${entry.id}`}
-                                className="input py-2"
+                                className="input"
                                 inputMode="numeric"
                                 value={editBreak}
                                 onChange={(event) => setEditBreak(event.target.value.replace(/\D/g, ""))}
@@ -604,19 +616,19 @@ export function TimesheetClient({
                               <label className="label" htmlFor={`edit-reason-${entry.id}`}>Reason for correction</label>
                               <input
                                 id={`edit-reason-${entry.id}`}
-                                className="input py-2"
+                                className="input"
                                 value={editReason}
                                 onChange={(event) => setEditReason(event.target.value)}
                                 placeholder="Required"
                               />
                             </div>
                           </div>
-                          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                             <div>
                               <label className="label" htmlFor={`edit-location-${entry.id}`}>Dealership location (required)</label>
                               <select
                                 id={`edit-location-${entry.id}`}
-                                className="input py-2"
+                                className="input"
                                 value={editLocation}
                                 onChange={(event) => setEditLocation(event.target.value)}
                                 required
@@ -636,7 +648,7 @@ export function TimesheetClient({
                               <label className="label" htmlFor={`edit-notes-${entry.id}`}>Notes</label>
                               <input
                                 id={`edit-notes-${entry.id}`}
-                                className="input py-2"
+                                className="input"
                                 value={editNotes}
                                 onChange={(event) => setEditNotes(event.target.value)}
                               />

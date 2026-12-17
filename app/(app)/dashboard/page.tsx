@@ -2,7 +2,6 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Badge } from "@/components/Badge";
 import { DeadlinePriorityBadge } from "@/components/DeadlinePriorityBadge";
-import { GlobalLocationSelector } from "@/components/GlobalLocation";
 import { CarIcon, PlusIcon, ReceiptIcon, SendIcon } from "@/components/Icons";
 import { QuickClock } from "@/components/QuickClock";
 import { requirePageUser } from "@/lib/auth";
@@ -54,9 +53,7 @@ export default async function DashboardPage() {
         </p>
       </div>
 
-      <GlobalLocationSelector variant="dashboard" />
-
-      <div className="mt-4">
+      <div className="mt-5">
         <QuickClock
           variant="widget"
           initialActive={data.activeEntry}

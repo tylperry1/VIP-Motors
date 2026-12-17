@@ -321,5 +321,6 @@ See `VIP_MOTORS_COMPLETION_ROADMAP.md` for task IDs, dependencies, acceptance cr
 - Title history is append-only: insert a new transaction rather than editing history; completing a transfer is idempotent.
 - Never expose private Blob paths or secrets; upload via authenticated routes only; use `fileRouteHeaders()`.
 - Use existing UI components and plain Tailwind style; no new UI library or heavy animation.
+- Dropdowns use the shared tokens/classes in `app/globals.css` (`--dropdown-*`) and the primitives in `components/Dropdown.tsx` (`DropdownTrigger`, `DropdownMenu`, `useDropdownKeyboard`). Native selects get the same 44px height, arrow, focus, error and disabled rules globally. Floating menus stay inside the viewport; multi-select form filters keep selection in component state with hidden inputs so closing the menu does not drop values. Use `.label` (8px bottom margin) and `gap-4` field grids.
 - Before finishing a change: run `npm run typecheck`, relevant QA suite(s), and `npm run build` for route/schema/UI changes. Do not claim work is verified without executing it.
 - Legacy `legacy` schema must not be dropped without owner approval.

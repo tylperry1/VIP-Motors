@@ -236,7 +236,7 @@ export function BmvLibraryManager({
         </button>
       </div>
 
-      <form method="get" action="/bmv-documents/library" className="card mt-4 grid grid-cols-1 gap-3 p-4 sm:grid-cols-2 lg:grid-cols-5 lg:items-end">
+      <form method="get" action="/bmv-documents/library" className="card mt-4 grid grid-cols-1 gap-4 p-4 sm:grid-cols-2 lg:grid-cols-5 lg:items-end">
         <div className="sm:col-span-2">
           <label htmlFor="bmv-library-search" className="label">
             Search

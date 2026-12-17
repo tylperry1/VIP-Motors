@@ -134,7 +134,7 @@ export default async function CustomerTitleDeadlinesPage({ searchParams }: { sea
         })}
       </div>
 
-      <form method="get" action="/title-deadlines" className="card mt-4 grid grid-cols-1 gap-3 p-4 sm:grid-cols-2 lg:grid-cols-4">
+      <form method="get" action="/title-deadlines" className="card mt-4 grid grid-cols-1 gap-4 p-4 sm:grid-cols-2 lg:grid-cols-4">
         {location.pageTokens.map((token) => (
           <input key={token} type="hidden" name="locations" value={token} />
         ))}

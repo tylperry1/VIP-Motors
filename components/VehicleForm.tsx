@@ -345,6 +345,7 @@ export function VehicleForm({
         <div className="sm:col-span-2">
           <label htmlFor="customer" className="label">Customer (optional)</label>
           <CustomerPicker
+            id="customer"
             value={customerId}
             initialLabel={customerLabel}
             locations={locations}

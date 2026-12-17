@@ -94,7 +94,7 @@ export default async function BmvDocumentsOverviewPage({ searchParams }: { searc
         </div>
       </div>
 
-      <form method="get" action="/bmv-documents" className="card mt-4 grid grid-cols-1 gap-3 p-4 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:items-end">
+      <form method="get" action="/bmv-documents" className="card mt-4 grid grid-cols-1 gap-4 p-4 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:items-end">
         {params.state ? <input type="hidden" name="state" value={params.state} /> : null}
         <div>
           <label htmlFor="bmv-dashboard-bmv-office" className="label">

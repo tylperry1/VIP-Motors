@@ -387,6 +387,7 @@ export function BmvTemplateBuilder({
                       }}
                       aria-label={`Display order for requirement ${index + 1}`}
                       className="input h-11 w-20 py-1 text-center"
+                      style={{ width: "5rem" }}
                     />
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">

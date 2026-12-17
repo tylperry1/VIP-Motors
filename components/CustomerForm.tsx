@@ -362,7 +362,7 @@ export function CustomerForm({
             onChange={(event) => update("city", event.target.value)}
           />
         </div>
-        <div className="grid grid-cols-1 gap-3 min-[380px]:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 min-[380px]:grid-cols-2">
           <div>
             <label htmlFor="customer-state" className="label">
               State

@@ -265,6 +265,7 @@ export function TransferForm({
         <div className="sm:col-span-2">
           <label htmlFor="transfer-customer" className="label">Customer (select existing or add new)</label>
           <CustomerPicker
+            id="transfer-customer"
             value={customerId}
             initialLabel={customerLabel}
             onChange={selectCustomer}
@@ -275,6 +276,7 @@ export function TransferForm({
         <div className="sm:col-span-2">
           <label htmlFor="transfer-vehicle" className="label">Vehicle (VIN)</label>
           <VehiclePicker
+            id="transfer-vehicle"
             value={vehicleId}
             initialLabel={vehicleLabel}
             initialSublabel={vehicleSublabel}
