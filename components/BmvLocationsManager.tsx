@@ -1,10 +1,11 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import Link from "next/link";
 import { AlertIcon, PencilIcon, PlusIcon, SearchIcon, XIcon } from "./Icons";
 import { Badge } from "./Badge";
 import { US_STATES } from "@/lib/constants";
-import type { BmvLocation } from "@/lib/bmv-locations";
+import type { BmvLocation, BmvLocationUsage } from "@/lib/bmv-locations";
 
 type BmvDraft = {
   name: string;
@@ -41,7 +42,12 @@ function draftFrom(location: BmvLocation): BmvDraft {
 export function BmvLocationsManager({ initialLocations }: { initialLocations: BmvLocation[] }) {
   const [locations, setLocations] = useState<BmvLocation[]>(initialLocations);
   const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"all" | "active" | "inactive">("all");
+  const [stateFilter, setStateFilter] = useState("");
   const [open, setOpen] = useState(false);
+  const [usage, setUsage] = useState<BmvLocationUsage | null>(null);
+  const [usageLoading, setUsageLoading] = useState(false);
+  const [usageError, setUsageError] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draft, setDraft] = useState<BmvDraft>(EMPTY);
   const [saving, setSaving] = useState(false);
@@ -50,15 +56,23 @@ export function BmvLocationsManager({ initialLocations }: { initialLocations: Bm
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [togglingId, setTogglingId] = useState<string | null>(null);
 
+  const availableStates = useMemo(
+    () => Array.from(new Set(locations.map((location) => location.state).filter(Boolean) as string[])).sort(),
+    [locations],
+  );
+
   const filtered = useMemo(() => {
     const term = search.trim().toLowerCase();
-    if (!term) return locations;
-    return locations.filter((location) =>
-      [location.name, location.state, location.street_address, location.city, location.zip, location.phone, location.notes]
+    return locations.filter((location) => {
+      if (statusFilter === "active" && !location.active) return false;
+      if (statusFilter === "inactive" && location.active) return false;
+      if (stateFilter && (location.state ?? "") !== stateFilter) return false;
+      if (!term) return true;
+      return [location.name, location.state, location.street_address, location.city, location.zip, location.phone, location.notes]
         .filter(Boolean)
-        .some((value) => (value as string).toLowerCase().includes(term)),
-    );
-  }, [locations, search]);
+        .some((value) => (value as string).toLowerCase().includes(term));
+    });
+  }, [locations, search, statusFilter, stateFilter]);
 
   function openAdd() {
     setEditingId(null);
@@ -134,7 +148,7 @@ export function BmvLocationsManager({ initialLocations }: { initialLocations: Bm
         return;
       }
       const updated = data.location;
-      setLocations((current) => current.map((item) => (item.id === updated.id ? updated : item)));
+      setLocations((current) => current.map((item) => (item.id === updated.id ? { ...item, ...updated } : item)));
     } catch {
       setActionError("Network error. Please try again.");
     } finally {
@@ -142,18 +156,72 @@ export function BmvLocationsManager({ initialLocations }: { initialLocations: Bm
     }
   }
 
+  async function openUsage(location: BmvLocation) {
+    setUsageLoading(true);
+    setUsageError(null);
+    setUsage(null);
+    try {
+      const response = await fetch(`/api/bmv-locations/${location.id}`, { cache: "no-store" });
+      const data = (await response.json().catch(() => ({}))) as BmvLocationUsage & { error?: string };
+      if (!response.ok) {
+        setUsageError(data.error ?? "Unable to load BMV location references.");
+      } else {
+        setUsage(data);
+      }
+    } catch {
+      setUsageError("Network error. Please try again.");
+    } finally {
+      setUsageLoading(false);
+    }
+  }
+
   return (
     <div className="mt-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="relative w-full sm:max-w-sm">
-          <SearchIcon className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-400" />
-          <input
-            className="input pl-9"
-            placeholder="Search BMV locations…"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            aria-label="Search BMV locations"
-          />
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <div className="grid w-full grid-cols-1 gap-2 min-[420px]:grid-cols-3 lg:max-w-3xl">
+          <div className="relative min-[420px]:col-span-3">
+            <SearchIcon className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-400" />
+            <input
+              className="input pl-9"
+              placeholder="Search by office name, city, state, ZIP, phone or address…"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              aria-label="Search BMV locations"
+            />
+          </div>
+          <div>
+            <label htmlFor="bmv-directory-state-filter" className="sr-only">
+              Filter by state
+            </label>
+            <select
+              id="bmv-directory-state-filter"
+              className="input"
+              value={stateFilter}
+              onChange={(event) => setStateFilter(event.target.value)}
+            >
+              <option value="">All states</option>
+              {availableStates.map((code) => (
+                <option key={code} value={code}>
+                  {code}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="bmv-directory-status-filter" className="sr-only">
+              Filter by status
+            </label>
+            <select
+              id="bmv-directory-status-filter"
+              className="input"
+              value={statusFilter}
+              onChange={(event) => setStatusFilter(event.target.value as "all" | "active" | "inactive")}
+            >
+              <option value="all">All statuses</option>
+              <option value="active">Active</option>
+              <option value="inactive">Inactive</option>
+            </select>
+          </div>
         </div>
         <button type="button" className="btn-primary w-full self-start sm:w-auto" onClick={openAdd}>
           <PlusIcon className="h-4 w-4" /> Add BMV Location
@@ -200,6 +268,12 @@ export function BmvLocationsManager({ initialLocations }: { initialLocations: Bm
                       <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Phone</dt>
                       <dd className="mt-0.5 break-words text-slate-700">{location.phone || "—"}</dd>
                     </div>
+                    <div>
+                      <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Used in</dt>
+                      <dd className="mt-0.5 break-words text-slate-700">
+                        {location.title_transaction_count ?? 0} title activities · {location.workflow_count ?? 0} workflows
+                      </dd>
+                    </div>
                   </dl>
                   <div className="mt-3 grid grid-cols-2 gap-2">
                     <button
@@ -218,6 +292,13 @@ export function BmvLocationsManager({ initialLocations }: { initialLocations: Bm
                     >
                       {togglingId === location.id ? "Saving…" : location.active ? "Deactivate" : "Activate"}
                     </button>
+                    <button
+                      type="button"
+                      className="btn-secondary col-span-2 w-full"
+                      onClick={() => void openUsage(location)}
+                    >
+                      Review where used
+                    </button>
                   </div>
                 </article>
               ))}
@@ -229,6 +310,7 @@ export function BmvLocationsManager({ initialLocations }: { initialLocations: Bm
                 <th className="px-4 py-3 font-semibold">Location name</th>
                 <th className="px-4 py-3 font-semibold">Address</th>
                 <th className="px-4 py-3 font-semibold">Phone</th>
+                <th className="px-4 py-3 font-semibold">Used in</th>
                 <th className="px-4 py-3 font-semibold">Status</th>
                 <th className="px-4 py-3 text-right font-semibold">Actions</th>
               </tr>
@@ -236,7 +318,7 @@ export function BmvLocationsManager({ initialLocations }: { initialLocations: Bm
             <tbody className="divide-y divide-slate-100">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="px-4 py-8 text-center text-slate-500">
+                  <td colSpan={6} className="px-4 py-8 text-center text-slate-500">
                     No BMV locations found. Add a branch here or directly from a BMV activity form.
                   </td>
                 </tr>
@@ -254,11 +336,26 @@ export function BmvLocationsManager({ initialLocations }: { initialLocations: Bm
                       </p>
                     </td>
                     <td className="px-4 py-3 text-slate-600">{location.phone || "—"}</td>
+                    <td className="px-4 py-3 text-slate-600">
+                      <span className="block whitespace-nowrap">
+                        {location.title_transaction_count ?? 0} title activities
+                      </span>
+                      <span className="block whitespace-nowrap text-xs text-slate-500">
+                        {location.workflow_count ?? 0} workflows
+                      </span>
+                    </td>
                     <td className="px-4 py-3">
                       <Badge tone={location.active ? "green" : "slate"}>{location.active ? "Active" : "Inactive"}</Badge>
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          className="btn-secondary px-3 py-1.5 text-xs"
+                          onClick={() => void openUsage(location)}
+                        >
+                          Where used
+                        </button>
                         <button
                           type="button"
                           className="icon-button"
@@ -419,6 +516,104 @@ export function BmvLocationsManager({ initialLocations }: { initialLocations: Bm
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      ) : null}
+
+      {usage || usageLoading || usageError ? (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center px-4 py-6">
+          <button
+            type="button"
+            aria-label="Close BMV location references"
+            className="absolute inset-0 bg-slate-900/50"
+            onClick={() => {
+              setUsage(null);
+              setUsageError(null);
+            }}
+          />
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="BMV location references"
+            className="relative max-h-[calc(100dvh-3rem)] w-full max-w-2xl overflow-y-auto rounded-xl border border-slate-200 bg-white p-4 shadow-xl sm:p-6"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-semibold text-slate-900">Where this BMV office is used</h2>
+                {usage ? (
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    {usage.location.name} · {usage.title_transaction_count} title activities · {usage.workflow_count}{" "}
+                    workflows
+                  </p>
+                ) : null}
+              </div>
+              <button
+                type="button"
+                className="icon-button"
+                aria-label="Close"
+                onClick={() => {
+                  setUsage(null);
+                  setUsageError(null);
+                }}
+              >
+                <XIcon className="h-4 w-4" />
+              </button>
+            </div>
+            {usageLoading ? <p className="mt-4 text-sm text-slate-500">Loading references…</p> : null}
+            {usageError ? (
+              <div role="alert" className="mt-4 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+                <AlertIcon className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{usageError}</span>
+              </div>
+            ) : null}
+            {usage ? (
+              <div className="mt-4 space-y-4">
+                {!usage.location.active ? (
+                  <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
+                    This office is inactive. It stays visible in historical records and filters.
+                  </p>
+                ) : null}
+                <div>
+                  <h3 className="text-sm font-semibold text-slate-900">Title activities</h3>
+                  {usage.title_transactions.length === 0 ? (
+                    <p className="mt-1 text-sm text-slate-500">No title activities reference this office.</p>
+                  ) : (
+                    <ul className="mt-2 space-y-2">
+                      {usage.title_transactions.map((entry) => (
+                        <li key={entry.id} className="rounded-lg border border-slate-200 px-3 py-2 text-sm">
+                          <Link href={`/vehicles/${entry.vehicle_id}#title-history`} className="font-semibold text-brand-700 hover:text-brand-600">
+                            {entry.vehicle_label || entry.vin}
+                          </Link>
+                          <p className="mt-0.5 text-xs text-slate-500">
+                            {entry.transaction_date} · {entry.vin} · saved office:{" "}
+                            {entry.bmv_location_name_snapshot || "—"}
+                          </p>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+                <div>
+                  <h3 className="text-sm font-semibold text-slate-900">BMV workflows</h3>
+                  {usage.workflows.length === 0 ? (
+                    <p className="mt-1 text-sm text-slate-500">No BMV workflows reference this office.</p>
+                  ) : (
+                    <ul className="mt-2 space-y-2">
+                      {usage.workflows.map((workflow) => (
+                        <li key={workflow.id} className="rounded-lg border border-slate-200 px-3 py-2 text-sm">
+                          <Link href={`/bmv-documents/workflows/${workflow.id}`} className="font-semibold text-brand-700 hover:text-brand-600">
+                            {workflow.workflow_number} · {workflow.template_name}
+                          </Link>
+                          <p className="mt-0.5 text-xs text-slate-500">
+                            {workflow.state_code} · started {workflow.start_date} · {workflow.status}
+                          </p>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </div>
+            ) : null}
           </div>
         </div>
       ) : null}

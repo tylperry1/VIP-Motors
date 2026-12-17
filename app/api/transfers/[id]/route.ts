@@ -1,5 +1,6 @@
 import { ApiError, apiHandler, readJson } from "@/lib/api";
 import { requireUser } from "@/lib/auth";
+import { getDeadlineRecord } from "@/lib/title-deadlines";
 import { getTransfer, updateTransfer, validateTransferInput } from "@/lib/transfers";
 
 export const dynamic = "force-dynamic";
@@ -12,7 +13,8 @@ export async function GET(_request: Request, { params }: Params) {
     const { id } = await params;
     const transfer = await getTransfer(id);
     if (!transfer) throw new ApiError(404, "Transfer not found.");
-    return Response.json({ transfer });
+    const deadline = await getDeadlineRecord(id);
+    return Response.json({ transfer: { ...transfer, deadline } });
   });
 }
 
@@ -24,6 +26,7 @@ export async function PATCH(request: Request, { params }: Params) {
     const result = validateTransferInput(body);
     if (!result.ok) throw new ApiError(400, "Please correct the highlighted fields.", result.errors);
     await updateTransfer(id, result.values, user.id);
-    return Response.json({ ok: true });
+    const deadline = await getDeadlineRecord(id);
+    return Response.json({ ok: true, deadline });
   });
 }

@@ -7,6 +7,7 @@ import { Badge } from "./Badge";
 import { BmvLocationSelect } from "./BmvLocationSelect";
 import { BmvProgress } from "./BmvProgress";
 import { BMV_DOCUMENT_INPUT_ACCEPT, BMV_WORKFLOW_STATUSES, MAX_DOCUMENT_BYTES } from "@/lib/constants";
+import { bmvLocationAddressLine, bmvLocationLabel, bmvSnapshotToLocation } from "@/lib/bmv-location-format";
 import { fileKind, formatBytes, formatDate, formatDateTime } from "@/lib/format";
 import type { BmvDocument, BmvWorkflowDetail as BmvWorkflowDetailData } from "@/lib/bmv-documents";
 
@@ -93,6 +94,9 @@ export function BmvWorkflowDetail({
   const workflow = detail.workflow;
   const archived = Boolean(workflow.archived_at);
   const canEdit = !archived;
+  const snapshotBmvOffice = bmvSnapshotToLocation(workflow);
+  const snapshotBmvLabel = snapshotBmvOffice ? bmvLocationLabel(snapshotBmvOffice) : null;
+  const snapshotBmvAddress = snapshotBmvOffice ? bmvLocationAddressLine(snapshotBmvOffice) : "";
   const allRequiredComplete = detail.progress.required_completed >= detail.progress.required_total;
 
   function submissionPayload() {
@@ -438,11 +442,19 @@ export function BmvWorkflowDetail({
             </Badge>
           </Field>
           <Field label="BMV location">
-            {workflow.bmv_location_name
-              ? [workflow.bmv_location_name, [workflow.bmv_location_city, workflow.bmv_location_state].filter(Boolean).join(", ")]
-                  .filter(Boolean)
-                  .join(" — ")
-              : "—"}
+            {snapshotBmvLabel ? (
+              <>
+                <span className="block">{snapshotBmvLabel}</span>
+                {snapshotBmvAddress ? (
+                  <span className="block text-xs font-normal text-slate-500">{snapshotBmvAddress}</span>
+                ) : null}
+                {snapshotBmvOffice?.phone ? (
+                  <span className="block text-xs font-normal text-slate-500">{snapshotBmvOffice.phone}</span>
+                ) : null}
+              </>
+            ) : (
+              "—"
+            )}
           </Field>
           <Field label="Last updated">{formatDateTime(workflow.updated_at)}</Field>
         </dl>
@@ -553,8 +565,11 @@ export function BmvWorkflowDetail({
               value={bmvLocationId}
               onChange={setBmvLocationId}
               locations={detail.bmv_locations}
-              placeholder="Search saved BMV locations…"
+              placeholder="Search BMV office by name, city, state or ZIP…"
               emptyLabel="Not recorded"
+              selectedLabel={
+                bmvLocationId === (workflow.bmv_location_id ?? "") ? snapshotBmvLabel : null
+              }
               disabled={!canEdit}
             />
           </div>

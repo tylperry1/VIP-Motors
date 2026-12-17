@@ -1,10 +1,14 @@
 import Link from "next/link";
 import { Badge } from "./Badge";
+import { DeadlinePriorityBadge } from "./DeadlinePriorityBadge";
+import { EarningsPanel, type EarningsPaymentContext } from "./EarningsPanel";
 import { ReceiptLinks } from "./ReceiptPreviewList";
 import { WeeklyTimesheetEditor } from "./WeeklyTimesheetEditor";
-import { TITLE_STATUSES, TITLE_TRANSACTION_TYPES } from "@/lib/constants";
+import { TITLE_STATUSES, TITLE_TRANSACTION_TYPES, stateLabel } from "@/lib/constants";
+import { bmvLocationLabel, bmvSnapshotToLocation } from "@/lib/bmv-location-format";
 import { formatDate, formatHours, formatMoney } from "@/lib/format";
 import type { WeeklyReportData } from "@/lib/weekly-summary";
+import { expirationTypeLabel, formatDaysRemaining, type DeadlinePriority } from "@/lib/title-deadline-calc";
 
 function SummaryCard({ label, value, hint }: { label: string; value: string; hint?: string }) {
   return (
@@ -30,11 +34,13 @@ export function WeeklyReportView({
   editable,
   canEditTimesheet,
   targetUserId,
+  paymentContext = null,
 }: {
   report: WeeklyReportData;
   editable: boolean;
   canEditTimesheet: boolean;
   targetUserId: string;
+  paymentContext?: EarningsPaymentContext | null;
 }) {
   const counts = report.titles.counts;
   return (
@@ -53,6 +59,123 @@ export function WeeklyReportView({
         <SummaryCard label="Total Expenses" value={formatMoney(report.expenses.total)} hint={`${report.expenses.count} expense records`} />
         <SummaryCard label="Days Worked" value={String(report.timesheet.days_worked)} hint="Monday through Sunday" />
       </section>
+
+      <section className="card p-4 sm:p-5" aria-label="Customer title deadlines">
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900">Customer Title Deadlines</h2>
+            <p className="mt-1 text-xs text-slate-500">
+              Customer title transfer deadlines for this employee and week. Internal dealership target dates — not legal
+              deadlines.
+            </p>
+          </div>
+          <span className="text-xs text-slate-500">{(report.titleDeadlines ?? []).length} title deadline records</span>
+        </div>
+        {(report.titleDeadlines ?? []).length === 0 ? (
+          <p className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm text-slate-500">
+            No customer title deadline records for this week.
+          </p>
+        ) : (
+          <div className="mt-3 space-y-3 lg:hidden">
+            {(report.titleDeadlines ?? []).map((deadline) => (
+              <article key={deadline.transfer_id} className="rounded-xl border border-slate-200 bg-white p-4">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="break-words text-sm font-semibold text-slate-900">
+                      {deadline.customer_name || "Customer"} · {deadline.vehicle_label}
+                    </p>
+                    <p className="mt-0.5 break-all font-mono text-xs text-slate-500">{deadline.vin}</p>
+                  </div>
+                  <DeadlinePriorityBadge priority={deadline.priority as DeadlinePriority} size="sm" />
+                </div>
+                <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-2 text-sm">
+                  <div>
+                    <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">State</dt>
+                    <dd className="mt-0.5 text-slate-700">{deadline.purchase_state ? stateLabel(deadline.purchase_state) : "—"}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Target completion</dt>
+                    <dd className="mt-0.5 font-semibold text-slate-800">
+                      {deadline.target_completion_date ? formatDate(deadline.target_completion_date) : "Missing Tag Expiration"}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Tag expiration</dt>
+                    <dd className="mt-0.5 text-slate-700">
+                      {deadline.tag_expiration_date ? formatDate(deadline.tag_expiration_date) : "Missing"} (
+                      {expirationTypeLabel(deadline.tag_expiration_type)})
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Days remaining</dt>
+                    <dd className="mt-0.5 text-slate-700">{formatDaysRemaining(deadline.days_remaining)}</dd>
+                  </div>
+                </dl>
+                {editable ? (
+                  <Link href={`/transfers/${deadline.transfer_id}#deadline`} className="btn-secondary mt-3 w-full text-center">
+                    Open full title record
+                  </Link>
+                ) : null}
+              </article>
+            ))}
+          </div>
+        )}
+        {(report.titleDeadlines ?? []).length > 0 ? (
+          <div className="mt-3 hidden overflow-x-auto lg:block">
+            <table className="w-full min-w-[980px] text-left text-sm">
+              <thead>
+                <tr className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
+                  <th className="px-3 py-2.5 font-semibold">Customer</th>
+                  <th className="px-3 py-2.5 font-semibold">Vehicle</th>
+                  <th className="px-3 py-2.5 font-semibold">VIN</th>
+                  <th className="px-3 py-2.5 font-semibold">State</th>
+                  <th className="px-3 py-2.5 font-semibold">Target completion</th>
+                  <th className="px-3 py-2.5 font-semibold">Tag expiration</th>
+                  <th className="px-3 py-2.5 font-semibold">Days remaining</th>
+                  <th className="px-3 py-2.5 font-semibold">Priority</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {(report.titleDeadlines ?? []).map((deadline) => (
+                  <tr key={deadline.transfer_id}>
+                    <td className="px-3 py-2.5 font-medium text-slate-900">
+                      {editable ? (
+                        <Link href={`/transfers/${deadline.transfer_id}#deadline`} className="hover:text-brand-700">
+                          {deadline.customer_name || "Customer"}
+                        </Link>
+                      ) : (
+                        deadline.customer_name || "Customer"
+                      )}
+                    </td>
+                    <td className="px-3 py-2.5 text-slate-700">{deadline.vehicle_label}</td>
+                    <td className="whitespace-nowrap px-3 py-2.5 font-mono text-xs text-slate-700">{deadline.vin}</td>
+                    <td className="px-3 py-2.5 text-slate-600">
+                      {deadline.purchase_state ? stateLabel(deadline.purchase_state) : "—"}
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2.5 text-slate-700">
+                      {deadline.target_completion_date ? formatDate(deadline.target_completion_date) : "Missing Tag Expiration"}
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2.5 text-slate-700">
+                      {deadline.tag_expiration_date ? formatDate(deadline.tag_expiration_date) : "Missing"} (
+                      {expirationTypeLabel(deadline.tag_expiration_type)})
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2.5 text-slate-700">
+                      {formatDaysRemaining(deadline.days_remaining)}
+                    </td>
+                    <td className="px-3 py-2.5">
+                      <DeadlinePriorityBadge priority={deadline.priority as DeadlinePriority} size="sm" />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : null}
+      </section>
+
+      <div aria-label="Weekly earnings report">
+        <EarningsPanel earnings={report.earnings} paymentContext={paymentContext} />
+      </div>
 
       <section className="card p-4 sm:p-5" aria-label="Title processing report">
         <div className="flex flex-wrap items-end justify-between gap-2">
@@ -82,7 +205,9 @@ export function WeeklyReportView({
               No title activity recorded for this week.
             </div>
           ) : (
-            report.titles.activities.map((activity) => (
+            report.titles.activities.map((activity) => {
+              const bmvOffice = bmvSnapshotToLocation(activity);
+              return (
               <article key={activity.id} className="rounded-xl border border-slate-200 bg-white p-4">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0">
@@ -115,6 +240,12 @@ export function WeeklyReportView({
                     <dd className="mt-0.5 break-words text-slate-700">{activity.party_name || "—"}</dd>
                   </div>
                   <div>
+                    <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">BMV office</dt>
+                    <dd className="mt-0.5 break-words text-slate-700">
+                      {bmvOffice ? bmvLocationLabel(bmvOffice) : "—"}
+                    </dd>
+                  </div>
+                  <div>
                     <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Current status</dt>
                     <dd className="mt-0.5">
                       <Badge tone={TITLE_STATUSES.tone(activity.current_status)}>
@@ -124,12 +255,13 @@ export function WeeklyReportView({
                   </div>
                 </dl>
               </article>
-            ))
+              );
+            })
           )}
         </div>
 
         <div className="mt-4 hidden overflow-x-auto lg:block">
-          <table className="w-full min-w-[980px] text-left text-sm">
+          <table className="w-full min-w-[1120px] text-left text-sm">
             <thead>
               <tr className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
                 <th className="px-3 py-2.5 font-semibold">Date</th>
@@ -137,6 +269,7 @@ export function WeeklyReportView({
                 <th className="px-3 py-2.5 font-semibold">Year/Make/Model</th>
                 <th className="px-3 py-2.5 font-semibold">Deal</th>
                 <th className="px-3 py-2.5 font-semibold">Activity Type</th>
+                <th className="px-3 py-2.5 font-semibold">BMV Office</th>
                 <th className="px-3 py-2.5 font-semibold">Customer / Dealer</th>
                 <th className="px-3 py-2.5 font-semibold">Current Status</th>
               </tr>
@@ -144,7 +277,7 @@ export function WeeklyReportView({
             <tbody className="divide-y divide-slate-100">
               {report.titles.activities.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="px-3 py-8 text-center text-slate-500">
+                  <td colSpan={8} className="px-3 py-8 text-center text-slate-500">
                     No title activity recorded for this week.
                   </td>
                 </tr>
@@ -169,6 +302,12 @@ export function WeeklyReportView({
                       <Badge tone={TITLE_TRANSACTION_TYPES.tone(activity.transaction_type)}>
                         {activity.activity_label}
                       </Badge>
+                    </td>
+                    <td className="px-3 py-2.5 text-slate-700">
+                      {(() => {
+                        const bmvOffice = bmvSnapshotToLocation(activity);
+                        return bmvOffice ? bmvLocationLabel(bmvOffice) : "—";
+                      })()}
                     </td>
                     <td className="px-3 py-2.5 text-slate-700">{activity.party_name || "—"}</td>
                     <td className="px-3 py-2.5">

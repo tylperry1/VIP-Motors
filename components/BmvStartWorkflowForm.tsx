@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AlertIcon } from "./Icons";
+import { BmvLocationSelect } from "./BmvLocationSelect";
 import { CustomerPicker } from "./CustomerPicker";
 import { DealPicker } from "./DealPicker";
 import { SearchSelect } from "./SearchSelect";
@@ -69,6 +70,7 @@ export function BmvStartWorkflowForm({
   const [dealershipLocationId, setDealershipLocationId] = useState(
     initialVehicle?.dealership_location_id ?? defaultDealershipLocationId ?? "",
   );
+  const [bmvLocationId, setBmvLocationId] = useState("");
   const [assignedUserId, setAssignedUserId] = useState(currentUserId);
   const [startDate, setStartDate] = useState(today);
   const [saving, setSaving] = useState(false);
@@ -168,6 +170,7 @@ export function BmvStartWorkflowForm({
           deal_id: dealId || null,
           deal_number: dealNumber || null,
           dealership_location_id: dealershipLocationId || null,
+          bmv_location_id: bmvLocationId || null,
           assigned_user_id: assignedUserId || null,
           start_date: startDate || null,
         }),
@@ -364,6 +367,24 @@ export function BmvStartWorkflowForm({
           location.
         </p>
         <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <div className="sm:col-span-3">
+            <label htmlFor="bmv-start-bmv-location" className="label">
+              BMV Office / Location (optional at start)
+            </label>
+            <BmvLocationSelect
+              id="bmv-start-bmv-location"
+              locations={options.bmvLocations}
+              value={bmvLocationId}
+              onChange={setBmvLocationId}
+              placeholder="Search BMV office by name, city, state or ZIP…"
+              emptyLabel="Not selected yet"
+            />
+            <p className="mt-1 text-xs text-slate-500">
+              The BMV office handling this transaction. It is stored on the workflow separately from the dealership
+              location. You can also add it later on the workflow.
+            </p>
+            {fieldErrors.bmv_location_id ? <p className="field-error">{fieldErrors.bmv_location_id}</p> : null}
+          </div>
           <div>
             <label htmlFor="bmv-start-dealership" className="label">
               Dealership Location

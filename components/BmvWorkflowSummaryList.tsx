@@ -2,6 +2,7 @@ import Link from "next/link";
 import { Badge } from "./Badge";
 import { BmvProgress } from "./BmvProgress";
 import { BMV_WORKFLOW_STATUSES } from "@/lib/constants";
+import { bmvLocationLabel, bmvSnapshotToLocation } from "@/lib/bmv-location-format";
 import { formatDateTime } from "@/lib/format";
 import type { BmvWorkflowListItem } from "@/lib/bmv-documents";
 
@@ -24,6 +25,7 @@ export function BmvWorkflowSummaryList({
           workflow.required_total === 0
             ? 100
             : Math.round((workflow.required_completed / workflow.required_total) * 100);
+        const bmvOffice = bmvSnapshotToLocation(workflow);
         return (
           <article key={workflow.id} className="rounded-xl border border-slate-200 bg-white p-4">
             <div className="flex flex-wrap items-start justify-between gap-2">
@@ -63,6 +65,12 @@ export function BmvWorkflowSummaryList({
               <div>
                 <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Assigned employee</dt>
                 <dd className="mt-0.5 break-words text-slate-700">{workflow.assigned_user_name || "Unassigned"}</dd>
+              </div>
+              <div>
+                <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">BMV office</dt>
+                <dd className="mt-0.5 break-words text-slate-700">
+                  {bmvOffice ? bmvLocationLabel(bmvOffice) : "—"}
+                </dd>
               </div>
               <div>
                 <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Last updated</dt>

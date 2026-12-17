@@ -319,7 +319,7 @@ async function loadItems(
                 a.storage_path
            FROM attachments a
           WHERE a.id = ANY($1::uuid[])
-            AND a.entity_type NOT IN ('bmv_requirement', 'bmv_library_form')
+            AND a.entity_type NOT IN ('bmv_requirement', 'bmv_library_form', 'payment')
             ${stateFilter("a.deleted_at")}${lockSuffix("a")}`,
         [ids],
       );
@@ -1284,7 +1284,7 @@ export async function listDeletedRecords(actor: SessionUser): Promise<DeletedRec
                 a.deleted_at, u.name AS deleted_by_name
            FROM attachments a LEFT JOIN users u ON u.id = a.deleted_by
           WHERE a.deleted_at IS NOT NULL
-            AND a.entity_type NOT IN ('bmv_requirement', 'bmv_library_form')`,
+            AND a.entity_type NOT IN ('bmv_requirement', 'bmv_library_form', 'payment')`,
       ),
     ]);
 

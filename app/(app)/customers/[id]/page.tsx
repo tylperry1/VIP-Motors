@@ -3,16 +3,19 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AttachmentManager } from "@/components/AttachmentManager";
 import { Badge } from "@/components/Badge";
+import { DeadlinePriorityBadge } from "@/components/DeadlinePriorityBadge";
 import { BmvWorkflowSummaryList } from "@/components/BmvWorkflowSummaryList";
 import { CustomerArchiveButton, CustomerEditButton } from "@/components/CustomerDialogs";
 import { requirePageUser } from "@/lib/auth";
 import { isAdminRole } from "@/lib/roles";
-import { EXPENSE_CATEGORIES, PAYMENT_METHODS, stateLabel, TITLE_STATUSES, TRANSFER_STATUSES, VEHICLE_STATUSES } from "@/lib/constants";
+import { DEADLINE_PAYMENT_STATUSES, EXPENSE_CATEGORIES, PAYMENT_METHODS, stateLabel, TITLE_STATUSES, TRANSFER_STATUSES, VEHICLE_STATUSES } from "@/lib/constants";
 import { listBmvWorkflowsForCustomer } from "@/lib/bmv-documents";
 import { getCustomerProfile } from "@/lib/customers";
 import { formatDate, formatDateTime, formatMoney } from "@/lib/format";
 import { locationScopeMatches, resolveLocationFilter } from "@/lib/location-filter";
 import { listLocations } from "@/lib/locations";
+import { expirationTypeLabel, formatDaysRemaining } from "@/lib/title-deadline-calc";
+import { listDeadlinesForCustomer } from "@/lib/title-deadlines";
 
 export const dynamic = "force-dynamic";
 
@@ -37,10 +40,11 @@ export default async function CustomerProfilePage({ params }: { params: Params }
   const user = await requirePageUser();
   const { id } = await params;
   const location = await resolveLocationFilter();
-  const [profile, locations, bmvWorkflows] = await Promise.all([
+  const [profile, locations, bmvWorkflows, titleDeadlines] = await Promise.all([
     getCustomerProfile(id, location.scope),
     listLocations(),
     listBmvWorkflowsForCustomer(id, location.scope),
+    listDeadlinesForCustomer(id),
   ]);
   if (!profile) notFound();
   if (!locationScopeMatches(location.scope, profile.customer.dealership_location_id)) notFound();
@@ -399,6 +403,80 @@ export default async function CustomerProfilePage({ params }: { params: Params }
                 ))}
               </tbody>
             </table>
+          </div>
+        )}
+      </section>
+
+      <section id="title-deadlines" className="card mt-5 p-4 sm:mt-6 sm:p-5">
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          <div>
+            <h2 className="text-base font-bold uppercase tracking-wide text-slate-900">Customer Title Deadlines</h2>
+            <p className="mt-1 text-xs text-slate-500">
+              Title deadline, temporary tag expiration and priority for this customer. Internal dealership targets are not
+              legal deadlines.
+            </p>
+          </div>
+          <Link href={`/transfers/new?customerId=${customer.id}`} className="btn-secondary min-h-[40px] w-full text-sm sm:w-auto">
+            New Customer Transfer
+          </Link>
+        </div>
+        {titleDeadlines.length === 0 ? (
+          <p className="mt-4 text-sm text-slate-500">No customer title deadline details recorded yet.</p>
+        ) : (
+          <div className="mt-4 space-y-3">
+            {titleDeadlines.map((deadline) => (
+              <article key={deadline.id} className={`rounded-xl border border-slate-200 border-l-4 p-3 sm:p-4 ${deadline.priorityMeta.borderClassName}`}>
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <Link href={`/transfers/${deadline.id}#deadline`} className="break-words text-sm font-bold text-slate-900 hover:text-brand-700">
+                      {deadline.vehicle_label}
+                    </Link>
+                    <p className="mt-0.5 break-all font-mono text-xs text-slate-500">{deadline.vin}</p>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      Deal {deadline.deal_number || "—"} · {deadline.purchase_state ? stateLabel(deadline.purchase_state) : "—"} ·{" "}
+                      {TRANSFER_STATUSES.label(deadline.status)}
+                    </p>
+                  </div>
+                  <DeadlinePriorityBadge priority={deadline.priority} size="md" />
+                </div>
+                <dl className="mt-2 grid grid-cols-1 gap-x-4 gap-y-2 text-sm min-[420px]:grid-cols-2 lg:grid-cols-3">
+                  <div>
+                    <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Target completion</dt>
+                    <dd className="mt-0.5 font-semibold text-slate-900">
+                      {deadline.target_completion_date ? formatDate(deadline.target_completion_date) : "Missing Tag Expiration"}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Temporary tag expiration</dt>
+                    <dd className="mt-0.5 text-slate-800">
+                      {deadline.tag_expiration_date ? formatDate(deadline.tag_expiration_date) : "Missing Tag Expiration"}{" "}
+                      <Badge tone={deadline.tag_expiration_type === "actual" ? "green" : deadline.tag_expiration_type === "estimated" ? "yellow" : "red"}>
+                        {expirationTypeLabel(deadline.tag_expiration_type)}
+                      </Badge>
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Days remaining</dt>
+                    <dd className="mt-0.5 font-semibold text-slate-900">{formatDaysRemaining(deadline.daysRemaining)}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Payment</dt>
+                    <dd className="mt-0.5 text-slate-800">
+                      <Badge tone={DEADLINE_PAYMENT_STATUSES.tone(deadline.payment_status)}>{deadline.paymentStatusLabel}</Badge>{" "}
+                      <span className="text-xs text-slate-500">Remaining {formatMoney(deadline.remainingBalance)}</span>
+                    </dd>
+                  </div>
+                </dl>
+                {deadline.isWaitingOnCustomer && deadline.waitingReason ? (
+                  <p className="mt-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700">
+                    Waiting on Customer: {deadline.waitingReason}
+                  </p>
+                ) : null}
+                <Link href={`/transfers/${deadline.id}#deadline`} className="btn-secondary mt-3 w-full text-center sm:w-auto">
+                  Open full title record
+                </Link>
+              </article>
+            ))}
           </div>
         )}
       </section>

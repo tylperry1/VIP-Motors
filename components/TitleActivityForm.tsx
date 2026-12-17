@@ -7,7 +7,7 @@ import { CustomerPicker } from "./CustomerPicker";
 import { DealerPicker } from "./DealerPicker";
 import { LocationSelect, type LocationOption } from "./LocationSelect";
 import { BmvLocationSelect } from "./BmvLocationSelect";
-import { TITLE_HOLDERS, TITLE_TRANSACTION_TYPES, US_STATES } from "@/lib/constants";
+import { isBmvTitleTransactionType, TITLE_HOLDERS, TITLE_TRANSACTION_TYPES, US_STATES } from "@/lib/constants";
 import { todayIso } from "@/lib/format";
 import type { Dealer } from "@/lib/dealers";
 import type { BmvLocation } from "@/lib/bmv-locations";
@@ -102,6 +102,8 @@ export function TitleActivityForm({
   const [customerLabel, setCustomerLabel] = useState("");
   const [destinationState, setDestinationState] = useState("");
   const [bmvLocationId, setBmvLocationId] = useState("");
+  const [submissionDate, setSubmissionDate] = useState("");
+  const [returnDate, setReturnDate] = useState("");
   const [receiptNumber, setReceiptNumber] = useState("");
   const [trackingNumber, setTrackingNumber] = useState("");
   const [submissionReference, setSubmissionReference] = useState("");
@@ -135,6 +137,8 @@ export function TitleActivityForm({
     setCustomerLabel("");
     setDestinationState("");
     setBmvLocationId("");
+    setSubmissionDate(next === "bmv_submission" ? todayIso() : "");
+    setReturnDate(next === "bmv_return" ? todayIso() : "");
     setReceiptNumber("");
     setTrackingNumber("");
     setSubmissionReference("");
@@ -159,6 +163,16 @@ export function TitleActivityForm({
   }
 
   const isDealer = type === "dealer_handoff";
+  const isBmvActivity = isBmvTitleTransactionType(type);
+  const historyOnly = ![
+    "title_received",
+    "title_sent",
+    "dealer_handoff",
+    "bmv_submission",
+    "bmv_return",
+    "customer_title_transfer",
+    "title_reassignment",
+  ].includes(type);
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -179,7 +193,7 @@ export function TitleActivityForm({
       }
       if (!newLocation) clientErrors.new_location = "Select a new title location.";
     }
-    if ((type === "bmv_submission" || type === "bmv_return") && !bmvLocationId) {
+    if (isBmvActivity && !bmvLocationId) {
       clientErrors.bmv_location_id = "Select a BMV location.";
     }
     if (type === "title_reassignment") {
@@ -198,6 +212,18 @@ export function TitleActivityForm({
       transaction_date: transactionDate,
       notes,
     };
+
+    if (isBmvActivity) {
+      Object.assign(payload, {
+        bmv_location_id: bmvLocationId,
+        submission_date: submissionDate || (type === "bmv_submission" ? transactionDate : null),
+        return_date: returnDate || (type === "bmv_return" ? transactionDate : null),
+        receipt_number: receiptNumber || null,
+        tracking_number: trackingNumber || null,
+        given_by: givenBy || null,
+        received_by: receivedBy || null,
+      });
+    }
 
     if (type === "title_received") {
       Object.assign(payload, {
@@ -221,21 +247,13 @@ export function TitleActivityForm({
       });
     } else if (type === "bmv_submission") {
       Object.assign(payload, {
-        bmv_location_id: bmvLocationId,
-        given_by: givenBy,
-        receipt_number: receiptNumber,
-        tracking_number: trackingNumber,
         new_holder: "BMV",
         new_location: "BMV",
       });
     } else if (type === "bmv_return") {
       Object.assign(payload, {
-        bmv_location_id: bmvLocationId,
-        received_by: receivedBy,
         new_location: newLocation,
         new_holder: "VIP Motors",
-        tracking_number: trackingNumber,
-        return_date: transactionDate,
       });
     } else if (type === "customer_title_transfer") {
       Object.assign(payload, {
@@ -243,7 +261,6 @@ export function TitleActivityForm({
         party_type: "customer",
         party_name: customerLabel || null,
         destination_state: destinationState || null,
-        bmv_location_id: bmvLocationId || null,
         submission_reference: submissionReference,
         new_holder: "Customer",
         new_location: "Customer",
@@ -282,7 +299,7 @@ export function TitleActivityForm({
 
       if (files.length > 0) {
         const failed: string[] = [];
-        const category = type === "bmv_submission" ? "bmv_receipt" : "title";
+        const category = type === "bmv_submission" ? "bmv_receipt" : isBmvActivity ? "bmv_document" : "title";
         for (const file of files) {
           const form = new FormData();
           form.set("entityType", "title_transaction");
@@ -356,12 +373,11 @@ export function TitleActivityForm({
             ? "Date sent"
             : "Date";
 
-  const fileLabel =
-    type === "bmv_submission"
-      ? "Receipt attachment (optional)"
-      : type === "title_received"
-        ? "Supporting documents (optional)"
-        : "Attachments (optional)";
+  const fileLabel = isBmvActivity
+    ? "Document attachments (optional)"
+    : type === "title_received"
+      ? "Supporting documents (optional)"
+      : "Attachments (optional)";
 
   const previousLocationBox = (
     <div>
@@ -421,26 +437,117 @@ export function TitleActivityForm({
           {fieldErrors.transaction_date ? <p className="field-error">{fieldErrors.transaction_date}</p> : null}
         </div>
 
-        {type === "bmv_submission" || type === "bmv_return" || type === "customer_title_transfer" ? (
-          <div className="sm:col-span-2">
-            <label htmlFor="bmv_location_id" className="label">
-              BMV Location{type === "customer_title_transfer" ? " (if applicable)" : ""}
-            </label>
-            <BmvLocationSelect
-              id="bmv_location_id"
-              locations={bmvLocations}
-              value={bmvLocationId}
-              onChange={setBmvLocationId}
-              allowClear={type === "customer_title_transfer"}
-              emptyLabel="Not applicable"
-              placeholder={
-                type === "customer_title_transfer"
-                  ? "Search saved BMV locations (optional)…"
-                  : "Search saved BMV locations…"
-              }
-            />
-            {fieldErrors.bmv_location_id ? <p className="field-error">{fieldErrors.bmv_location_id}</p> : null}
-          </div>
+        {isBmvActivity ? (
+          <>
+            <div className="sm:col-span-2">
+              <label htmlFor="bmv_location_id" className="label">
+                BMV Location
+              </label>
+              <BmvLocationSelect
+                id="bmv_location_id"
+                locations={bmvLocations}
+                value={bmvLocationId}
+                onChange={setBmvLocationId}
+                allowClear={false}
+                placeholder="Search BMV office by name, city, state or ZIP…"
+              />
+              <p className="mt-1 text-xs text-slate-500">
+                The specific BMV office handling this activity. This stays separate from the dealership, vehicle and title
+                locations.
+              </p>
+              {fieldErrors.bmv_location_id ? <p className="field-error">{fieldErrors.bmv_location_id}</p> : null}
+            </div>
+            <div>
+              <label htmlFor="submission_date" className="label">
+                Submission Date
+              </label>
+              <input
+                id="submission_date"
+                type="date"
+                className={`input ${fieldErrors.submission_date ? "input-error" : ""}`}
+                value={submissionDate}
+                onChange={(event) => setSubmissionDate(event.target.value)}
+              />
+              {fieldErrors.submission_date ? <p className="field-error">{fieldErrors.submission_date}</p> : null}
+            </div>
+            <div>
+              <label htmlFor="return_date" className="label">
+                Return Date
+              </label>
+              <input
+                id="return_date"
+                type="date"
+                className={`input ${fieldErrors.return_date ? "input-error" : ""}`}
+                value={returnDate}
+                onChange={(event) => setReturnDate(event.target.value)}
+              />
+              {fieldErrors.return_date ? <p className="field-error">{fieldErrors.return_date}</p> : null}
+            </div>
+            <div>
+              <label htmlFor="receipt_number" className="label">
+                Receipt or confirmation number
+              </label>
+              <input
+                id="receipt_number"
+                className={`input ${fieldErrors.receipt_number ? "input-error" : ""}`}
+                value={receiptNumber}
+                onChange={(event) => setReceiptNumber(event.target.value)}
+              />
+              {fieldErrors.receipt_number ? <p className="field-error">{fieldErrors.receipt_number}</p> : null}
+            </div>
+            <div>
+              <label htmlFor="tracking_number" className="label">
+                Tracking number
+              </label>
+              <input
+                id="tracking_number"
+                className={`input ${fieldErrors.tracking_number ? "input-error" : ""}`}
+                value={trackingNumber}
+                onChange={(event) => setTrackingNumber(event.target.value)}
+              />
+              {fieldErrors.tracking_number ? <p className="field-error">{fieldErrors.tracking_number}</p> : null}
+            </div>
+            <div>
+              <label htmlFor="given_by" className="label">
+                Submitted by
+              </label>
+              <input
+                id="given_by"
+                className={`input ${fieldErrors.given_by ? "input-error" : ""}`}
+                value={givenBy}
+                onChange={(event) => setGivenBy(event.target.value)}
+              />
+              {fieldErrors.given_by ? <p className="field-error">{fieldErrors.given_by}</p> : null}
+            </div>
+            <div>
+              <label htmlFor="received_by" className="label">
+                Received by
+              </label>
+              <input
+                id="received_by"
+                className={`input ${fieldErrors.received_by ? "input-error" : ""}`}
+                value={receivedBy}
+                onChange={(event) => setReceivedBy(event.target.value)}
+              />
+              {fieldErrors.received_by ? <p className="field-error">{fieldErrors.received_by}</p> : null}
+            </div>
+            {type === "bmv_return" ? (
+              <div className="sm:col-span-2">
+                <label htmlFor="new_location" className="label">
+                  New title location
+                </label>
+                <LocationSelect
+                  id="new_location"
+                  locations={locations}
+                  value={newLocation}
+                  onChange={setNewLocation}
+                  allowClear={false}
+                  placeholder="Select new title location…"
+                />
+                {fieldErrors.new_location ? <p className="field-error">{fieldErrors.new_location}</p> : null}
+              </div>
+            ) : null}
+          </>
         ) : null}
 
         {type === "title_received" ? (
@@ -694,90 +801,6 @@ export function TitleActivityForm({
           </>
         ) : null}
 
-        {type === "bmv_submission" ? (
-          <>
-            <div>
-              <label htmlFor="given_by" className="label">
-                Submitted by
-              </label>
-              <input
-                id="given_by"
-                className={`input ${fieldErrors.given_by ? "input-error" : ""}`}
-                value={givenBy}
-                onChange={(event) => setGivenBy(event.target.value)}
-              />
-              {fieldErrors.given_by ? <p className="field-error">{fieldErrors.given_by}</p> : null}
-            </div>
-            <div>
-              <label htmlFor="receipt_number" className="label">
-                Receipt number
-              </label>
-              <input
-                id="receipt_number"
-                className={`input ${fieldErrors.receipt_number ? "input-error" : ""}`}
-                value={receiptNumber}
-                onChange={(event) => setReceiptNumber(event.target.value)}
-              />
-              {fieldErrors.receipt_number ? <p className="field-error">{fieldErrors.receipt_number}</p> : null}
-            </div>
-            <div>
-              <label htmlFor="tracking_number" className="label">
-                Tracking number
-              </label>
-              <input
-                id="tracking_number"
-                className={`input ${fieldErrors.tracking_number ? "input-error" : ""}`}
-                value={trackingNumber}
-                onChange={(event) => setTrackingNumber(event.target.value)}
-              />
-              {fieldErrors.tracking_number ? <p className="field-error">{fieldErrors.tracking_number}</p> : null}
-            </div>
-          </>
-        ) : null}
-
-        {type === "bmv_return" ? (
-          <>
-            <div>
-              <label htmlFor="received_by" className="label">
-                Received by
-              </label>
-              <input
-                id="received_by"
-                className={`input ${fieldErrors.received_by ? "input-error" : ""}`}
-                value={receivedBy}
-                onChange={(event) => setReceivedBy(event.target.value)}
-              />
-              {fieldErrors.received_by ? <p className="field-error">{fieldErrors.received_by}</p> : null}
-            </div>
-            <div>
-              <label htmlFor="new_location" className="label">
-                New title location
-              </label>
-              <LocationSelect
-                id="new_location"
-                locations={locations}
-                value={newLocation}
-                onChange={setNewLocation}
-                allowClear={false}
-                placeholder="Select new title location…"
-              />
-              {fieldErrors.new_location ? <p className="field-error">{fieldErrors.new_location}</p> : null}
-            </div>
-            <div>
-              <label htmlFor="tracking_number" className="label">
-                Tracking number
-              </label>
-              <input
-                id="tracking_number"
-                className={`input ${fieldErrors.tracking_number ? "input-error" : ""}`}
-                value={trackingNumber}
-                onChange={(event) => setTrackingNumber(event.target.value)}
-              />
-              {fieldErrors.tracking_number ? <p className="field-error">{fieldErrors.tracking_number}</p> : null}
-            </div>
-          </>
-        ) : null}
-
         {type === "customer_title_transfer" ? (
           <>
             <div className="sm:col-span-2">
@@ -937,7 +960,7 @@ export function TitleActivityForm({
         ) : null}
       </div>
 
-      {type === "title_correction" || type === "other" ? (
+      {historyOnly ? (
         <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
           This activity is saved to title history. It does not change the current title holder, title location or title
           status.

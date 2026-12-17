@@ -11,6 +11,7 @@ export async function GET(request: Request) {
     const includeInactive = ["1", "true"].includes(url.searchParams.get("includeInactive") ?? "");
     const locations = await listBmvLocations({
       search: url.searchParams.get("search") ?? "",
+      state: url.searchParams.get("state") ?? "",
       includeInactive,
     });
     return Response.json({ locations });
@@ -24,6 +25,6 @@ export async function POST(request: Request) {
     const result = validateBmvLocationInput(body);
     if (!result.ok) throw new ApiError(400, "Please correct the highlighted fields.", result.errors);
     const { location, created } = await createBmvLocation(result.values, user.id);
-    return Response.json({ location }, { status: created ? 201 : 200 });
+    return Response.json({ location, created }, { status: created ? 201 : 200 });
   });
 }

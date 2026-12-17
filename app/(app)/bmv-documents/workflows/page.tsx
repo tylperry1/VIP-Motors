@@ -1,10 +1,12 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { BmvLocationFilter } from "@/components/BmvLocationFilter";
 import { BmvWorkflowSummaryList } from "@/components/BmvWorkflowSummaryList";
 import { PlusIcon } from "@/components/Icons";
 import { RecordLocationFilter } from "@/components/RecordLocationFilter";
 import { requirePageUser } from "@/lib/auth";
 import { getBmvOptions, listBmvWorkflows } from "@/lib/bmv-documents";
+import { listBmvLocations } from "@/lib/bmv-locations";
 import { BMV_WORKFLOW_STATUSES } from "@/lib/constants";
 import { resolveLocationFilter } from "@/lib/location-filter";
 
@@ -30,7 +32,11 @@ type SearchParams = Promise<{
 export default async function BmvWorkflowsPage({ searchParams }: { searchParams: SearchParams }) {
   await requirePageUser();
   const params = await searchParams;
-  const [location, options] = await Promise.all([resolveLocationFilter(params.locations), getBmvOptions()]);
+  const [location, options, allBmvLocations] = await Promise.all([
+    resolveLocationFilter(params.locations),
+    getBmvOptions(),
+    listBmvLocations({ includeInactive: true }),
+  ]);
   const filters = {
     state: params.state ?? "",
     transactionType: params.transactionType ?? "",
@@ -139,18 +145,16 @@ export default async function BmvWorkflowsPage({ searchParams }: { searchParams:
         />
         <div>
           <label htmlFor="bmv-filter-bmv-location" className="label">
-            BMV location
+            BMV office / location
           </label>
-          <select id="bmv-filter-bmv-location" name="bmvLocationId" defaultValue={filters.bmvLocationId} className="input">
-            <option value="">All BMV locations</option>
-            {options.bmvLocations.map((bmvLocation) => (
-              <option key={bmvLocation.id} value={bmvLocation.id}>
-                {bmvLocation.name}
-                {bmvLocation.city ? ` — ${bmvLocation.city}` : ""}
-                {bmvLocation.state ? `, ${bmvLocation.state}` : ""}
-              </option>
-            ))}
-          </select>
+          <BmvLocationFilter
+            id="bmv-filter-bmv-location"
+            name="bmvLocationId"
+            defaultValue={filters.bmvLocationId}
+            locations={allBmvLocations}
+            placeholder="All BMV offices"
+            emptyLabel="All BMV offices"
+          />
         </div>
         <div>
           <label htmlFor="bmv-filter-customer" className="label">

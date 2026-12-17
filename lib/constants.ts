@@ -50,11 +50,42 @@ export const TITLE_TRANSACTION_TYPES = optionList([
   { value: "dealer_handoff", label: "Dealer Handoff", tone: "blue" },
   { value: "bmv_submission", label: "BMV Submission", tone: "blue" },
   { value: "bmv_return", label: "BMV Return", tone: "green" },
-  { value: "customer_title_transfer", label: "Customer Transfer", tone: "green" },
+  { value: "customer_title_transfer", label: "Title Transfer", tone: "green" },
+  { value: "title_registration", label: "Title Registration", tone: "blue" },
+  { value: "duplicate_title_application", label: "Duplicate Title Application", tone: "purple" },
   { value: "title_correction", label: "Title Correction", tone: "yellow" },
+  { value: "repossession_title_processing", label: "Repossession Title Processing", tone: "yellow" },
   { value: "title_reassignment", label: "Title Reassignment", tone: "purple" },
-  { value: "other", label: "Other", tone: "slate" },
+  { value: "other_bmv", label: "Other BMV-related Activity", tone: "slate" },
+  { value: "other", label: "Other (non-BMV)", tone: "slate" },
 ] as const);
+
+/** Title activity types that require a BMV office and show the BMV fields. */
+export const BMV_TITLE_TRANSACTION_TYPES = [
+  "bmv_submission",
+  "bmv_return",
+  "customer_title_transfer",
+  "title_registration",
+  "duplicate_title_application",
+  "title_correction",
+  "repossession_title_processing",
+  "other_bmv",
+] as const;
+
+export function isBmvTitleTransactionType(value: string | null | undefined): boolean {
+  return Boolean(value && (BMV_TITLE_TRANSACTION_TYPES as readonly string[]).includes(value));
+}
+
+/** Activity types that change the current title holder/location/status. */
+export const TITLE_STATE_CHANGING_TRANSACTION_TYPES = [
+  "title_received",
+  "title_sent",
+  "dealer_handoff",
+  "bmv_submission",
+  "bmv_return",
+  "customer_title_transfer",
+  "title_reassignment",
+] as const;
 
 /** Title status that a saved transaction sets on the vehicle's title record. */
 export const TRANSACTION_TITLE_STATUS: Record<string, string> = {
@@ -116,6 +147,9 @@ export const ATTACHMENT_CATEGORIES = optionList([
   { value: "receipt", label: "Receipt" },
   { value: "bmv_document", label: "BMV Document" },
   { value: "bmv_form", label: "BMV Blank Form" },
+  { value: "payment_proof", label: "Payment Proof" },
+  { value: "temp_tag", label: "Temporary Tag Photo" },
+  { value: "title_completion", label: "Title Completion Document" },
   { value: "other", label: "Other" },
 ] as const);
 
@@ -169,6 +203,33 @@ export const BMV_DOCUMENT_MIME_TYPES = [
 export const BMV_DOCUMENT_EXTENSIONS = [".pdf", ".jpg", ".jpeg", ".png", ".heic", ".heif"] as const;
 export const BMV_DOCUMENT_INPUT_ACCEPT =
   ".pdf,.jpg,.jpeg,.png,.heic,.heif,application/pdf,image/jpeg,image/png,image/heic,image/heif";
+
+/* ---------------------------------------------------------------- earnings & pay */
+
+export const EARNINGS_PAYMENT_METHODS = optionList([
+  { value: "cash", label: "Cash" },
+  { value: "check", label: "Check" },
+  { value: "direct_deposit", label: "Direct Deposit" },
+  { value: "other", label: "Other" },
+] as const);
+
+export const EARNINGS_PAYMENT_STATUSES = optionList([
+  { value: "unpaid", label: "Unpaid", tone: "red" },
+  { value: "partially_paid", label: "Partially Paid", tone: "yellow" },
+  { value: "paid", label: "Paid", tone: "green" },
+  { value: "overpaid", label: "Overpaid", tone: "purple" },
+] as const);
+
+/* ---------------------------------------------------------------- customer title deadlines */
+
+export const DEADLINE_PAYMENT_STATUSES = optionList([
+  { value: "not_due", label: "Not Due", tone: "slate" },
+  { value: "payment_due", label: "Payment Due", tone: "yellow" },
+  { value: "partially_paid", label: "Partially Paid", tone: "blue" },
+  { value: "paid", label: "Paid", tone: "green" },
+  { value: "payment_arrangement", label: "Payment Arrangement", tone: "purple" },
+  { value: "waived_other", label: "Waived / Other", tone: "slate" },
+] as const);
 
 /* ---------------------------------------------------------------- states */
 

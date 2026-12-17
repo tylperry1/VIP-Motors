@@ -1,10 +1,12 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Badge } from "@/components/Badge";
+import { BmvLocationFilter } from "@/components/BmvLocationFilter";
 import { BulkActionBar, BulkSelectCell, BulkSelectCheckbox, BulkSelectHeader, BulkSelectionProvider } from "@/components/BulkSelection";
 import { SearchIcon } from "@/components/Icons";
 import { RecordLocationFilter } from "@/components/RecordLocationFilter";
 import { requirePageUser } from "@/lib/auth";
+import { listBmvLocations } from "@/lib/bmv-locations";
 import { canBulkArchive, canBulkPermanentDelete } from "@/lib/bulk-action-types";
 import { TITLE_STATUSES } from "@/lib/constants";
 import { formatDate } from "@/lib/format";
@@ -14,15 +16,24 @@ import { listTitleRecords } from "@/lib/titles";
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Title Records" };
 
-type SearchParams = Promise<{ search?: string; titleStatus?: string; locations?: string | string[] }>;
+type SearchParams = Promise<{
+  search?: string;
+  titleStatus?: string;
+  bmvLocationId?: string;
+  locations?: string | string[];
+}>;
 
 export default async function TitleRecordsPage({ searchParams }: { searchParams: SearchParams }) {
   const user = await requirePageUser();
   const params = await searchParams;
-  const location = await resolveLocationFilter(params.locations);
+  const [location, bmvLocations] = await Promise.all([
+    resolveLocationFilter(params.locations),
+    listBmvLocations({ includeInactive: true }),
+  ]);
   const filters = {
     search: params.search ?? "",
     titleStatus: params.titleStatus ?? "",
+    bmvLocationId: params.bmvLocationId ?? "",
     locationScope: location.scope,
   };
   const records = await listTitleRecords(filters);
@@ -91,6 +102,19 @@ export default async function TitleRecordsPage({ searchParams }: { searchParams:
             clearHref="/title-records"
             idPrefix="title-records-location"
           />
+          <div>
+            <label htmlFor="title-record-bmv-location" className="label">
+              BMV office
+            </label>
+            <BmvLocationFilter
+              id="title-record-bmv-location"
+              name="bmvLocationId"
+              defaultValue={filters.bmvLocationId}
+              locations={bmvLocations}
+              placeholder="All BMV offices"
+              emptyLabel="All BMV offices"
+            />
+          </div>
           <div className="flex items-end gap-2 sm:col-span-2 lg:col-span-4">
             <button type="submit" className="btn-primary flex-1 sm:flex-none">
               Filter

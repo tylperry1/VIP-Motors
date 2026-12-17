@@ -7,11 +7,14 @@ import {
   PAYMENT_METHODS,
   TITLE_STATUSES,
   TITLE_TRANSACTION_TYPES,
+  TRANSFER_STATUSES,
 } from "./constants";
 import { query, withTransaction } from "./db";
+import { computeWeeklyEarnings, resolveReviewFlagsForWeek, type WeeklyEarningsData } from "./earnings";
 import { locationScopeClause, locationScopeMatches, type LocationScope } from "./location-filter";
 import { canSupervise } from "./roles";
-import { BUSINESS_TIMEZONE } from "./timezone";
+import { BUSINESS_TIMEZONE, businessDateIso } from "./timezone";
+import { buildDeadlinePriority } from "./title-deadline-calc";
 import { isMonday, weekDays, weekEndFor } from "./weeks";
 import { isUuid, text, validDateString } from "./validation";
 
@@ -45,6 +48,35 @@ export type WeeklyTitleActivity = {
   current_status_label: string;
   dealership_location_id?: string | null;
   dealership_location?: string | null;
+  bmv_location_id?: string | null;
+  bmv_location_name?: string | null;
+  bmv_location_city?: string | null;
+  bmv_location_state?: string | null;
+  bmv_location_street_address?: string | null;
+  bmv_location_zip?: string | null;
+  bmv_location_phone?: string | null;
+};
+
+export type WeeklyTitleDeadline = {
+  transfer_id: string;
+  customer_name: string | null;
+  vehicle_id: string;
+  vehicle_label: string;
+  vin: string;
+  deal_number: string | null;
+  purchase_state: string | null;
+  tag_expiration_date: string | null;
+  tag_expiration_type: string | null;
+  target_completion_date: string | null;
+  days_remaining: number | null;
+  priority: string;
+  priority_label: string;
+  payment_status: string;
+  payment_status_label: string;
+  title_status: string;
+  title_status_label: string;
+  dealership_location_id: string | null;
+  dealership_location: string | null;
 };
 
 export type WeeklyTitleCounts = {
@@ -126,6 +158,7 @@ export type WeeklyReportData = {
     activities: WeeklyTitleActivity[];
     completions?: Array<{ vehicle_id: string; dealership_location_id: string | null }>;
   };
+  titleDeadlines?: WeeklyTitleDeadline[];
   timesheet: {
     days: WeeklyDay[];
     entries: WeeklyTimeEntryItem[];
@@ -140,6 +173,7 @@ export type WeeklyReportData = {
     count: number;
     invalid_count: number;
   };
+  earnings: WeeklyEarningsData;
   validation: {
     ready: boolean;
     errors: string[];
@@ -248,6 +282,12 @@ function fingerprintData(input: Omit<WeeklyReportData, "fingerprint" | "validati
         activity.current_status,
       ]),
     },
+    titleDeadlines: (input.titleDeadlines ?? []).map((deadline) => [
+      deadline.transfer_id,
+      deadline.target_completion_date,
+      deadline.priority,
+      deadline.title_status,
+    ]),
     timesheet: input.timesheet.entries.map((entry) => [
       entry.id,
       entry.clock_in,
@@ -287,10 +327,12 @@ export async function buildWeeklyReport(params: {
   userId: string;
   weekStart: string;
   locationScope?: LocationScope;
+  bmvLocationId?: string | null;
 }): Promise<WeeklyReportData> {
   const { userId } = params;
   const weekStart = params.weekStart;
   const locationScope = params.locationScope ?? ({ mode: "all" } as LocationScope);
+  const bmvLocationId = params.bmvLocationId && isUuid(params.bmvLocationId) ? params.bmvLocationId : null;
   if (!isUuid(userId)) throw new ApiError(400, "Select a valid employee.");
   if (!validDateString(weekStart) || !isMonday(weekStart)) {
     throw new ApiError(400, "Selected week must start on a Monday (YYYY-MM-DD).");
@@ -306,6 +348,11 @@ export async function buildWeeklyReport(params: {
     titleBaseParams.length + 1,
   );
   titleBaseParams.push(...titleScope.params);
+  let titleBmvClause = "";
+  if (bmvLocationId) {
+    titleBaseParams.push(bmvLocationId);
+    titleBmvClause = `AND t.bmv_location_id = $${titleBaseParams.length}::uuid`;
+  }
   const completionBaseParams: unknown[] = [weekStart, weekEnd];
   const completionScope = locationScopeClause(
     "COALESCE(tc.dealership_location_id, v.dealership_location_id)",
@@ -324,7 +371,15 @@ export async function buildWeeklyReport(params: {
   );
   expenseBaseParams.push(...expenseScope.params);
 
-  const [titleRows, completionRows, entryRows, expenseRows] = await Promise.all([
+  const deadlineBaseParams: unknown[] = [userId, weekStart, weekEnd];
+  const deadlineScope = locationScopeClause(
+    "COALESCE(ct.dealership_location_id, v.dealership_location_id)",
+    locationScope,
+    4,
+  );
+  deadlineBaseParams.push(...deadlineScope.params);
+
+  const [titleRows, completionRows, entryRows, deadlineRows, expenseRows] = await Promise.all([
     query<{
       id: string;
       vehicle_id: string;
@@ -339,6 +394,13 @@ export async function buildWeeklyReport(params: {
       current_status: string;
       dealership_location_id: string | null;
       dealership_location: string | null;
+      bmv_location_id: string | null;
+      bmv_location_name: string | null;
+      bmv_location_city: string | null;
+      bmv_location_state: string | null;
+      bmv_location_street_address: string | null;
+      bmv_location_zip: string | null;
+      bmv_location_phone: string | null;
     }>(
       `SELECT t.id, t.vehicle_id, v.vin,
               concat_ws(' ', v.year, v.make, v.model) AS vehicle_label,
@@ -348,12 +410,19 @@ export async function buildWeeklyReport(params: {
                 d.name,
                 NULLIF(trim(concat_ws(' ', c.first_name, c.last_name)), ''),
                 t.party_name,
-                b.name
+                COALESCE(t.bmv_location_name_snapshot, b.name)
               ) AS party_name,
               t.party_type,
               tr.title_status AS current_status,
               COALESCE(t.dealership_location_id, v.dealership_location_id) AS dealership_location_id,
-              COALESCE(vl.name, v.dealership_location) AS dealership_location
+              COALESCE(vl.name, v.dealership_location) AS dealership_location,
+              t.bmv_location_id,
+              COALESCE(t.bmv_location_name_snapshot, b.name) AS bmv_location_name,
+              COALESCE(t.bmv_location_city_snapshot, b.city) AS bmv_location_city,
+              COALESCE(t.bmv_location_state_snapshot, b.state) AS bmv_location_state,
+              COALESCE(t.bmv_location_street_address_snapshot, b.street_address) AS bmv_location_street_address,
+              COALESCE(t.bmv_location_zip_snapshot, b.zip) AS bmv_location_zip,
+              COALESCE(t.bmv_location_phone_snapshot, b.phone) AS bmv_location_phone
          FROM title_transactions t
          JOIN vehicles v ON v.id = t.vehicle_id
          JOIN title_records tr ON tr.vehicle_id = t.vehicle_id
@@ -363,7 +432,7 @@ export async function buildWeeklyReport(params: {
          LEFT JOIN locations vl ON vl.id = COALESCE(t.dealership_location_id, v.dealership_location_id)
         WHERE t.transaction_date BETWEEN $1::date AND $2::date
           AND t.deleted_at IS NULL AND v.deleted_at IS NULL AND tr.deleted_at IS NULL
-          AND ${titleScope.sql}
+          AND ${titleScope.sql} ${titleBmvClause}
         ORDER BY t.transaction_date ASC, t.created_at ASC, t.id ASC`,
       titleBaseParams,
     ),
@@ -399,6 +468,60 @@ export async function buildWeeklyReport(params: {
           AND ${entryScope.sql}
         ORDER BY e.clock_in ASC, e.created_at ASC, e.id ASC`,
       entryBaseParams,
+    ),
+    query<{
+      transfer_id: string;
+      customer_name: string | null;
+      vehicle_id: string;
+      vehicle_label: string;
+      vin: string;
+      deal_number: string | null;
+      purchase_state: string | null;
+      tag_expiration_date: string | null;
+      tag_expiration_type: string | null;
+      latest_safe_completion_date: string | null;
+      target_completion_date: string | null;
+      payment_window_conflict: boolean;
+      missing_tag_expiration: boolean;
+      payment_status: string;
+      amount_due: number;
+      amount_received: number;
+      customer_documents_missing: string | null;
+      title_status: string;
+      has_completion_record: boolean;
+      dealership_location_id: string | null;
+      dealership_location: string | null;
+    }>(
+      `SELECT ct.id AS transfer_id,
+              COALESCE(NULLIF(btrim(concat_ws(' ', c.first_name, c.last_name)), ''), ct.customer_name) AS customer_name,
+              ct.vehicle_id, v.vin, concat_ws(' ', v.year, v.make, v.model) AS vehicle_label,
+              COALESCE(ct.deal_number, v.deal_number) AS deal_number,
+              ct.purchase_state, ct.tag_expiration_date, ct.tag_expiration_type,
+              ct.latest_safe_completion_date, ct.target_completion_date,
+              ct.payment_window_conflict, ct.missing_tag_expiration,
+              ct.payment_status, ct.amount_due::float AS amount_due, ct.amount_received::float AS amount_received,
+              ct.customer_documents_missing, ct.status AS title_status,
+              EXISTS (SELECT 1 FROM title_completion_records tc WHERE tc.transfer_id = ct.id) AS has_completion_record,
+              COALESCE(ct.dealership_location_id, v.dealership_location_id) AS dealership_location_id,
+              COALESCE(l.name, ct.dealership_location_name_snapshot, v.dealership_location) AS dealership_location
+         FROM customer_transfers ct
+         JOIN vehicles v ON v.id = ct.vehicle_id
+         LEFT JOIN customers c ON c.id = ct.customer_id
+         LEFT JOIN locations l ON l.id = COALESCE(ct.dealership_location_id, v.dealership_location_id)
+        WHERE ct.deleted_at IS NULL AND v.deleted_at IS NULL
+          AND (ct.deadline_initialized = true OR ct.purchase_state IS NOT NULL)
+          AND (
+            EXISTS (SELECT 1 FROM title_transactions t
+                     WHERE t.customer_transfer_id = ct.id AND t.created_by = $1
+                       AND t.transaction_date BETWEEN $2::date AND $3::date AND t.deleted_at IS NULL)
+            OR (ct.created_by = $1 AND (ct.created_at AT TIME ZONE '${tz}')::date BETWEEN $2::date AND $3::date)
+            OR EXISTS (SELECT 1 FROM title_completion_records tc2
+                        WHERE tc2.transfer_id = ct.id AND tc2.created_by = $1
+                          AND tc2.actual_completion_date BETWEEN $2::date AND $3::date)
+          )
+          AND ${deadlineScope.sql}
+        ORDER BY ct.target_completion_date ASC NULLS FIRST, ct.created_at ASC`,
+      deadlineBaseParams,
     ),
     query<{
       id: string;
@@ -456,6 +579,13 @@ export async function buildWeeklyReport(params: {
     current_status_label: TITLE_STATUSES.label(row.current_status),
     dealership_location_id: row.dealership_location_id,
     dealership_location: row.dealership_location,
+    bmv_location_id: row.bmv_location_id,
+    bmv_location_name: row.bmv_location_name,
+    bmv_location_city: row.bmv_location_city,
+    bmv_location_state: row.bmv_location_state,
+    bmv_location_street_address: row.bmv_location_street_address,
+    bmv_location_zip: row.bmv_location_zip,
+    bmv_location_phone: row.bmv_location_phone,
   }));
   const completions = completionRows.map((row) => ({
     vehicle_id: row.vehicle_id,
@@ -606,6 +736,54 @@ export async function buildWeeklyReport(params: {
   });
   const totalExpenses = round2(expenseItems.reduce((sum, item) => sum + item.amount, 0));
 
+  const deadlineSettingsRows = await query<{
+    due_soon_days: number;
+    urgent_days: number;
+  }>("SELECT due_soon_days, urgent_days FROM title_deadline_settings WHERE id = 1 LIMIT 1");
+  const deadlineSettings = {
+    due_soon_days: Number(deadlineSettingsRows[0]?.due_soon_days ?? 7),
+    urgent_days: Number(deadlineSettingsRows[0]?.urgent_days ?? 3),
+  };
+  const deadlineToday = businessDateIso();
+  const titleDeadlines: WeeklyTitleDeadline[] = deadlineRows.map((row) => {
+    const result = buildDeadlinePriority({
+      status: row.title_status,
+      hasCompletionRecord: Boolean(row.has_completion_record),
+      tagExpirationDate: row.tag_expiration_date,
+      latestSafeCompletionDate: row.latest_safe_completion_date,
+      targetCompletionDate: row.target_completion_date,
+      paymentWindowConflict: Boolean(row.payment_window_conflict),
+      missingTagExpiration: Boolean(row.missing_tag_expiration),
+      paymentStatus: row.payment_status,
+      amountDue: row.amount_due,
+      amountReceived: row.amount_received,
+      customerDocumentsMissing: row.customer_documents_missing,
+      settings: deadlineSettings,
+      today: deadlineToday,
+    });
+    return {
+      transfer_id: row.transfer_id,
+      customer_name: row.customer_name,
+      vehicle_id: row.vehicle_id,
+      vehicle_label: row.vehicle_label,
+      vin: row.vin,
+      deal_number: row.deal_number,
+      purchase_state: row.purchase_state,
+      tag_expiration_date: row.tag_expiration_date,
+      tag_expiration_type: row.tag_expiration_type,
+      target_completion_date: row.target_completion_date,
+      days_remaining: result.dateComputation.daysRemaining,
+      priority: result.priority,
+      priority_label: result.priorityLabel,
+      payment_status: result.paymentStatus,
+      payment_status_label: result.paymentStatusLabel,
+      title_status: row.title_status,
+      title_status_label: TRANSFER_STATUSES.label(row.title_status),
+      dealership_location_id: row.dealership_location_id,
+      dealership_location: row.dealership_location,
+    };
+  });
+
   const errors: string[] = [];
   const warnings: string[] = [];
   if (incompleteCount > 0) {
@@ -631,6 +809,13 @@ export async function buildWeeklyReport(params: {
     warnings.push("No title activity was recorded for this week.");
   }
 
+  const earnings = await computeWeeklyEarnings({
+    userId,
+    weekStart,
+    locationScope,
+  });
+  for (const warning of earnings.warnings) warnings.push(warning);
+
   const baseData: Omit<WeeklyReportData, "fingerprint" | "validation"> = {
     employee,
     week: { start: weekStart, end: weekEnd },
@@ -641,6 +826,7 @@ export async function buildWeeklyReport(params: {
       activities,
       completions,
     },
+    titleDeadlines,
     timesheet: {
       days,
       entries,
@@ -655,6 +841,7 @@ export async function buildWeeklyReport(params: {
       count: expenseItems.length,
       invalid_count: invalidExpenseCount,
     },
+    earnings,
   };
 
   return {
@@ -775,8 +962,12 @@ export function filterWeeklyRevisionForLocation(
   const expenses = (data.expenses.items ?? []).filter(
     (expense) => hasOwn(expense, "dealership_location_id") && locationScopeMatches(scope, expense.dealership_location_id ?? null),
   );
+  const titleDeadlines = (data.titleDeadlines ?? []).filter(
+    (deadline) =>
+      hasOwn(deadline, "dealership_location_id") && locationScopeMatches(scope, deadline.dealership_location_id ?? null),
+  );
 
-  if (activities.length + completions.length + entries.length + expenses.length === 0) return null;
+  if (activities.length + completions.length + entries.length + expenses.length + titleDeadlines.length === 0) return null;
 
   const days: WeeklyDay[] = weekDays(data.week.start).map((day) => {
     const dayEntries = entries.filter((entry) => entry.work_date === day.date);
@@ -806,6 +997,7 @@ export function filterWeeklyRevisionForLocation(
       activities,
       completions,
     },
+    titleDeadlines,
     timesheet: {
       days,
       entries,
@@ -832,17 +1024,56 @@ export function filterWeeklyRevisionForLocation(
   };
 }
 
+/**
+ * Returns a BMV-office view of a stored weekly snapshot. Only title activities
+ * linked to the selected office are kept; hours, expenses, earnings and
+ * completed-title counts stay unchanged. Older snapshots without BMV office
+ * metadata remain available under All BMV offices.
+ */
+export function filterWeeklyRevisionForBmvLocation(
+  revision: WeeklyRevision,
+  bmvLocationId: string | null | undefined,
+): WeeklyRevision | null {
+  if (!bmvLocationId || !isUuid(bmvLocationId)) return revision;
+  const data = revision.snapshot.data;
+  const activities = (data.titles.activities ?? []).filter(
+    (activity) =>
+      Object.prototype.hasOwnProperty.call(activity, "bmv_location_id") &&
+      activity.bmv_location_id === bmvLocationId,
+  );
+  if (activities.length === 0) return null;
+  const counts = countActivitiesForList(activities, data.titles.processed ?? 0);
+  return {
+    ...revision,
+    snapshot: {
+      ...revision.snapshot,
+      data: {
+        ...data,
+        titles: {
+          ...data.titles,
+          counts,
+          activities,
+        },
+      },
+    },
+  };
+}
+
 export async function listSubmittedRevisions(params: {
   viewerId: string;
   canViewAll: boolean;
   userId?: string;
   locationScope?: LocationScope;
+  bmvLocationId?: string | null;
 }): Promise<WeeklyRevision[]> {
   const scope = params.locationScope ?? ({ mode: "all" } as LocationScope);
+  const bmvLocationId = params.bmvLocationId && isUuid(params.bmvLocationId) ? params.bmvLocationId : null;
   const applyScope = (rows: RawRevision[]) =>
     rows
       .map(normalizeRevision)
       .map((revision) => filterWeeklyRevisionForLocation(revision, scope))
+      .filter((revision): revision is WeeklyRevision => revision !== null)
+      .map((revision) => filterWeeklyRevisionForBmvLocation(revision, bmvLocationId))
       .filter((revision): revision is WeeklyRevision => revision !== null);
   if (params.canViewAll) {
     if (params.userId && isUuid(params.userId)) {
@@ -986,7 +1217,52 @@ export async function submitWeeklyReport(params: {
       [reportId, status, version],
     );
 
-    return { revision: normalizeRevision(revisionInsert.rows[0]), updated };
+    const revision = normalizeRevision(revisionInsert.rows[0]);
+    const earnings = data.earnings;
+    await client.query(
+      `INSERT INTO weekly_earnings_snapshots
+         (user_id, week_start, week_end, revision_id, hourly_wage, pay_per_title,
+          total_hours, hourly_earnings, completed_titles, title_earnings, total_expected,
+          payments_received, remaining_unpaid, payment_status, rates_used, calculation_details)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::jsonb,$16::jsonb)
+       ON CONFLICT (revision_id) DO NOTHING`,
+      [
+        userId,
+        data.week.start,
+        data.week.end,
+        revision.id,
+        earnings.hourly_wage,
+        earnings.pay_per_title,
+        earnings.total_hours,
+        earnings.hourly_earnings,
+        earnings.completed_titles,
+        earnings.title_earnings,
+        earnings.total_expected,
+        earnings.payments_received,
+        earnings.remaining_unpaid,
+        earnings.payment_status,
+        JSON.stringify(earnings.rates_used),
+        JSON.stringify({
+          has_multiple_rates: earnings.has_multiple_rates,
+          warnings: earnings.warnings,
+          rates_used: earnings.rates_used,
+          titles: earnings.titles,
+          excluded_titles: earnings.excluded_titles,
+          hourly_entries: earnings.hourly_entries,
+          payments: earnings.payments,
+        }),
+      ],
+    );
+    const resolvedFlags = await resolveReviewFlagsForWeek(client, {
+      userId,
+      weekStart,
+      actorId: actor.id,
+      note: updated
+        ? `Resolved by corrected/resubmitted weekly report version ${version}.`
+        : `Resolved by submitted weekly report version ${version}.`,
+    });
+
+    return { revision, updated, resolvedFlags };
   });
 
   await recordAuditEvent({
@@ -1003,6 +1279,10 @@ export async function submitWeeklyReport(params: {
       hoursWorked: result.revision.hours_worked,
       totalExpenses: result.revision.total_expenses,
       correctionReason: result.revision.correction_reason,
+      earningsExpected: data.earnings.total_expected,
+      earningsReceived: data.earnings.payments_received,
+      earningsStatus: data.earnings.payment_status,
+      reviewFlagsResolved: result.resolvedFlags,
     },
   });
 

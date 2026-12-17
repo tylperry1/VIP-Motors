@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Badge } from "@/components/Badge";
+import { DeadlinePriorityBadge } from "@/components/DeadlinePriorityBadge";
 import { BulkActionBar, BulkSelectCell, BulkSelectCheckbox, BulkSelectHeader, BulkSelectionProvider } from "@/components/BulkSelection";
 import { PlusIcon, SearchIcon } from "@/components/Icons";
 import { RecordLocationFilter } from "@/components/RecordLocationFilter";
@@ -8,6 +9,7 @@ import { requirePageUser } from "@/lib/auth";
 import { canBulkArchive, canBulkPermanentDelete } from "@/lib/bulk-action-types";
 import { TRANSFER_STATUSES } from "@/lib/constants";
 import { formatDate } from "@/lib/format";
+import { formatDaysRemaining } from "@/lib/title-deadline-calc";
 import { resolveLocationFilter } from "@/lib/location-filter";
 import { listTransfers } from "@/lib/transfers";
 
@@ -51,9 +53,14 @@ export default async function TransfersPage({ searchParams }: { searchParams: Se
             Track titles that need to be switched or transferred to customers. Showing {location.label}.
           </p>
         </div>
-        <Link href="/transfers/new" className="btn-primary w-full self-start sm:w-auto">
-          <PlusIcon className="h-4 w-4" /> New Transfer
-        </Link>
+        <div className="flex w-full flex-col gap-2 min-[420px]:flex-row sm:w-auto">
+          <Link href="/transfers/new" className="btn-primary w-full sm:w-auto">
+            <PlusIcon className="h-4 w-4" /> New Transfer
+          </Link>
+          <Link href="/title-deadlines" className="btn-secondary w-full sm:w-auto">
+            Customer Title Deadlines
+          </Link>
+        </div>
       </div>
 
       <form method="get" className="card mt-5 grid grid-cols-1 gap-3 p-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -143,6 +150,15 @@ export default async function TransfersPage({ searchParams }: { searchParams: Se
                 </div>
                 <Badge tone={TRANSFER_STATUSES.tone(transfer.status)}>{TRANSFER_STATUSES.label(transfer.status)}</Badge>
               </div>
+              {transfer.deadline ? (
+                <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-2">
+                  <DeadlinePriorityBadge priority={transfer.deadline.priority} size="sm" />
+                  <span className="text-xs font-medium text-slate-600">
+                    Target {transfer.deadline.target_completion_date ? formatDate(transfer.deadline.target_completion_date) : "Missing Tag Expiration"}
+                    {" · "}{formatDaysRemaining(transfer.deadline.daysRemaining)}
+                  </span>
+                </div>
+              ) : null}
               <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
                 <Link href={`/vehicles/${transfer.vehicle_id}`} className="text-sm font-semibold text-slate-900 hover:text-brand-700">
                   {transfer.vehicle_label}
@@ -195,13 +211,14 @@ export default async function TransfersPage({ searchParams }: { searchParams: Se
                 <th className="px-4 py-3 font-semibold">Requested</th>
                 <th className="px-4 py-3 font-semibold">Submitted</th>
                 <th className="px-4 py-3 font-semibold">Completed</th>
+                <th className="px-4 py-3 font-semibold">Title deadline</th>
                 <th className="px-4 py-3 font-semibold">Status</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {transfers.length === 0 ? (
                 <tr>
-                  <td colSpan={canArchive ? 9 : 8} className="px-4 py-10 text-center text-slate-500">
+                  <td colSpan={canArchive ? 10 : 9} className="px-4 py-10 text-center text-slate-500">
                     No customer title transfers match these filters.
                   </td>
                 </tr>
@@ -232,6 +249,21 @@ export default async function TransfersPage({ searchParams }: { searchParams: Se
                     <td className="px-4 py-3 text-slate-600">{formatDate(transfer.date_requested)}</td>
                     <td className="px-4 py-3 text-slate-600">{formatDate(transfer.date_submitted)}</td>
                     <td className="px-4 py-3 text-slate-600">{formatDate(transfer.date_completed)}</td>
+                    <td className="px-4 py-3">
+                      {transfer.deadline ? (
+                        <div className="space-y-1">
+                          <DeadlinePriorityBadge priority={transfer.deadline.priority} size="sm" />
+                          <p className="text-xs text-slate-600">
+                            {transfer.deadline.target_completion_date
+                              ? formatDate(transfer.deadline.target_completion_date)
+                              : "Missing Tag Expiration"}
+                          </p>
+                          <p className="text-[11px] text-slate-500">{formatDaysRemaining(transfer.deadline.daysRemaining)}</p>
+                        </div>
+                      ) : (
+                        <span className="text-xs text-slate-400">Add deadline details</span>
+                      )}
+                    </td>
                     <td className="px-4 py-3">
                       <Badge tone={TRANSFER_STATUSES.tone(transfer.status)}>{TRANSFER_STATUSES.label(transfer.status)}</Badge>
                     </td>

@@ -1,6 +1,7 @@
 import type { PoolClient } from "pg";
 import { ApiError } from "./api";
 import {
+  isBmvTitleTransactionType,
   PARTY_TYPES,
   STATE_CODES,
   TITLE_HOLDERS,
@@ -59,6 +60,10 @@ export type TitleTransaction = {
   bmv_location_name: string | null;
   bmv_location_city: string | null;
   bmv_location_state: string | null;
+  bmv_location_street_address: string | null;
+  bmv_location_zip: string | null;
+  bmv_location_phone: string | null;
+  submission_date: string | null;
   given_by: string | null;
   received_by: string | null;
   received_from: string | null;
@@ -150,9 +155,11 @@ export function validateTitleRecordInput(body: Record<string, unknown>): {
 export async function updateTitleRecord(
   vehicleId: string,
   values: ReturnType<typeof validateTitleRecordInput>["values"],
+  actorId?: string | null,
 ): Promise<TitleRecord> {
   if (!isUuid(vehicleId)) throw new ApiError(404, "Vehicle not found.");
   return withTransaction(async (client) => {
+    await client.query("SELECT set_config('app.actor_id', $1, true)", [actorId ?? ""]);
     const vehicle = await client.query<{ id: string; dealership_location: string }>(
       "SELECT id, dealership_location FROM vehicles WHERE id = $1 LIMIT 1",
       [vehicleId],
@@ -233,9 +240,12 @@ export async function listTitleTransactions(
     `SELECT t.*,
             d.name AS dealer_name,
             NULLIF(trim(concat_ws(' ', c.first_name, c.last_name)), '') AS customer_name,
-            b.name AS bmv_location_name,
-            b.city AS bmv_location_city,
-            b.state AS bmv_location_state,
+            COALESCE(t.bmv_location_name_snapshot, b.name) AS bmv_location_name,
+            COALESCE(t.bmv_location_city_snapshot, b.city) AS bmv_location_city,
+            COALESCE(t.bmv_location_state_snapshot, b.state) AS bmv_location_state,
+            COALESCE(t.bmv_location_street_address_snapshot, b.street_address) AS bmv_location_street_address,
+            COALESCE(t.bmv_location_zip_snapshot, b.zip) AS bmv_location_zip,
+            COALESCE(t.bmv_location_phone_snapshot, b.phone) AS bmv_location_phone,
             u.name AS created_by_name,
             COALESCE((
               SELECT json_agg(json_build_object(
@@ -301,6 +311,7 @@ type TransactionInput = {
   submission_reference: string | null;
   destination_state: string | null;
   receipt_date: string | null;
+  submission_date: string | null;
   return_date: string | null;
   notes: string | null;
 };
@@ -346,8 +357,8 @@ function validateTransactionInput(body: Record<string, unknown>): {
 
   const bmv_location_id = optionalText(body.bmv_location_id);
   if (bmv_location_id && !isUuid(bmv_location_id)) errors.bmv_location_id = "Select a valid BMV location.";
-  if ((transaction_type === "bmv_submission" || transaction_type === "bmv_return") && !bmv_location_id) {
-    errors.bmv_location_id = "Select a BMV location.";
+  if (isBmvTitleTransactionType(transaction_type) && !bmv_location_id) {
+    errors.bmv_location_id = "Select a BMV location for this BMV-related activity.";
   }
 
   const rawDealer = body.dealer && typeof body.dealer === "object" ? (body.dealer as Record<string, unknown>) : null;
@@ -377,6 +388,7 @@ function validateTransactionInput(body: Record<string, unknown>): {
     if (!STATE_CODES.includes(destination_state)) errors.destination_state = "Select a valid destination state.";
   }
   const receipt_date = optionalDate(body.receipt_date, "receipt_date", errors);
+  const submission_date = optionalDate(body.submission_date, "submission_date", errors);
   const return_date = optionalDate(body.return_date, "return_date", errors);
   const notes = limit(body.notes, "notes", "Notes", 5000);
 
@@ -402,6 +414,7 @@ function validateTransactionInput(body: Record<string, unknown>): {
       submission_reference,
       destination_state,
       receipt_date,
+      submission_date,
       return_date,
       notes,
     },
@@ -475,10 +488,28 @@ export async function createTitleTransaction(
       customerName = found.rows[0].name;
     }
 
-    let bmvLocation: { id: string; name: string } | null = null;
+    let bmvLocation: {
+      id: string;
+      name: string;
+      active: boolean;
+      state: string | null;
+      street_address: string | null;
+      city: string | null;
+      zip: string | null;
+      phone: string | null;
+    } | null = null;
     if (values.bmv_location_id) {
-      const found = await client.query<{ id: string; name: string; active: boolean }>(
-        "SELECT id, name, active FROM bmv_locations WHERE id = $1 LIMIT 1",
+      const found = await client.query<{
+        id: string;
+        name: string;
+        active: boolean;
+        state: string | null;
+        street_address: string | null;
+        city: string | null;
+        zip: string | null;
+        phone: string | null;
+      }>(
+        "SELECT id, name, active, state, street_address, city, zip, phone FROM bmv_locations WHERE id = $1 LIMIT 1",
         [values.bmv_location_id],
       );
       const row = found.rows[0];
@@ -492,19 +523,24 @@ export async function createTitleTransaction(
           bmv_location_id: "Select an active BMV location.",
         });
       }
-      bmvLocation = { id: row.id, name: row.name };
+      bmvLocation = row;
     }
 
+    const isBmvActivity = isBmvTitleTransactionType(values.transaction_type);
     const partyType =
       values.party_type ??
       (dealer
         ? "dealer"
         : values.transaction_type === "customer_title_transfer"
           ? "customer"
-          : values.transaction_type === "bmv_submission" || values.transaction_type === "bmv_return"
+          : isBmvActivity
             ? "agency"
             : null);
-    const partyName = values.party_name ?? (dealer ? dealer.name : null) ?? customerName;
+    const partyName =
+      values.party_name ??
+      (dealer ? dealer.name : null) ??
+      customerName ??
+      (isBmvActivity && values.transaction_type !== "customer_title_transfer" ? bmvLocation?.name ?? null : null);
 
     let newHolder = values.new_holder;
     if (!newHolder) {
@@ -531,6 +567,13 @@ export async function createTitleTransaction(
     const previousLocationId =
       current.title_location_id ?? (await findLocationIdByName(client, current.title_location));
 
+    const effectiveSubmissionDate =
+      values.submission_date ??
+      (values.transaction_type === "bmv_submission" ? values.transaction_date : null);
+    const effectiveReturnDate =
+      values.return_date ??
+      (values.transaction_type === "bmv_return" ? values.transaction_date : null);
+
     const inserted = await client.query<{ id: string }>(
       `INSERT INTO title_transactions
          (vehicle_id, transaction_type, transaction_date, previous_holder, new_holder,
@@ -538,8 +581,10 @@ export async function createTitleTransaction(
           given_by, received_by, party_type, party_name, dealer_id, customer_id,
           tracking_number, receipt_date, return_date, notes,
           receipt_number, submission_reference, destination_state, received_from, created_by,
-          dealership_location_id)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)
+          dealership_location_id, submission_date,
+          bmv_location_name_snapshot, bmv_location_state_snapshot, bmv_location_street_address_snapshot,
+          bmv_location_city_snapshot, bmv_location_zip_snapshot, bmv_location_phone_snapshot)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33)
        RETURNING id`,
       [
         vehicleId,
@@ -560,7 +605,7 @@ export async function createTitleTransaction(
         customerId,
         values.tracking_number,
         values.receipt_date,
-        values.return_date,
+        effectiveReturnDate,
         values.notes,
         values.receipt_number,
         values.submission_reference,
@@ -568,6 +613,13 @@ export async function createTitleTransaction(
         values.received_from,
         userId,
         current.dealership_location_id,
+        effectiveSubmissionDate,
+        bmvLocation?.name ?? null,
+        bmvLocation?.state ?? null,
+        bmvLocation?.street_address ?? null,
+        bmvLocation?.city ?? null,
+        bmvLocation?.zip ?? null,
+        bmvLocation?.phone ?? null,
       ],
     );
 
@@ -605,9 +657,12 @@ export async function createTitleTransaction(
     const created = await client.query<TitleTransaction>(
       `SELECT t.*, d.name AS dealer_name,
               NULLIF(trim(concat_ws(' ', c.first_name, c.last_name)), '') AS customer_name,
-              b.name AS bmv_location_name,
-              b.city AS bmv_location_city,
-              b.state AS bmv_location_state,
+              COALESCE(t.bmv_location_name_snapshot, b.name) AS bmv_location_name,
+              COALESCE(t.bmv_location_city_snapshot, b.city) AS bmv_location_city,
+              COALESCE(t.bmv_location_state_snapshot, b.state) AS bmv_location_state,
+              COALESCE(t.bmv_location_street_address_snapshot, b.street_address) AS bmv_location_street_address,
+              COALESCE(t.bmv_location_zip_snapshot, b.zip) AS bmv_location_zip,
+              COALESCE(t.bmv_location_phone_snapshot, b.phone) AS bmv_location_phone,
               u.name AS created_by_name, '[]'::json AS attachments
          FROM title_transactions t
          LEFT JOIN dealers d ON d.id = t.dealer_id
@@ -731,7 +786,12 @@ export type TitleRecordListItem = {
 };
 
 export async function listTitleRecords(
-  filters: { search?: string; titleStatus?: string; locationScope?: LocationScope } = {},
+  filters: {
+    search?: string;
+    titleStatus?: string;
+    locationScope?: LocationScope;
+    bmvLocationId?: string;
+  } = {},
 ): Promise<TitleRecordListItem[]> {
   const term = (filters.search ?? "").trim().slice(0, 100);
   const titleStatus =
@@ -742,6 +802,16 @@ export async function listTitleRecords(
     const scope = locationScopeClause("v.dealership_location_id", filters.locationScope, params.length + 1);
     params.push(...scope.params);
     scopeClause = `AND ${scope.sql}`;
+  }
+  let bmvClause = "";
+  if (filters.bmvLocationId && isUuid(filters.bmvLocationId)) {
+    params.push(filters.bmvLocationId);
+    bmvClause = `AND EXISTS (
+      SELECT 1 FROM title_transactions btx
+       WHERE btx.vehicle_id = v.id
+         AND btx.deleted_at IS NULL
+         AND btx.bmv_location_id = $${params.length}::uuid
+    )`;
   }
   return query<TitleRecordListItem>(
     `SELECT tr.id, tr.vehicle_id, v.vin, v.year, v.make, v.model,
@@ -766,6 +836,7 @@ export async function listTitleRecords(
           OR COALESCE(c.first_name || ' ' || c.last_name, '') ILIKE $1)
         AND ($2 = '' OR tr.title_status = $2)
         ${scopeClause}
+        ${bmvClause}
       ORDER BY v.created_at DESC
       LIMIT 300`,
     params,

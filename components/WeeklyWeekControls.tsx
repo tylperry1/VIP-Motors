@@ -15,6 +15,7 @@ export function WeeklyWeekControls({
   users,
   targetUserId,
   locationTokens = [],
+  bmvLocationId = "",
 }: {
   weekStart: string;
   weekEnd: string;
@@ -24,6 +25,7 @@ export function WeeklyWeekControls({
   users: { id: string; name: string }[];
   targetUserId: string;
   locationTokens?: string[];
+  bmvLocationId?: string;
 }) {
   const router = useRouter();
 
@@ -32,6 +34,7 @@ export function WeeklyWeekControls({
     query.set("week", week);
     if (canSupervise && userId) query.set("userId", userId);
     for (const token of locationTokens) query.append("locations", token);
+    if (bmvLocationId) query.set("bmvLocationId", bmvLocationId);
     return `/weekly-summary?${query.toString()}`;
   }
 

@@ -2,27 +2,39 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Badge } from "@/components/Badge";
 import { BmvAddStateButton } from "@/components/BmvAddStateButton";
+import { BmvLocationFilter } from "@/components/BmvLocationFilter";
 import { BmvWorkflowSummaryList } from "@/components/BmvWorkflowSummaryList";
 import { PlusIcon } from "@/components/Icons";
 import { requirePageUser } from "@/lib/auth";
 import { getBmvDashboardData } from "@/lib/bmv-documents";
+import { listBmvLocations } from "@/lib/bmv-locations";
 import { BMV_WORKFLOW_STATUSES } from "@/lib/constants";
 import { formatDateTime } from "@/lib/format";
 import { resolveLocationFilter } from "@/lib/location-filter";
 import { isAdminRole } from "@/lib/roles";
+import { isUuid } from "@/lib/validation";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "BMV Document Center" };
 
-type SearchParams = Promise<{ state?: string; locations?: string | string[] }>;
+type SearchParams = Promise<{ state?: string; bmvLocationId?: string; locations?: string | string[] }>;
 
 export default async function BmvDocumentsOverviewPage({ searchParams }: { searchParams: SearchParams }) {
   const user = await requirePageUser();
   const params = await searchParams;
-  const location = await resolveLocationFilter(params.locations);
-  const data = await getBmvDashboardData(location.scope, params.state);
+  const [location, bmvLocations] = await Promise.all([
+    resolveLocationFilter(params.locations),
+    listBmvLocations({ includeInactive: true }),
+  ]);
+  const bmvLocationId = params.bmvLocationId && isUuid(params.bmvLocationId) ? params.bmvLocationId : "";
+  const selectedBmvOffice = bmvLocations.find((office) => office.id === bmvLocationId) ?? null;
+  const data = await getBmvDashboardData(location.scope, params.state, bmvLocationId);
   const isAdmin = isAdminRole(user.role);
   const selectedState = data.states.find((state) => state.code === data.selected_state) ?? null;
+  const bmvQuery = bmvLocationId ? `&bmvLocationId=${encodeURIComponent(bmvLocationId)}` : "";
+  function stateHref(code: string) {
+    return `/bmv-documents?state=${code}${bmvQuery}`;
+  }
 
   const cards = [
     {
@@ -69,6 +81,7 @@ export default async function BmvDocumentsOverviewPage({ searchParams }: { searc
           <h1 className="text-2xl font-bold tracking-tight text-slate-900">BMV Document Center</h1>
           <p className="mt-1 text-sm text-slate-500">
             Workflow checklists, document uploads, submission tracking and reusable BMV forms · {location.label}
+            {selectedBmvOffice ? ` · BMV office: ${selectedBmvOffice.name}` : ""}
           </p>
         </div>
         <div className="grid w-full grid-cols-1 gap-2 min-[420px]:grid-cols-2 sm:flex sm:w-auto">
@@ -80,6 +93,29 @@ export default async function BmvDocumentsOverviewPage({ searchParams }: { searc
           </Link>
         </div>
       </div>
+
+      <form method="get" action="/bmv-documents" className="card mt-4 grid grid-cols-1 gap-3 p-4 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:items-end">
+        {params.state ? <input type="hidden" name="state" value={params.state} /> : null}
+        <div>
+          <label htmlFor="bmv-dashboard-bmv-office" className="label">
+            Filter by BMV office
+          </label>
+          <BmvLocationFilter
+            id="bmv-dashboard-bmv-office"
+            name="bmvLocationId"
+            defaultValue={bmvLocationId}
+            locations={bmvLocations}
+            placeholder="All BMV offices"
+            emptyLabel="All BMV offices"
+          />
+        </div>
+        <button type="submit" className="btn-primary w-full sm:w-auto">
+          Apply Filter
+        </button>
+        <Link href="/bmv-documents" className="btn-secondary w-full sm:w-auto">
+          Clear
+        </Link>
+      </form>
 
       <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
         {cards.map((card) => (
@@ -126,7 +162,7 @@ export default async function BmvDocumentsOverviewPage({ searchParams }: { searc
               return (
                 <Link
                   key={state.code}
-                  href={`/bmv-documents?state=${state.code}`}
+                  href={stateHref(state.code)}
                   aria-current={selected ? "true" : undefined}
                   className={`flex min-h-[72px] items-center justify-between gap-3 rounded-xl border px-4 py-3 transition-colors ${
                     selected

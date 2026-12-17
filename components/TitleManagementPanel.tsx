@@ -27,6 +27,7 @@ export function TitleManagementPanel({
   locations,
   bmvLocations,
   dealershipLocation,
+  latestBmvLocation = null,
 }: {
   vehicleId: string;
   record: TitleRecord;
@@ -34,6 +35,7 @@ export function TitleManagementPanel({
   locations: LocationOption[];
   bmvLocations: BmvLocation[];
   dealershipLocation: string;
+  latestBmvLocation?: { label: string; address?: string | null; phone?: string | null } | null;
 }) {
   const [activityOpen, setActivityOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
@@ -54,6 +56,21 @@ export function TitleManagementPanel({
         <InfoItem label="Date title sent">{formatDate(record.date_sent)}</InfoItem>
         <InfoItem label="Date title returned">{formatDate(record.date_returned)}</InfoItem>
         <InfoItem label="Tracking number">{record.tracking_number || "—"}</InfoItem>
+        <InfoItem label="Latest BMV office">
+          {latestBmvLocation ? (
+            <>
+              <span className="block">{latestBmvLocation.label}</span>
+              {latestBmvLocation.address ? (
+                <span className="block text-xs font-normal text-slate-500">{latestBmvLocation.address}</span>
+              ) : null}
+              {latestBmvLocation.phone ? (
+                <span className="block text-xs font-normal text-slate-500">{latestBmvLocation.phone}</span>
+              ) : null}
+            </>
+          ) : (
+            "—"
+          )}
+        </InfoItem>
         <div className="sm:col-span-2 lg:col-span-3">
           <dt className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Notes</dt>
           <dd className="mt-0.5 whitespace-pre-wrap text-sm text-slate-800">{record.notes || "—"}</dd>
@@ -72,7 +89,8 @@ export function TitleManagementPanel({
           Edit title details
         </button>
         <p className="text-xs text-slate-500">
-          Vehicle location and title location are independent. Each activity updates the title only when it moves it.
+          Dealership, vehicle, title and BMV locations are independent. Each activity updates the title only when it
+          moves it, and keeps the selected BMV office on that activity record.
         </p>
       </div>
 

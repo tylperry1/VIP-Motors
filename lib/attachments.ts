@@ -10,6 +10,7 @@ import {
 } from "./constants";
 import { logCustomerActivity } from "./customer-activity";
 import { query } from "./db";
+import { canSupervise } from "./roles";
 import {
   attachmentPrefix,
   displayFilename,
@@ -178,7 +179,14 @@ async function entityExists(entityType: AttachmentEntityType, entityId: string):
     );
     return Boolean(rows[0]);
   }
-  const table: Record<Exclude<AttachmentEntityType, "expense">, string> = {
+  if (entityType === "payment") {
+    const rows = await query<{ id: string }>(
+      "SELECT id FROM employee_payments WHERE id = $1 LIMIT 1",
+      [entityId],
+    );
+    return Boolean(rows[0]);
+  }
+  const table: Record<Exclude<AttachmentEntityType, "expense" | "payment">, string> = {
     vehicle: "vehicles",
     title_record: "title_records",
     title_transaction: "title_transactions",
@@ -200,6 +208,7 @@ export type NewAttachmentInput = {
   data: Buffer;
   size: number;
   userId: string;
+  actorRole: string;
 };
 
 export async function createAttachment(input: NewAttachmentInput): Promise<Attachment> {
@@ -207,6 +216,9 @@ export async function createAttachment(input: NewAttachmentInput): Promise<Attac
   const entityType = input.entityType;
   if (entityType === "bmv_requirement" || entityType === "bmv_library_form") {
     throw new ApiError(400, "BMV documents must be uploaded from the BMV Document Center.");
+  }
+  if (entityType === "payment" && !canSupervise(input.actorRole)) {
+    throw new ApiError(403, "Only managers and administrators can upload payment proof.");
   }
   const entityId = typeof input.entityId === "string" ? input.entityId : "";
   if (!isUuid(entityId)) throw new ApiError(400, "Select a record before uploading.");
@@ -287,6 +299,9 @@ export async function deleteAttachment(id: string, actorId: string): Promise<voi
   if (!attachment) throw new ApiError(404, "Attachment not found.");
   if (attachment.entity_type === "bmv_requirement" || attachment.entity_type === "bmv_library_form") {
     throw new ApiError(400, "BMV documents must be managed from the BMV Document Center.");
+  }
+  if (attachment.entity_type === "payment") {
+    throw new ApiError(409, "Payment proof files cannot be deleted directly. Correct or void the payment record instead.");
   }
 
   if (attachment.entity_type === "expense") {

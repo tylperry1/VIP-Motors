@@ -23,6 +23,23 @@ export default async function AdministrationPage() {
 
       <div className="card mt-5 flex flex-wrap items-center justify-between gap-3 p-4">
         <div>
+          <h2 className="text-sm font-semibold text-slate-900">Earnings &amp; Pay Settings</h2>
+          <p className="text-xs text-slate-500">
+            Configure effective-dated hourly and per-title compensation rates and review permanent rate history.
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Link href="/earnings/settings" className="btn-secondary">
+            Pay Rate Settings
+          </Link>
+          <Link href="/earnings/history" className="btn-secondary">
+            Compensation History
+          </Link>
+        </div>
+      </div>
+
+      <div className="card mt-5 flex flex-wrap items-center justify-between gap-3 p-4">
+        <div>
           <h2 className="text-sm font-semibold text-slate-900">Recently Deleted</h2>
           <p className="text-xs text-slate-500">
             Restore archived vehicles, customers, titles, transfers, dealers, expenses, time entries and documents, or

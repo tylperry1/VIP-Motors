@@ -7,6 +7,7 @@ import { normalizeWeekStart } from "./weeks";
 import {
   buildWeeklyReport,
   canAccessRevision,
+  filterWeeklyRevisionForBmvLocation,
   filterWeeklyRevisionForLocation,
   getLatestRevision,
   getRevision,
@@ -25,6 +26,11 @@ export async function resolveExportSource(
 }> {
   const url = new URL(request.url);
   const location = await resolveLocationFilter(url.searchParams.getAll("locations"));
+  const requestedBmvLocationId = url.searchParams.get("bmvLocationId") ?? "";
+  if (requestedBmvLocationId && !isUuid(requestedBmvLocationId)) {
+    throw new ApiError(400, "Invalid BMV location filter.");
+  }
+  const bmvLocationId = requestedBmvLocationId || null;
   const revisionId = url.searchParams.get("revisionId") ?? "";
   if (revisionId) {
     if (!isUuid(revisionId)) throw new ApiError(400, "Invalid report reference.");
@@ -33,8 +39,11 @@ export async function resolveExportSource(
     if (!(await canAccessRevision(storedRevision, user))) {
       throw new ApiError(403, "You cannot access this weekly report.");
     }
-    const revision = filterWeeklyRevisionForLocation(storedRevision, location.scope);
-    if (!revision) throw new ApiError(404, "No report records match the selected location.");
+    let revision = filterWeeklyRevisionForLocation(storedRevision, location.scope);
+    if (revision && bmvLocationId) {
+      revision = filterWeeklyRevisionForBmvLocation(revision, bmvLocationId);
+    }
+    if (!revision) throw new ApiError(404, "No report records match the selected filters.");
     return {
       data: revision.snapshot.data,
       submission: {
@@ -58,10 +67,20 @@ export async function resolveExportSource(
   }
   if (!isUuid(userId)) throw new ApiError(400, "Select a valid employee.");
   const weekStart = normalizeWeekStart(url.searchParams.get("week"));
-  const data = await buildWeeklyReport({ userId, weekStart, locationScope: location.scope });
+  const data = await buildWeeklyReport({
+    userId,
+    weekStart,
+    locationScope: location.scope,
+    bmvLocationId,
+  });
   const latest = await getLatestRevision(userId, weekStart);
   let submission: WeeklySubmissionMeta | null = null;
-  if (latest && isAllLocationScope(location.scope) && latest.snapshot.data.fingerprint === data.fingerprint) {
+  if (
+    latest &&
+    isAllLocationScope(location.scope) &&
+    !bmvLocationId &&
+    latest.snapshot.data.fingerprint === data.fingerprint
+  ) {
     submission = {
       version: latest.version,
       status: latest.status,

@@ -24,7 +24,7 @@ export async function POST(request: Request) {
   return apiHandler(async () => {
     const user = await requireUser();
     const body = await readJson(request);
-    const result = validateTransferInput(body);
+    const result = validateTransferInput(body, { requireDeadlineFields: true });
     if (!result.ok) throw new ApiError(400, "Please correct the highlighted fields.", result.errors);
     const id = await createTransfer(result.values, user.id);
     return Response.json({ transfer: { id } }, { status: 201 });

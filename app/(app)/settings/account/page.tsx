@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { AlertIcon, UserIcon } from "@/components/Icons";
 import { requirePageUser } from "@/lib/auth";
+import { getCurrentCompensationRate } from "@/lib/earnings";
+import { formatDate, formatMoney } from "@/lib/format";
 import { roleLabel } from "@/lib/roles";
 
 export const dynamic = "force-dynamic";
@@ -9,6 +11,7 @@ export const metadata: Metadata = { title: "Account Settings" };
 
 export default async function AccountSettingsPage() {
   const user = await requirePageUser();
+  const currentRate = await getCurrentCompensationRate(user.id);
 
   return (
     <div className="mx-auto max-w-3xl">
@@ -33,6 +36,37 @@ export default async function AccountSettingsPage() {
             <dd className="mt-1 text-sm text-slate-800">{roleLabel(user.role)}</dd>
           </div>
         </dl>
+      </section>
+
+      <section className="card mt-5 p-5">
+        <h2 className="text-base font-semibold text-slate-900">Earnings &amp; Pay</h2>
+        <p className="mt-2 text-sm text-slate-600">
+          Review your expected earnings, completed titles, recorded payments and remaining unpaid balance. Your
+          compensation rates are configured by an administrator and keep their effective dates for historical weeks.
+        </p>
+        {currentRate ? (
+          <dl className="mt-4 grid grid-cols-1 gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3 sm:grid-cols-3">
+            <div>
+              <dt className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Hourly Wage</dt>
+              <dd className="mt-1 text-sm font-bold text-slate-900">{formatMoney(currentRate.hourly_wage)}/hr</dd>
+            </div>
+            <div>
+              <dt className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Pay Per Title</dt>
+              <dd className="mt-1 text-sm font-bold text-slate-900">{formatMoney(currentRate.pay_per_title)}/title</dd>
+            </div>
+            <div>
+              <dt className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Effective Since</dt>
+              <dd className="mt-1 text-sm font-bold text-slate-900">{formatDate(currentRate.effective_start_date)}</dd>
+            </div>
+          </dl>
+        ) : (
+          <p className="mt-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-600">
+            No compensation rate is currently effective for your account.
+          </p>
+        )}
+        <Link href="/earnings" className="btn-primary mt-4">
+          Open Earnings &amp; Pay
+        </Link>
       </section>
 
       <section className="card mt-5 p-5">

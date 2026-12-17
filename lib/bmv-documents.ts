@@ -161,6 +161,9 @@ export type BmvWorkflow = {
   bmv_location_name?: string | null;
   bmv_location_city?: string | null;
   bmv_location_state?: string | null;
+  bmv_location_street_address?: string | null;
+  bmv_location_zip?: string | null;
+  bmv_location_phone?: string | null;
   submission_date: string | null;
   receipt_number: string | null;
   tracking_number: string | null;
@@ -326,9 +329,12 @@ const WORKFLOW_SELECT = `
   SELECT w.*,
          s.name AS state_name,
          u.name AS assigned_user_name,
-         b.name AS bmv_location_name,
-         b.city AS bmv_location_city,
-         b.state AS bmv_location_state,
+         COALESCE(w.bmv_location_name_snapshot, b.name) AS bmv_location_name,
+         COALESCE(w.bmv_location_city_snapshot, b.city) AS bmv_location_city,
+         COALESCE(w.bmv_location_state_snapshot, b.state) AS bmv_location_state,
+         COALESCE(w.bmv_location_street_address_snapshot, b.street_address) AS bmv_location_street_address,
+         COALESCE(w.bmv_location_zip_snapshot, b.zip) AS bmv_location_zip,
+         COALESCE(w.bmv_location_phone_snapshot, b.phone) AS bmv_location_phone,
          c.customer_number AS customer_number,
          ${PROGRESS_COLUMNS}
     FROM bmv_workflows w
@@ -1024,6 +1030,7 @@ export type BmvWorkflowInput = {
   dealership_location_id: string | null;
   assigned_user_id: string | null;
   start_date: string | null;
+  bmv_location_id: string | null;
 };
 
 export function validateBmvWorkflowInput(body: Record<string, unknown>): {
@@ -1065,6 +1072,11 @@ export function validateBmvWorkflowInput(body: Record<string, unknown>): {
     errors.dealership_location_id = "Select a valid dealership location.";
   }
 
+  const bmv_location_id = optionalText(body.bmv_location_id);
+  if (bmv_location_id && !isUuid(bmv_location_id)) {
+    errors.bmv_location_id = "Select a valid BMV location.";
+  }
+
   const assigned_user_id = optionalText(body.assigned_user_id);
   if (assigned_user_id && !isUuid(assigned_user_id)) errors.assigned_user_id = "Select a valid employee.";
 
@@ -1089,6 +1101,7 @@ export function validateBmvWorkflowInput(body: Record<string, unknown>): {
       dealership_location_id,
       assigned_user_id,
       start_date,
+      bmv_location_id,
     },
   };
 }
@@ -1270,6 +1283,23 @@ export async function createBmvWorkflow(
       });
     }
 
+    if (values.bmv_location_id) {
+      const bmvRows = await client.query<{ id: string; active: boolean }>(
+        "SELECT id, active FROM bmv_locations WHERE id = $1 LIMIT 1",
+        [values.bmv_location_id],
+      );
+      if (!bmvRows.rows[0]) {
+        throw new ApiError(400, "Selected BMV location not found.", {
+          bmv_location_id: "BMV location not found.",
+        });
+      }
+      if (!bmvRows.rows[0].active) {
+        throw new ApiError(400, "Selected BMV location is inactive.", {
+          bmv_location_id: "Select an active BMV location.",
+        });
+      }
+    }
+
     const startDate = values.start_date || businessDateIso();
     const vin = vehicle?.vin ?? values.vin ?? null;
     const inserted = await client.query<{ id: string; workflow_number: string }>(
@@ -1277,8 +1307,9 @@ export async function createBmvWorkflow(
          (template_id, template_name, state_code, transaction_type, template_description, template_instructions,
           vehicle_id, vin, vehicle_year, vehicle_make, vehicle_model,
           customer_id, customer_name, customer_phone, deal_id, deal_number,
-          dealership_location_id, dealership_location, assigned_user_id, start_date, status, created_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,'in_progress',$21)
+          dealership_location_id, dealership_location, assigned_user_id, start_date, status, created_by,
+          bmv_location_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,'in_progress',$21,$22)
        RETURNING id, workflow_number`,
       [
         template.id,
@@ -1302,6 +1333,7 @@ export async function createBmvWorkflow(
         assignedUserId,
         startDate,
         actor.id,
+        values.bmv_location_id,
       ],
     );
     const workflow = inserted.rows[0];
@@ -1625,10 +1657,15 @@ export async function getBmvWorkflowDetail(
 export async function getBmvDashboardData(
   locationScope: LocationScope,
   requestedState?: string | null,
+  requestedBmvLocationId?: string | null,
 ): Promise<BmvDashboardData> {
   const scopeParams: unknown[] = [];
   const scope = locationScopeClause("w.dealership_location_id", locationScope, 1);
   scopeParams.push(...scope.params);
+  const bmvFilter = requestedBmvLocationId && isUuid(requestedBmvLocationId) ? requestedBmvLocationId : null;
+  const bmvParamIndex = scopeParams.length + 1;
+  const bmvClause = `AND ($${bmvParamIndex}::uuid IS NULL OR w.bmv_location_id = $${bmvParamIndex}::uuid)`;
+  const filterParams = [...scopeParams, bmvFilter];
 
   const [countRows, stateRows, activityRows] = await Promise.all([
     query<{
@@ -1649,7 +1686,7 @@ export async function getBmvDashboardData(
                        WHERE a.entity_type = 'bmv_requirement' AND a.entity_id = r.id AND a.deleted_at IS NULL
                     ))) AS required_completed
            FROM bmv_workflows w
-          WHERE w.archived_at IS NULL AND ${scope.sql}
+          WHERE w.archived_at IS NULL AND ${scope.sql} ${bmvClause}
        )
        SELECT
          COUNT(*) FILTER (WHERE status <> 'completed')::int AS active,
@@ -1658,7 +1695,7 @@ export async function getBmvDashboardData(
          COUNT(*) FILTER (WHERE status = 'submitted')::int AS submitted,
          COUNT(*) FILTER (WHERE status = 'completed')::int AS completed
        FROM w`,
-      scopeParams,
+      filterParams,
     ),
     query<BmvState>(
       `SELECT s.*,
@@ -1666,11 +1703,11 @@ export async function getBmvDashboardData(
                 WHERE t.state_code = s.code AND t.archived_at IS NULL) AS template_count,
               (SELECT COUNT(*)::int FROM bmv_workflows w
                 WHERE w.state_code = s.code AND w.archived_at IS NULL AND w.status <> 'completed'
-                  AND ${scope.sql}) AS active_workflow_count
+                  AND ${scope.sql} ${bmvClause}) AS active_workflow_count
          FROM bmv_states s
         WHERE s.active = true
         ORDER BY s.display_order ASC, s.name ASC`,
-      scopeParams,
+      filterParams,
     ),
     query<BmvWorkflowActivity & {
       workflow_number: string;
@@ -1683,10 +1720,10 @@ export async function getBmvDashboardData(
          FROM bmv_workflow_activities a
          JOIN bmv_workflows w ON w.id = a.workflow_id
          LEFT JOIN users u ON u.id = a.actor_id
-        WHERE w.archived_at IS NULL AND ${scope.sql}
+        WHERE w.archived_at IS NULL AND ${scope.sql} ${bmvClause}
         ORDER BY a.created_at DESC, a.id DESC
         LIMIT 20`,
-      scopeParams,
+      filterParams,
     ),
   ]);
 
@@ -1696,7 +1733,13 @@ export async function getBmvDashboardData(
   const [stateTemplates, stateWorkflows] = selectedState
     ? await Promise.all([
         listBmvTemplates({ state: selectedState }),
-        listBmvWorkflows({ state: selectedState, activeOnly: true, locationScope, pageSize: 10 }),
+        listBmvWorkflows({
+          state: selectedState,
+          activeOnly: true,
+          locationScope,
+          bmvLocationId: bmvFilter ?? "",
+          pageSize: 10,
+        }),
       ])
     : [[], { workflows: [], total: 0, page: 1, pageSize: 10, totalPages: 1 }];
 
@@ -1729,7 +1772,12 @@ async function loadWorkflowForMutation(
   if (!isUuid(workflowId)) throw new ApiError(404, "BMV workflow not found.");
   const rows = await client.query<BmvWorkflow>(
     `SELECT w.*, s.name AS state_name, u.name AS assigned_user_name,
-            b.name AS bmv_location_name, b.city AS bmv_location_city, b.state AS bmv_location_state,
+            COALESCE(w.bmv_location_name_snapshot, b.name) AS bmv_location_name,
+            COALESCE(w.bmv_location_city_snapshot, b.city) AS bmv_location_city,
+            COALESCE(w.bmv_location_state_snapshot, b.state) AS bmv_location_state,
+            COALESCE(w.bmv_location_street_address_snapshot, b.street_address) AS bmv_location_street_address,
+            COALESCE(w.bmv_location_zip_snapshot, b.zip) AS bmv_location_zip,
+            COALESCE(w.bmv_location_phone_snapshot, b.phone) AS bmv_location_phone,
             c.customer_number AS customer_number
        FROM bmv_workflows w
        JOIN bmv_states s ON s.code = w.state_code

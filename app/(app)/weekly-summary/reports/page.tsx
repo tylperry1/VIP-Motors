@@ -1,8 +1,10 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Badge } from "@/components/Badge";
+import { BmvLocationFilter } from "@/components/BmvLocationFilter";
 import { RecordLocationFilter } from "@/components/RecordLocationFilter";
 import { requirePageUser } from "@/lib/auth";
+import { listBmvLocations } from "@/lib/bmv-locations";
 import { query } from "@/lib/db";
 import { formatDateTime, formatHours, formatMoney } from "@/lib/format";
 import { resolveLocationFilter } from "@/lib/location-filter";
@@ -13,12 +15,21 @@ import { WEEKLY_STATUS_TONE, listSubmittedRevisions } from "@/lib/weekly-summary
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Weekly Report History" };
 
-type SearchParams = Promise<{ userId?: string; locations?: string | string[] }>;
+type SearchParams = Promise<{
+  userId?: string;
+  bmvLocationId?: string;
+  locations?: string | string[];
+}>;
 
 export default async function WeeklyReportHistoryPage({ searchParams }: { searchParams: SearchParams }) {
   const user = await requirePageUser();
   const params = await searchParams;
-  const location = await resolveLocationFilter(params.locations);
+  const [location, bmvLocations] = await Promise.all([
+    resolveLocationFilter(params.locations),
+    listBmvLocations({ includeInactive: true }),
+  ]);
+  const bmvLocationId = params.bmvLocationId && isUuid(params.bmvLocationId) ? params.bmvLocationId : "";
+  const bmvOffice = bmvLocations.find((office) => office.id === bmvLocationId) ?? null;
   const supervise = canSupervise(user.role);
   const employees = supervise
     ? await query<{ id: string; name: string }>(
@@ -28,13 +39,16 @@ export default async function WeeklyReportHistoryPage({ searchParams }: { search
   const requestedUserId = typeof params.userId === "string" ? params.userId : "";
   const filterUserId =
     supervise && requestedUserId && isUuid(requestedUserId) ? requestedUserId : undefined;
-  const locationQuery = location.pageTokens.map((token) => `locations=${encodeURIComponent(token)}`).join("&");
+  const baseLocationQuery = location.pageTokens.map((token) => `locations=${encodeURIComponent(token)}`).join("&");
+  const bmvQuery = bmvLocationId ? `bmvLocationId=${encodeURIComponent(bmvLocationId)}` : "";
+  const locationQuery = [baseLocationQuery, bmvQuery].filter(Boolean).join("&");
   const locationSuffix = locationQuery ? `&${locationQuery}` : "";
   const revisions = await listSubmittedRevisions({
     viewerId: user.id,
     canViewAll: supervise,
     userId: filterUserId,
     locationScope: location.scope,
+    bmvLocationId: bmvLocationId || null,
   });
 
   return (
@@ -45,7 +59,8 @@ export default async function WeeklyReportHistoryPage({ searchParams }: { search
           <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900">Weekly Report History</h1>
           <p className="mt-1 text-sm text-slate-500">
             Permanent submitted snapshots. Downloads use the stored totals and details and never recalculate. Showing{" "}
-            {location.label}.
+            {location.label}
+            {bmvOffice ? ` · BMV office: ${bmvOffice.name}` : ""}.
           </p>
         </div>
         <Link href="/weekly-summary" className="btn-secondary">
@@ -75,19 +90,33 @@ export default async function WeeklyReportHistoryPage({ searchParams }: { search
             idPrefix="reports-location"
           />
         </div>
+        <div className="w-full sm:w-64">
+          <label htmlFor="reports-bmv-office" className="label">
+            BMV office
+          </label>
+          <BmvLocationFilter
+            id="reports-bmv-office"
+            name="bmvLocationId"
+            defaultValue={bmvLocationId}
+            locations={bmvLocations}
+            placeholder="All BMV offices"
+            emptyLabel="All BMV offices"
+          />
+        </div>
         <div className="grid grid-cols-2 gap-2 sm:flex">
           <button type="submit" className="btn-primary w-full sm:w-auto">Filter</button>
           <Link href="/weekly-summary/reports" className="btn-secondary w-full sm:w-auto">Clear filters</Link>
         </div>
         <span className="text-xs text-slate-500 sm:ml-auto sm:self-center">
           {revisions.length} report{revisions.length === 1 ? "" : "s"} match · {location.label}
+          {bmvOffice ? ` · BMV office: ${bmvOffice.name}` : ""}
         </span>
       </form>
 
       <div className="mt-4 space-y-3 lg:hidden">
         {revisions.length === 0 ? (
           <div className="card p-6 text-center text-sm text-slate-500">
-            No weekly reports match {location.label}.
+            No weekly reports match the current filters.
           </div>
         ) : (
           revisions.map((revision) => (
@@ -172,7 +201,7 @@ export default async function WeeklyReportHistoryPage({ searchParams }: { search
               {revisions.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="px-4 py-10 text-center text-slate-500">
-                    No weekly reports match {location.label}.
+                    No weekly reports match the current filters.
                   </td>
                 </tr>
               ) : (

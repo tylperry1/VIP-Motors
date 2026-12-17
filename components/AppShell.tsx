@@ -98,19 +98,24 @@ export function AppShell({
     { href: "/bmv-documents", label: "BMV Document Center", icon: FileIcon },
     { href: "/vehicles", label: "Vehicles & Titles", icon: CarIcon },
     { href: "/transfers", label: "Customer Title Transfers", icon: SendIcon },
+    { href: "/title-deadlines", label: "Customer Title Deadlines", icon: ClockIcon },
     { href: "/customers", label: "CUSTOMERS", icon: UsersIcon },
     { href: "/dealers", label: "Dealers", icon: UsersIcon },
     { href: "/timesheet", label: "Timesheet", icon: CalendarIcon },
     { href: "/weekly-summary", label: "WEEKLY SUMMARY", icon: CalendarIcon },
+    { href: "/earnings", label: "Earnings & Pay", icon: ReceiptIcon },
     { href: "/expenses", label: "Expenses", icon: ReceiptIcon },
   ];
 
   const settingsItems: NavItem[] = [
     { href: "/settings/account", label: "Account Settings", icon: UserIcon },
     ...(isAdmin(user.role)
-      ? [{ href: "/settings/locations", label: "Locations", icon: MapPinIcon }]
+      ? [
+          { href: "/settings/locations", label: "Locations", icon: MapPinIcon },
+          { href: "/settings/bmv-locations", label: "BMV Locations", icon: MapPinIcon },
+          { href: "/settings/tag-rules", label: "Tag Rules & Deadlines", icon: ClockIcon },
+        ]
       : []),
-    { href: "/settings/bmv-locations", label: "BMV Locations", icon: MapPinIcon },
     ...(isAdmin(user.role)
       ? [
           { href: "/settings/admin", label: "Administration", icon: SettingsIcon },
@@ -129,19 +134,20 @@ export function AppShell({
   const moreItems: NavItem[] = [
     { href: "/bmv-documents", label: "BMV Document Center", icon: FileIcon },
     { href: "/transfers", label: "Title Transfers", icon: SendIcon },
+    { href: "/title-deadlines", label: "Customer Title Deadlines", icon: ClockIcon },
     { href: "/dealers", label: "Dealers", icon: UsersIcon },
     { href: "/expenses", label: "Expenses", icon: ReceiptIcon },
     { href: "/weekly-summary", label: "Weekly Summary", icon: CalendarIcon },
+    { href: "/earnings", label: "Earnings & Pay", icon: ReceiptIcon },
     { href: "/settings/account", label: "Settings", icon: SettingsIcon },
   ];
 
   const moreSettings: NavItem[] = [
     ...(isAdmin(user.role)
-      ? [{ href: "/settings/locations", label: "Dealership Locations", icon: MapPinIcon }]
-      : []),
-    { href: "/settings/bmv-locations", label: "BMV Locations", icon: MapPinIcon },
-    ...(isAdmin(user.role)
       ? [
+          { href: "/settings/locations", label: "Dealership Locations", icon: MapPinIcon },
+          { href: "/settings/bmv-locations", label: "BMV Locations", icon: MapPinIcon },
+          { href: "/settings/tag-rules", label: "Tag Rules & Deadlines", icon: ClockIcon },
           { href: "/settings/admin", label: "Administration", icon: SettingsIcon },
           { href: "/settings/recently-deleted", label: "Recently Deleted", icon: TrashIcon },
         ]
@@ -153,7 +159,7 @@ export function AppShell({
     return pathname === href || pathname.startsWith(`${href}/`);
   }
 
-  const moreActive = ["/bmv-documents", "/transfers", "/dealers", "/expenses", "/weekly-summary", "/settings"].some((prefix) =>
+  const moreActive = ["/bmv-documents", "/transfers", "/title-deadlines", "/dealers", "/expenses", "/weekly-summary", "/earnings", "/settings"].some((prefix) =>
     isActive(prefix),
   );
 

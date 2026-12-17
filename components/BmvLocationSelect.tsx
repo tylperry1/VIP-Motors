@@ -4,7 +4,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ChevronDownIcon, PlusIcon } from "./Icons";
 import { US_STATES } from "@/lib/constants";
+import { bmvLocationLabel } from "@/lib/bmv-location-format";
 import type { BmvLocation } from "@/lib/bmv-locations";
+
+export { bmvLocationLabel };
 
 type BmvDraft = {
   name: string;
@@ -26,11 +29,6 @@ const EMPTY_DRAFT: BmvDraft = {
   notes: "",
 };
 
-export function bmvLocationLabel(location: { name: string; city?: string | null; state?: string | null }) {
-  const place = [location.city, location.state].filter(Boolean).join(", ");
-  return place ? `${location.name} — ${place}` : location.name;
-}
-
 /** Searchable BMV branch selector with an inline "Add New BMV Location" form. */
 export function BmvLocationSelect({
   id,
@@ -41,6 +39,8 @@ export function BmvLocationSelect({
   emptyLabel = "Not applicable",
   allowClear = true,
   disabled = false,
+  selectedLabel = null,
+  allowCreate = true,
 }: {
   id?: string;
   value: string;
@@ -50,6 +50,9 @@ export function BmvLocationSelect({
   emptyLabel?: string;
   allowClear?: boolean;
   disabled?: boolean;
+  /** Stored historical label to show instead of today's directory label. */
+  selectedLabel?: string | null;
+  allowCreate?: boolean;
 }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -115,6 +118,7 @@ export function BmvLocationSelect({
       });
       const data = (await response.json().catch(() => ({}))) as {
         location?: BmvLocation;
+        created?: boolean;
         error?: string;
         fields?: Record<string, string>;
       };
@@ -148,8 +152,8 @@ export function BmvLocationSelect({
         aria-haspopup="listbox"
         aria-expanded={open}
       >
-        <span className={`truncate ${selected ? "" : "text-slate-400"}`}>
-          {selected ? bmvLocationLabel(selected) : placeholder}
+        <span className={`min-w-0 break-words ${selected ? "" : "text-slate-400"}`}>
+          {selectedLabel || (selected ? bmvLocationLabel(selected) : placeholder)}
         </span>
         <ChevronDownIcon className="h-4 w-4 shrink-0 text-slate-400" />
       </button>
@@ -168,7 +172,7 @@ export function BmvLocationSelect({
           </div>
 
           <div className="border-b border-slate-100 p-2">
-            {adding ? (
+            {!allowCreate ? null : adding ? (
               <div className="space-y-2 rounded-lg bg-slate-50 p-2">
                 <p className="text-xs font-semibold text-slate-700">Add New BMV Location</p>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -332,8 +336,8 @@ export function BmvLocationSelect({
                     location.id === value ? "bg-brand-50 font-semibold" : ""
                   }`}
                 >
-                  <span className="block truncate text-slate-800">{location.name}</span>
-                  <span className="block truncate text-xs text-slate-500">
+                  <span className="block break-words text-slate-800">{location.name}</span>
+                  <span className="block break-words text-xs text-slate-500">
                     {[location.street_address, location.city, location.state, location.zip].filter(Boolean).join(", ") ||
                       "No address saved"}
                     {location.active === false ? " · Inactive" : ""}

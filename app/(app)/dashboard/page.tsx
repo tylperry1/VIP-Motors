@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Badge } from "@/components/Badge";
+import { DeadlinePriorityBadge } from "@/components/DeadlinePriorityBadge";
 import { GlobalLocationSelector } from "@/components/GlobalLocation";
 import { CarIcon, PlusIcon, ReceiptIcon, SendIcon } from "@/components/Icons";
 import { QuickClock } from "@/components/QuickClock";
@@ -8,7 +9,10 @@ import { requirePageUser } from "@/lib/auth";
 import { resolveLocationFilter } from "@/lib/location-filter";
 import { TITLE_TRANSACTION_TYPES } from "@/lib/constants";
 import { getDashboardData } from "@/lib/dashboard";
-import { formatDateTime, formatMoney } from "@/lib/format";
+import { formatDate, formatDateTime, formatMoney } from "@/lib/format";
+import { formatDaysRemaining } from "@/lib/title-deadline-calc";
+import { getTitleDeadlineDashboard } from "@/lib/title-deadlines";
+import { stateLabel } from "@/lib/constants";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Dashboard" };
@@ -16,7 +20,10 @@ export const metadata: Metadata = { title: "Dashboard" };
 export default async function DashboardPage() {
   const user = await requirePageUser();
   const location = await resolveLocationFilter();
-  const data = await getDashboardData(user, location.scope);
+  const [data, deadlineDashboard] = await Promise.all([
+    getDashboardData(user, location.scope),
+    getTitleDeadlineDashboard(location.scope, 8),
+  ]);
 
   const stats = [
     { label: "Vehicles tracked", value: String(data.counts.vehicles), href: "/vehicles" },
@@ -80,6 +87,88 @@ export default async function DashboardPage() {
           </Link>
         ))}
       </div>
+
+      <section className="mt-6" aria-labelledby="dashboard-title-deadlines">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+          <div>
+            <h2 id="dashboard-title-deadlines" className="text-lg font-bold tracking-tight text-slate-900">
+              Customer Title Deadlines
+            </h2>
+            <p className="mt-0.5 text-xs text-slate-500">
+              Internal dealership target dates based on state temporary tag rules. Not legal deadlines.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Link href="/title-deadlines?priority=urgent" className="btn-secondary min-h-[40px] px-3 py-1.5 text-xs">
+              Quick access: Urgent
+            </Link>
+            <Link href="/title-deadlines?priority=overdue" className="btn-secondary min-h-[40px] px-3 py-1.5 text-xs">
+              Quick access: Overdue
+            </Link>
+            <Link href="/title-deadlines" className="btn-secondary min-h-[40px] px-3 py-1.5 text-xs">
+              Open board
+            </Link>
+          </div>
+        </div>
+        <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+          {[
+            { label: "On Track", value: deadlineDashboard.counts.onTrack, href: "/title-deadlines?priority=on_track", accent: "border-l-emerald-500" },
+            { label: "Due Soon", value: deadlineDashboard.counts.dueSoon, href: "/title-deadlines?priority=due_soon", accent: "border-l-amber-400" },
+            { label: "Urgent", value: deadlineDashboard.counts.urgent, href: "/title-deadlines?priority=urgent", accent: "border-l-orange-500" },
+            { label: "Overdue", value: deadlineDashboard.counts.overdue, href: "/title-deadlines?priority=overdue", accent: "border-l-red-600" },
+            { label: "Waiting on Customer", value: deadlineDashboard.counts.waitingOnCustomer, href: "/title-deadlines?priority=waiting_customer", accent: "border-l-slate-400" },
+            { label: "Completed", value: deadlineDashboard.counts.completed, href: "/title-deadlines?priority=completed", accent: "border-l-blue-600" },
+          ].map((card) => (
+            <Link
+              key={card.label}
+              href={card.href}
+              className={`card border-l-4 ${card.accent} p-3 transition-colors hover:border-brand-300`}
+            >
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">{card.label}</p>
+              <p className="mt-1 text-2xl font-bold text-slate-900">{card.value}</p>
+            </Link>
+          ))}
+        </div>
+
+        <div className="card mt-3 overflow-hidden">
+          <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-3 sm:px-5">
+            <h3 className="text-base font-semibold text-slate-900">Upcoming Customer Title Deadlines</h3>
+            <Link href="/title-deadlines" className="inline-flex min-h-[44px] items-center text-xs font-semibold text-brand-700 hover:text-brand-600">
+              View all
+            </Link>
+          </div>
+          {deadlineDashboard.upcoming.length === 0 ? (
+            <p className="px-5 py-6 text-sm text-slate-500">
+              No upcoming customer title deadlines. Create a customer title transfer to calculate its deadline and priority.
+            </p>
+          ) : (
+            <ul className="divide-y divide-slate-100">
+              {deadlineDashboard.upcoming.map((record) => (
+                <li key={record.id}>
+                  <Link href={`/transfers/${record.id}#deadline`} className="block px-4 py-3 hover:bg-slate-50 sm:px-5">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="break-words text-sm font-semibold text-slate-900">
+                          {record.display_customer_name || record.customer_name || "Customer"} · {record.vehicle_label}
+                        </p>
+                        <p className="mt-0.5 break-all text-xs text-slate-500">
+                          VIN {record.vin} · {record.purchase_state ? stateLabel(record.purchase_state) : "—"} ·{" "}
+                          Target {record.target_completion_date ? formatDate(record.target_completion_date) : "Missing Tag Expiration"}
+                          {" · "}Tag exp {record.tag_expiration_date ? formatDate(record.tag_expiration_date) : "Missing"}
+                        </p>
+                        <p className="mt-0.5 text-xs font-semibold text-slate-600">
+                          {formatDaysRemaining(record.daysRemaining)} · {record.paymentStatusLabel}
+                        </p>
+                      </div>
+                      <DeadlinePriorityBadge priority={record.priority} size="sm" className="shrink-0" />
+                    </div>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </section>
 
       <div className="card mt-4 p-4">
         <div className="flex items-center justify-between gap-3">

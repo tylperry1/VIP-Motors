@@ -5,12 +5,16 @@ import { Badge } from "@/components/Badge";
 import { PrintReportButton } from "@/components/PrintReportButton";
 import { WeeklyReportView } from "@/components/WeeklyReportView";
 import { requirePageUser } from "@/lib/auth";
+import { listBmvLocations } from "@/lib/bmv-locations";
+import { listReviewFlags } from "@/lib/earnings";
 import { formatDateTime, formatLongDate } from "@/lib/format";
 import { isAllLocationScope, resolveLocationFilter } from "@/lib/location-filter";
 import { canSupervise } from "@/lib/roles";
+import { isUuid } from "@/lib/validation";
 import {
   WEEKLY_STATUS_TONE,
   canAccessRevision,
+  filterWeeklyRevisionForBmvLocation,
   filterWeeklyRevisionForLocation,
   getRevision,
   type WeeklySubmissionMeta,
@@ -20,7 +24,7 @@ export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Weekly Report Snapshot" };
 
 type Params = Promise<{ revisionId: string }>;
-type SearchParams = Promise<{ locations?: string | string[] }>;
+type SearchParams = Promise<{ locations?: string | string[]; bmvLocationId?: string }>;
 
 export default async function WeeklyReportSnapshotPage({
   params,
@@ -32,12 +36,22 @@ export default async function WeeklyReportSnapshotPage({
   const user = await requirePageUser();
   const { revisionId } = await params;
   const queryParams = await searchParams;
-  const location = await resolveLocationFilter(queryParams.locations);
+  const [location, bmvLocations] = await Promise.all([
+    resolveLocationFilter(queryParams.locations),
+    listBmvLocations({ includeInactive: true }),
+  ]);
+  const bmvLocationId =
+    queryParams.bmvLocationId && isUuid(queryParams.bmvLocationId) ? queryParams.bmvLocationId : "";
+  const bmvOffice = bmvLocations.find((office) => office.id === bmvLocationId) ?? null;
   const storedRevision = await getRevision(revisionId);
   if (!storedRevision) notFound();
   if (!(await canAccessRevision(storedRevision, user))) notFound();
-  const revision = filterWeeklyRevisionForLocation(storedRevision, location.scope);
+  let revision = filterWeeklyRevisionForLocation(storedRevision, location.scope);
+  if (revision && bmvLocationId) {
+    revision = filterWeeklyRevisionForBmvLocation(revision, bmvLocationId);
+  }
   if (!revision) notFound();
+  const reviewFlags = await listReviewFlags({ userId: storedRevision.user_id, weekStart: storedRevision.week_start });
 
   // Historical pages render the stored snapshot, narrowed only when a location filter is active.
   const data = revision.snapshot.data;
@@ -52,14 +66,22 @@ export default async function WeeklyReportSnapshotPage({
   };
   const canCorrect = revision.user_id === user.id || canSupervise(user.role);
 
-  const locationQuery = location.pageTokens.map((token) => `locations=${encodeURIComponent(token)}`).join("&");
+  const locationQuery = [
+    location.pageTokens.map((token) => `locations=${encodeURIComponent(token)}`).join("&"),
+    bmvLocationId ? `bmvLocationId=${encodeURIComponent(bmvLocationId)}` : "",
+  ]
+    .filter(Boolean)
+    .join("&");
   const locationSuffix = locationQuery ? `&${locationQuery}` : "";
 
   return (
     <div className="mx-auto max-w-7xl">
       <div className="flex flex-wrap items-end justify-between gap-3 print:block">
         <div>
-          <Link href="/weekly-summary/reports" className="inline-flex min-h-[44px] items-center text-sm font-medium text-brand-700 hover:text-brand-600 no-print">
+          <Link
+            href={`/weekly-summary/reports${locationQuery ? `?${locationQuery}` : ""}`}
+            className="inline-flex min-h-[44px] items-center text-sm font-medium text-brand-700 hover:text-brand-600 no-print"
+          >
             ← Back to Weekly Report History
           </Link>
           <p className="mt-3 text-[11px] font-semibold uppercase tracking-[0.22em] text-brand-600">VIP Motors</p>
@@ -67,6 +89,7 @@ export default async function WeeklyReportSnapshotPage({
           <p className="mt-1 text-sm text-slate-500">
             {formatLongDate(revision.week_start)} – {formatLongDate(revision.week_end)} ·{" "}
             {revision.employee_name} · Stored snapshot version {revision.version} · Showing {location.label}
+            {bmvOffice ? ` · BMV office: ${bmvOffice.name}` : ""}
           </p>
         </div>
         <div className="flex flex-wrap gap-2 no-print">
@@ -115,10 +138,34 @@ export default async function WeeklyReportSnapshotPage({
           This page shows the exact snapshot saved at submission time. Later edits to timesheets, expenses or titles do
           not change these historical totals.
           {!isAllLocationScope(location.scope)
-            ? ` Totals and details are narrowed to ${location.label}; stored snapshots without location metadata remain available under All Locations.`
+            ? ` Timesheet, title activity and expense details are narrowed to ${location.label}; stored snapshots without location metadata remain available under All Locations. Earnings and payments are employee-level full-week figures and are not split by location.`
+            : ""}
+          {revision && bmvLocationId
+            ? ` Title activities are narrowed to ${bmvOffice?.name ?? "the selected BMV office"}; hours, expenses, earnings and completed title counts are unchanged.`
             : ""}
         </p>
       </section>
+
+      {reviewFlags.length > 0 ? (
+        <section className="mt-4 rounded-lg border border-amber-300 bg-amber-50 px-3 py-3 text-sm text-amber-950 no-print" aria-label="Submitted report review flags">
+          <p className="font-bold">This submitted snapshot is flagged for review</p>
+          <p className="mt-0.5 text-xs text-amber-900">
+            A compensation rate or title completion affecting this week was corrected after submission. The snapshot
+            below is preserved unchanged. Open the week and correct/resubmit the report to resolve the flag.
+          </p>
+          <ul className="mt-2 space-y-1.5 text-xs">
+            {reviewFlags.map((flag) => (
+              <li key={flag.id} className="rounded-lg bg-white/70 px-3 py-2">
+                <span className="font-semibold">{flag.reason}</span>
+                <span className="block text-amber-900/80">
+                  Flagged {formatDateTime(flag.created_at)}
+                  {flag.flagged_by_name ? ` by ${flag.flagged_by_name}` : ""}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
 
       <div className="mt-5">
         <WeeklyReportView
