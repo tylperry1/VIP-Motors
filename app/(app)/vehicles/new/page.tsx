@@ -2,15 +2,24 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { VehicleForm } from "@/components/VehicleForm";
 import { requirePageUser } from "@/lib/auth";
+import { getCustomer } from "@/lib/customers";
+import { listLocations } from "@/lib/locations";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Add Vehicle" };
 
-export default async function NewVehiclePage() {
+type SearchParams = Promise<{ customerId?: string }>;
+
+export default async function NewVehiclePage({ searchParams }: { searchParams: SearchParams }) {
   await requirePageUser();
+  const params = await searchParams;
+  const [locations, customer] = await Promise.all([
+    listLocations(),
+    params.customerId ? getCustomer(params.customerId) : Promise.resolve(null),
+  ]);
   return (
     <div className="mx-auto max-w-4xl">
-      <Link href="/vehicles" className="text-sm font-medium text-brand-700 hover:text-brand-600">
+      <Link href="/vehicles" className="inline-flex min-h-[44px] items-center text-sm font-medium text-brand-700 hover:text-brand-600">
         ← Back to Vehicles &amp; Titles
       </Link>
       <h1 className="mt-3 text-2xl font-bold tracking-tight text-slate-900">Add Vehicle</h1>
@@ -19,7 +28,19 @@ export default async function NewVehiclePage() {
         automatically.
       </p>
       <div className="card mt-6 p-5 sm:p-6">
-        <VehicleForm mode="create" />
+        <VehicleForm
+          mode="create"
+          locations={locations}
+          presetCustomer={
+            customer
+              ? {
+                  id: customer.id,
+                  name: customer.name,
+                  dealership_location: customer.dealership_location,
+                }
+              : null
+          }
+        />
       </div>
     </div>
   );

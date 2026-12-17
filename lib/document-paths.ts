@@ -6,7 +6,8 @@ export type AttachmentEntityType =
   | "title_record"
   | "title_transaction"
   | "customer_transfer"
-  | "expense";
+  | "expense"
+  | "customer";
 
 const ENTITY_TYPES: AttachmentEntityType[] = [
   "vehicle",
@@ -14,6 +15,7 @@ const ENTITY_TYPES: AttachmentEntityType[] = [
   "title_transaction",
   "customer_transfer",
   "expense",
+  "customer",
 ];
 
 export function isAttachmentEntityType(value: unknown): value is AttachmentEntityType {

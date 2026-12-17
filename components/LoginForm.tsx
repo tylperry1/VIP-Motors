@@ -21,7 +21,7 @@ export function LoginForm() {
   const [submitting, setSubmitting] = useState(false);
 
   function goTo(target: string | undefined) {
-    router.replace(target && target.startsWith("/") ? target : "/vehicles");
+    router.replace(target && target.startsWith("/") ? target : "/dashboard");
     router.refresh();
   }
 
@@ -253,7 +253,7 @@ export function LoginForm() {
             <button
               type="button"
               onClick={() => setShowPassword((visible) => !visible)}
-              className="absolute right-2 top-2 rounded-md p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+              className="absolute right-0.5 top-0.5 flex h-11 w-11 items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-600"
               aria-label={showPassword ? "Hide password" : "Show password"}
             >
               <EyeIcon className="h-5 w-5" />

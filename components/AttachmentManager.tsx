@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertIcon, DownloadIcon, EyeIcon, FileIcon, TrashIcon, UploadIcon } from "./Icons";
+import { BulkActionBar, BulkSelectCheckbox, BulkSelectionProvider } from "./BulkSelection";
 import { ATTACHMENT_CATEGORIES, MAX_DOCUMENT_BYTES } from "@/lib/constants";
 import type { AttachmentEntityType } from "@/lib/document-paths";
 import { fileKind, formatBytes, formatDate } from "@/lib/format";
@@ -22,18 +23,24 @@ export function AttachmentManager({
   initial,
   compact = false,
   defaultCategory = "other",
+  autoRefresh = true,
+  canDeletePermanent = false,
 }: {
   entityType: AttachmentEntityType;
   entityId: string;
   initial?: Attachment[];
   compact?: boolean;
   defaultCategory?: string;
+  /** Set to false when `initial` combines several records; a new upload is appended locally. */
+  autoRefresh?: boolean;
+  canDeletePermanent?: boolean;
 }) {
   const [attachments, setAttachments] = useState<Attachment[]>(initial ?? []);
   const [category, setCategory] = useState(defaultCategory);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const cameraRef = useRef<HTMLInputElement>(null);
 
   const refresh = useCallback(async () => {
     try {
@@ -54,8 +61,7 @@ export function AttachmentManager({
     if (!initial) void refresh();
   }, [initial, refresh]);
 
-  async function upload() {
-    const file = fileRef.current?.files?.[0];
+  async function uploadFile(file: File | undefined) {
     if (!file) {
       setError("Choose a file first.");
       return;
@@ -73,18 +79,28 @@ export function AttachmentManager({
       form.set("category", category);
       form.set("file", file);
       const response = await fetch("/api/attachments", { method: "POST", body: form });
-      const data = (await response.json().catch(() => ({}))) as { error?: string };
+      const data = (await response.json().catch(() => ({}))) as { error?: string; attachment?: Attachment };
       if (!response.ok) {
         setError(data.error ?? "Upload failed.");
         return;
       }
       if (fileRef.current) fileRef.current.value = "";
-      await refresh();
+      if (cameraRef.current) cameraRef.current.value = "";
+      if (!autoRefresh && data.attachment) {
+        const uploaded = data.attachment;
+        setAttachments((current) => [uploaded, ...current.filter((item) => item.id !== uploaded.id)]);
+      } else {
+        await refresh();
+      }
     } catch {
       setError("Network error. Please try again.");
     } finally {
       setUploading(false);
     }
+  }
+
+  async function upload() {
+    await uploadFile(fileRef.current?.files?.[0]);
   }
 
   async function remove(attachment: Attachment) {
@@ -103,8 +119,22 @@ export function AttachmentManager({
     }
   }
 
+  const bulkItems = attachments.map((attachment) => ({
+    id: attachment.id,
+    label: attachment.original_filename,
+    detail: `${ATTACHMENT_CATEGORIES.label(attachment.category)} · ${formatDate(attachment.created_at)}`,
+  }));
+
   return (
+    <BulkSelectionProvider
+      recordType="attachment"
+      items={bulkItems}
+      canArchive
+      canDeletePermanent={canDeletePermanent}
+      onCompleted={(ids) => setAttachments((current) => current.filter((item) => !ids.includes(item.id)))}
+    >
     <div className={compact ? "mt-3" : "mt-4"}>
+      {attachments.length > 0 ? <BulkActionBar /> : null}
       {attachments.length > 0 ? (
         <ul className="space-y-2">
           {attachments.map((attachment) => (
@@ -112,7 +142,8 @@ export function AttachmentManager({
               key={attachment.id}
               className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm"
             >
-              <div className="flex min-w-0 items-center gap-2">
+              <div className="flex min-w-0 items-center gap-1">
+                <BulkSelectCheckbox id={attachment.id} label={attachment.original_filename} />
                 <FileIcon className="h-4 w-4 shrink-0 text-slate-400" />
                 <div className="min-w-0">
                   <p className="truncate font-medium text-slate-800">{attachment.original_filename}</p>
@@ -158,8 +189,8 @@ export function AttachmentManager({
         <p className="text-sm text-slate-500">No files attached yet.</p>
       ) : null}
 
-      <div className="mt-3 flex flex-wrap items-end gap-2">
-        <div className="min-w-[160px] flex-1">
+      <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_9rem_auto] sm:items-end">
+        <div className="min-w-0">
           <label className="label" htmlFor={`attach-file-${entityType}-${entityId}`}>
             {compact ? "Attach file" : "Add attachment"}
           </label>
@@ -171,7 +202,7 @@ export function AttachmentManager({
             className="input py-2"
           />
         </div>
-        <div className="w-36">
+        <div className="min-w-0">
           <label className="label" htmlFor={`attach-cat-${entityType}-${entityId}`}>
             Type
           </label>
@@ -188,11 +219,27 @@ export function AttachmentManager({
             ))}
           </select>
         </div>
-        <button type="button" className="btn-secondary px-3 py-2 text-sm" onClick={upload} disabled={uploading}>
+        <button type="button" className="btn-secondary w-full px-3 py-2 text-sm sm:w-auto" onClick={upload} disabled={uploading}>
           <UploadIcon className="h-4 w-4" />
           {uploading ? "Uploading…" : "Upload"}
         </button>
       </div>
+      <label className="btn-secondary mt-2 w-full cursor-pointer px-3 py-2 text-sm sm:w-auto">
+        Take photo with camera
+        <input
+          ref={cameraRef}
+          id={`attach-camera-${entityType}-${entityId}`}
+          type="file"
+          accept="image/*"
+          capture="environment"
+          className="sr-only"
+          disabled={uploading}
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            if (file) void uploadFile(file);
+          }}
+        />
+      </label>
 
       {error ? (
         <p role="alert" className="mt-2 flex items-center gap-1.5 text-xs font-medium text-red-600">
@@ -200,5 +247,6 @@ export function AttachmentManager({
         </p>
       ) : null}
     </div>
+    </BulkSelectionProvider>
   );
 }

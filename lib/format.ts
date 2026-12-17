@@ -1,21 +1,69 @@
+import { businessDateIso, businessDateParts, formatDateTimeInZone, formatTimeInZone, toZonedDateTimeInput } from "./timezone";
+
+function displayDateParts(value: string | Date | null | undefined): { year: string; month: string; day: string } | null {
+  if (!value) return null;
+  if (value instanceof Date) {
+    const parts = businessDateParts(value);
+    if (!parts) return null;
+    return {
+      year: String(parts.year),
+      month: String(parts.month).padStart(2, "0"),
+      day: String(parts.day).padStart(2, "0"),
+    };
+  }
+  const raw = value.trim();
+  if (!raw) return null;
+  // Plain SQL date values already represent a calendar day; do not shift them.
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+    const [year, month, day] = raw.split("-");
+    return { year, month, day };
+  }
+  if (/^\d{4}-\d{2}-\d{2}[T ]/.test(raw)) {
+    const parts = businessDateParts(raw);
+    if (!parts) return null;
+    return {
+      year: String(parts.year),
+      month: String(parts.month).padStart(2, "0"),
+      day: String(parts.day).padStart(2, "0"),
+    };
+  }
+  return null;
+}
+
 export function formatDate(value: string | Date | null | undefined): string {
   if (!value) return "—";
-  const raw = value instanceof Date ? value.toISOString().slice(0, 10) : value;
-  const [year, month, day] = raw.slice(0, 10).split("-");
-  if (!year || !month || !day) return raw;
-  return `${month}/${day}/${year}`;
+  const parts = displayDateParts(value);
+  if (!parts) return typeof value === "string" ? value : "—";
+  return `${parts.month}/${parts.day}/${parts.year}`;
+}
+
+const LONG_MONTHS = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+];
+
+/** Readable date without timezone drift, for example "December 16, 2026". */
+export function formatLongDate(value: string | Date | null | undefined): string {
+  if (!value) return "—";
+  const parts = displayDateParts(value);
+  if (!parts) return typeof value === "string" ? value : "—";
+  const monthName = LONG_MONTHS[Number(parts.month) - 1];
+  if (!monthName) return typeof value === "string" ? value : "—";
+  return `${monthName} ${Number(parts.day)}, ${parts.year}`;
 }
 
 export function formatDateTime(value: string | Date | null | undefined): string {
-  if (!value) return "—";
-  const date = typeof value === "string" ? new Date(value) : value;
-  if (Number.isNaN(date.getTime())) return "—";
-  const mm = String(date.getMonth() + 1).padStart(2, "0");
-  const dd = String(date.getDate()).padStart(2, "0");
-  const yyyy = date.getFullYear();
-  const hh = String(date.getHours()).padStart(2, "0");
-  const min = String(date.getMinutes()).padStart(2, "0");
-  return `${mm}/${dd}/${yyyy} ${hh}:${min}`;
+  return formatDateTimeInZone(value);
 }
 
 export function formatBytes(bytes: number): string {
@@ -56,25 +104,17 @@ export function formatMoney(value: number | string | null | undefined): string {
 }
 
 export function formatTime(value: string | Date | null | undefined): string {
-  if (!value) return "—";
-  const date = typeof value === "string" ? new Date(value) : value;
-  if (Number.isNaN(date.getTime())) return "—";
-  return date.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  return formatTimeInZone(value);
 }
 
 export function todayIso(): string {
-  return new Date().toISOString().slice(0, 10);
+  return businessDateIso();
 }
 
 export function toLocalDateInput(date: Date): string {
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  return businessDateIso(date);
 }
 
 export function toLocalDateTimeInput(value: string | Date | null | undefined): string {
-  if (!value) return "";
-  const date = typeof value === "string" ? new Date(value) : value;
-  if (Number.isNaN(date.getTime())) return "";
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  return toZonedDateTimeInput(value);
 }

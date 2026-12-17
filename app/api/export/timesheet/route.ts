@@ -1,6 +1,7 @@
 import ExcelJS from "exceljs";
 import { ApiError, apiHandler } from "@/lib/api";
 import { requireUser } from "@/lib/auth";
+import { resolveLocationFilter } from "@/lib/location-filter";
 import { canSupervise } from "@/lib/roles";
 import { getTimesheetSummary, listEntries } from "@/lib/timesheet";
 import { isUuid } from "@/lib/validation";
@@ -31,9 +32,10 @@ export async function GET(request: Request) {
 
     const from = url.searchParams.get("from") ?? "";
     const to = url.searchParams.get("to") ?? "";
+    const { scope } = await resolveLocationFilter(url.searchParams.getAll("locations"));
     const [entries, summary] = await Promise.all([
-      listEntries({ userId, from, to }),
-      getTimesheetSummary({ userId, from, to }),
+      listEntries({ userId, from, to, locationScope: scope }),
+      getTimesheetSummary({ userId, from, to, locationScope: scope }),
     ]);
 
     const workbook = new ExcelJS.Workbook();
@@ -46,6 +48,7 @@ export async function GET(request: Request) {
       { header: "Clock Out", key: "clock_out", width: 22 },
       { header: "Break Minutes", key: "break_minutes", width: 14 },
       { header: "Total Hours", key: "total_hours", width: 12 },
+      { header: "Location", key: "location", width: 24 },
       { header: "Notes", key: "notes", width: 40 },
       { header: "Original Clock In", key: "original_clock_in", width: 22 },
       { header: "Original Clock Out", key: "original_clock_out", width: 22 },
@@ -58,6 +61,7 @@ export async function GET(request: Request) {
         clock_out: formatStamp(entry.clock_out),
         break_minutes: entry.break_minutes,
         total_hours: entry.total_hours ?? "",
+        location: entry.location_name ?? "Unassigned",
         notes: entry.notes ?? "",
         original_clock_in: formatStamp(entry.original_clock_in),
         original_clock_out: formatStamp(entry.original_clock_out),

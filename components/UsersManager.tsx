@@ -127,14 +127,45 @@ export function UsersManager({
       <div className="card overflow-hidden">
         <div className="flex flex-col gap-3 border-b border-slate-200 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
           <h2 className="text-base font-semibold text-slate-900">Team Members ({users.length})</h2>
-          <button type="button" className="btn-primary self-start" onClick={() => setAddOpen(true)}>
+          <button type="button" className="btn-primary w-full self-start sm:w-auto" onClick={() => setAddOpen(true)}>
             <PlusIcon className="h-4 w-4" />
             Add User
           </button>
         </div>
 
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[560px] text-left text-sm sm:min-w-[720px]">
+          <div className="space-y-3 p-4 lg:hidden">
+            {users.map((user) => (
+              <article key={user.id} className="rounded-xl border border-slate-200 bg-white p-4">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="break-words text-base font-bold text-slate-900">
+                      {user.name}
+                      {user.id === currentUserId ? <span className="ml-1 text-xs font-normal text-slate-400">(you)</span> : null}
+                    </p>
+                    <p className="mt-0.5 break-all text-sm text-slate-600">{user.email}</p>
+                  </div>
+                  <span
+                    className={`inline-flex shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ring-inset ${
+                      ROLE_BADGE[user.role] ?? ROLE_BADGE.user
+                    }`}
+                  >
+                    {roleLabel(user.role)}
+                  </span>
+                </div>
+                <p className="mt-2 text-xs text-slate-500">Created {formatDateTime(user.created_at)}</p>
+                <button
+                  type="button"
+                  className="btn-secondary mt-3 w-full"
+                  onClick={() => generateResetLink(user)}
+                  disabled={generatingFor === user.id}
+                >
+                  {generatingFor === user.id ? "Generating…" : "Reset password"}
+                </button>
+              </article>
+            ))}
+          </div>
+          <table className="hidden w-full min-w-[720px] text-left text-sm lg:table">
             <thead>
               <tr className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
                 <th className="px-5 py-3 font-semibold">Name</th>
@@ -165,7 +196,7 @@ export function UsersManager({
                   <td className="px-5 py-3.5 text-right">
                     <button
                       type="button"
-                      className="text-xs font-semibold text-brand-600 hover:text-brand-700 disabled:opacity-60"
+                      className="inline-flex min-h-[44px] items-center text-xs font-semibold text-brand-600 hover:text-brand-700 disabled:opacity-60"
                       onClick={() => generateResetLink(user)}
                       disabled={generatingFor === user.id}
                     >
@@ -191,7 +222,7 @@ export function UsersManager({
             role="dialog"
             aria-modal="true"
             aria-labelledby="add-user-title"
-            className="relative max-h-[calc(100dvh-3rem)] w-full max-w-md overflow-y-auto rounded-xl border border-slate-200 bg-white p-6 shadow-xl"
+            className="relative max-h-[calc(100dvh-3rem)] w-full max-w-md overflow-y-auto rounded-xl border border-slate-200 bg-white p-4 shadow-xl sm:p-6"
           >
             <div className="flex items-start justify-between">
               <div>
@@ -273,11 +304,11 @@ export function UsersManager({
                   {USER_ROLES.find((entry) => entry.value === role)?.description}
                 </p>
               </div>
-              <div className="flex justify-end gap-3 pt-2">
-                <button type="button" className="btn-secondary" onClick={() => setAddOpen(false)} disabled={saving}>
+              <div className="grid grid-cols-1 gap-2 pt-2 sm:flex sm:justify-end sm:gap-3">
+                <button type="button" className="btn-secondary w-full sm:w-auto" onClick={() => setAddOpen(false)} disabled={saving}>
                   Cancel
                 </button>
-                <button type="submit" className="btn-primary" disabled={saving}>
+                <button type="submit" className="btn-primary w-full sm:w-auto" disabled={saving}>
                   {saving ? "Creating…" : "Create User"}
                 </button>
               </div>

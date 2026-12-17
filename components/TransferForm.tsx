@@ -7,16 +7,19 @@ import { CustomerPicker } from "./CustomerPicker";
 import { VehiclePicker, type VehicleOption } from "./VehiclePicker";
 import { TRANSFER_STATUSES, US_STATES } from "@/lib/constants";
 import { todayIso } from "@/lib/format";
+import type { Customer } from "@/lib/customers";
 import type { CustomerTransfer } from "@/lib/transfers";
 
 export function TransferForm({
   mode,
   transfer,
   initialVehicle,
+  initialCustomer,
 }: {
   mode: "create" | "edit";
   transfer?: CustomerTransfer;
   initialVehicle?: { id: string; label: string; sublabel: string } | null;
+  initialCustomer?: { id: string; name: string; phone?: string | null } | null;
 }) {
   const router = useRouter();
   const [vehicleId, setVehicleId] = useState(transfer?.vehicle_id ?? initialVehicle?.id ?? "");
@@ -26,9 +29,10 @@ export function TransferForm({
   const [vehicleSublabel, setVehicleSublabel] = useState(
     transfer ? transfer.vin ?? "" : initialVehicle?.sublabel ?? "",
   );
-  const [customerId, setCustomerId] = useState(transfer?.customer_id ?? "");
+  const [selectedVehicleCustomerId, setSelectedVehicleCustomerId] = useState<string | null>(null);
+  const [customerId, setCustomerId] = useState(transfer?.customer_id ?? initialCustomer?.id ?? "");
   const [customerLabel, setCustomerLabel] = useState(
-    transfer?.linked_customer_name ?? transfer?.customer_name ?? "",
+    transfer?.linked_customer_name ?? transfer?.customer_name ?? initialCustomer?.name ?? "",
   );
   const [customerName, setCustomerName] = useState(transfer?.customer_name ?? "");
   const [customerPhone, setCustomerPhone] = useState(transfer?.customer_phone ?? "");
@@ -47,11 +51,36 @@ export function TransferForm({
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [saved, setSaved] = useState(false);
 
+  function selectCustomer(customer: Customer | null) {
+    const nextId = customer?.id ?? "";
+    setCustomerId(nextId);
+    setCustomerLabel(customer?.name ?? "");
+    if (customer) {
+      setCustomerName(customer.name ?? "");
+      setCustomerPhone(customer.phone ?? "");
+    }
+    if (vehicleId && selectedVehicleCustomerId && nextId && selectedVehicleCustomerId !== nextId) {
+      setVehicleId("");
+      setVehicleLabel("");
+      setVehicleSublabel("");
+      setDealNumber("");
+      setCurrentTitleState("");
+      setSelectedVehicleCustomerId(null);
+    }
+  }
+
   function selectVehicle(option: VehicleOption | null) {
     setVehicleId(option?.id ?? "");
     setVehicleLabel(option?.label ?? "");
     setVehicleSublabel(option?.vin ?? "");
+    setSelectedVehicleCustomerId(option?.customer_id ?? null);
     if (option) {
+      if (!customerId && option.customer_id) {
+        setCustomerId(option.customer_id);
+        setCustomerLabel(option.customer_name ?? "");
+        setCustomerName(option.customer_name ?? "");
+        setCustomerPhone(option.customer_phone ?? "");
+      }
       if (!dealNumber && option.deal_number) setDealNumber(option.deal_number);
       if (!currentTitleState && option.title_state) setCurrentTitleState(option.title_state);
     }
@@ -124,33 +153,37 @@ export function TransferForm({
         </div>
       ) : null}
 
-      <div>
-        <label htmlFor="transfer-vehicle" className="label">Vehicle (VIN)</label>
-        <VehiclePicker
-          value={vehicleId}
-          initialLabel={vehicleLabel}
-          initialSublabel={vehicleSublabel}
-          onChange={selectVehicle}
-          placeholder="Search by VIN, year, make or model…"
-        />
-        {fieldErrors.vehicle_id ? <p className="field-error">{fieldErrors.vehicle_id}</p> : null}
-      </div>
-
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <div>
+        <div className="sm:col-span-2">
           <label htmlFor="transfer-customer" className="label">Customer (select existing or add new)</label>
           <CustomerPicker
             value={customerId}
             initialLabel={customerLabel}
-            onChange={(customer) => {
-              setCustomerId(customer?.id ?? "");
-              setCustomerLabel(customer?.name ?? "");
-              if (customer) {
-                if (customer.name) setCustomerName(customer.name);
-                if (customer.phone && !customerPhone) setCustomerPhone(customer.phone);
-              }
-            }}
+            onChange={selectCustomer}
+            placeholder="Search customers or add a new one without leaving this form…"
           />
+          {fieldErrors.customer_id ? <p className="field-error">{fieldErrors.customer_id}</p> : null}
+        </div>
+        <div className="sm:col-span-2">
+          <label htmlFor="transfer-vehicle" className="label">Vehicle (VIN)</label>
+          <VehiclePicker
+            value={vehicleId}
+            initialLabel={vehicleLabel}
+            initialSublabel={vehicleSublabel}
+            onChange={selectVehicle}
+            customerId={customerId || undefined}
+            placeholder={
+              customerId
+                ? `Search vehicles associated with ${customerLabel || "the selected customer"}…`
+                : "Search by VIN, year, make or model (select a customer to filter)…"
+            }
+          />
+          {customerId ? (
+            <p className="mt-1 text-xs text-slate-500">
+              Showing vehicles associated with {customerLabel || "the selected customer"}.
+            </p>
+          ) : null}
+          {fieldErrors.vehicle_id ? <p className="field-error">{fieldErrors.vehicle_id}</p> : null}
         </div>
         <div>
           <label htmlFor="transfer-customer-name" className="label">Customer name</label>
@@ -285,7 +318,7 @@ export function TransferForm({
         </p>
       ) : null}
 
-      <button type="submit" className="btn-primary" disabled={saving}>
+      <button type="submit" className="btn-primary w-full sm:w-auto" disabled={saving}>
         {saving ? "Saving…" : mode === "create" ? "Save Transfer" : "Save Changes"}
       </button>
     </form>

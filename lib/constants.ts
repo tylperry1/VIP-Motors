@@ -20,18 +20,7 @@ function optionList<T extends readonly Option[]>(items: T) {
 
 /* ---------------------------------------------------------------- vehicles */
 
-export const SUGGESTED_LOCATIONS = [
-  "VIP Motors IN",
-  "VIP Motors OH",
-  "VIP Cincy",
-  "Customer",
-  "Another dealer",
-  "BMV",
-  "Other",
-];
-
-export const DEALERSHIP_LOCATIONS = ["VIP Motors IN", "VIP Motors OH", "VIP Cincy"];
-
+// Location options come from the central locations directory (lib/locations.ts).
 export const TITLE_HOLDERS = ["VIP Motors", "Customer", "Another dealer", "BMV", "Other"];
 
 export const VEHICLE_STATUSES = optionList([
@@ -61,7 +50,7 @@ export const TITLE_TRANSACTION_TYPES = optionList([
   { value: "dealer_handoff", label: "Dealer Handoff", tone: "blue" },
   { value: "bmv_submission", label: "BMV Submission", tone: "blue" },
   { value: "bmv_return", label: "BMV Return", tone: "green" },
-  { value: "customer_title_transfer", label: "Customer Title Transfer", tone: "green" },
+  { value: "customer_title_transfer", label: "Customer Transfer", tone: "green" },
   { value: "title_correction", label: "Title Correction", tone: "yellow" },
   { value: "title_reassignment", label: "Title Reassignment", tone: "purple" },
   { value: "other", label: "Other", tone: "slate" },
@@ -141,6 +130,19 @@ export const ALLOWED_DOCUMENT_TYPES = [
 ] as const;
 
 export const MAX_DOCUMENT_BYTES = 25 * 1024 * 1024;
+
+/** Receipt uploads accepted on expenses. */
+export const RECEIPT_MIME_TYPES = [
+  "application/pdf",
+  "image/jpeg",
+  "image/png",
+  "image/heic",
+  "image/heif",
+] as const;
+
+export const RECEIPT_EXTENSIONS = [".pdf", ".jpg", ".jpeg", ".png", ".heic", ".heif"] as const;
+export const RECEIPT_INPUT_ACCEPT =
+  ".pdf,.jpg,.jpeg,.png,.heic,.heif,application/pdf,image/jpeg,image/png,image/heic,image/heif";
 
 /* ---------------------------------------------------------------- states */
 

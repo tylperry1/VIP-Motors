@@ -37,7 +37,8 @@ export async function listDealers(search = ""): Promise<Dealer[]> {
     `SELECT d.*,
             (SELECT COUNT(*)::int FROM title_transactions t WHERE t.dealer_id = d.id) AS handoff_count
        FROM dealers d
-      WHERE ($1 = ''
+      WHERE d.deleted_at IS NULL
+        AND ($1 = ''
         OR d.name ILIKE $1
         OR COALESCE(d.contact_name, '') ILIKE $1
         OR COALESCE(d.phone, '') ILIKE $1
@@ -51,7 +52,7 @@ export async function listDealers(search = ""): Promise<Dealer[]> {
 
 export async function getDealer(id: string): Promise<Dealer | null> {
   if (!isUuid(id)) return null;
-  const rows = await query<Dealer>("SELECT * FROM dealers WHERE id = $1 LIMIT 1", [id]);
+  const rows = await query<Dealer>("SELECT * FROM dealers WHERE id = $1 AND deleted_at IS NULL LIMIT 1", [id]);
   return rows[0] ?? null;
 }
 
@@ -90,10 +91,14 @@ export function validateDealerInput(body: Record<string, unknown>): {
 }
 
 export async function createDealer(values: DealerInput, userId: string | null): Promise<Dealer> {
-  const existing = await query<{ id: string }>("SELECT id FROM dealers WHERE lower(name) = lower($1) LIMIT 1", [
-    values.name,
-  ]);
+  const existing = await query<{ id: string; deleted_at: string | null }>(
+    "SELECT id, deleted_at FROM dealers WHERE lower(name) = lower($1) LIMIT 1",
+    [values.name],
+  );
   if (existing[0]) {
+    if (existing[0].deleted_at) {
+      throw new ApiError(409, "A dealer with this name is archived. Restore it from Recently Deleted or use another name.");
+    }
     const updated = await updateDealer(existing[0].id, values);
     return updated;
   }
@@ -122,7 +127,7 @@ export async function updateDealer(id: string, values: DealerInput): Promise<Dea
     `UPDATE dealers
         SET name = $2, contact_name = $3, phone = $4, email = $5, address = $6,
             city = $7, state = $8, zip = $9, notes = $10
-      WHERE id = $1
+      WHERE id = $1 AND deleted_at IS NULL
       RETURNING *`,
     [
       id,
@@ -151,7 +156,10 @@ export async function findOrCreateDealer(
 ): Promise<Dealer | null> {
   if (input.dealer_id) {
     if (!isUuid(input.dealer_id)) throw new ApiError(400, "Select a valid dealer.");
-    const found = await client.query<Dealer>("SELECT * FROM dealers WHERE id = $1 LIMIT 1", [input.dealer_id]);
+    const found = await client.query<Dealer>(
+      "SELECT * FROM dealers WHERE id = $1 AND deleted_at IS NULL LIMIT 1",
+      [input.dealer_id],
+    );
     if (!found.rows[0]) throw new ApiError(400, "Selected dealer not found.");
     return found.rows[0];
   }
@@ -171,7 +179,19 @@ export async function findOrCreateDealer(
     notes: (input.notes ?? "").trim() || null,
   };
 
-  const existing = await client.query<Dealer>("SELECT * FROM dealers WHERE lower(name) = lower($1) LIMIT 1", [name]);
+  const existing = await client.query<Dealer & { deleted_at: string | null }>(
+    "SELECT * FROM dealers WHERE lower(name) = lower($1) AND deleted_at IS NULL LIMIT 1",
+    [name],
+  );
+  if (!existing.rows[0]) {
+    const archived = await client.query<{ id: string }>(
+      "SELECT id FROM dealers WHERE lower(name) = lower($1) AND deleted_at IS NOT NULL LIMIT 1",
+      [name],
+    );
+    if (archived.rows[0]) {
+      throw new ApiError(409, "This dealer is archived. Restore it from Recently Deleted or choose another dealer.");
+    }
+  }
   if (existing.rows[0]) {
     const current = existing.rows[0];
     const merged = {

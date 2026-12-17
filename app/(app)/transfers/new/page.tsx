@@ -2,21 +2,27 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { TransferForm } from "@/components/TransferForm";
 import { requirePageUser } from "@/lib/auth";
+import { getCustomer } from "@/lib/customers";
 import { getVehicle } from "@/lib/vehicles";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "New Customer Title Transfer" };
 
-type SearchParams = Promise<{ vehicleId?: string }>;
+type SearchParams = Promise<{ vehicleId?: string; customerId?: string }>;
 
 export default async function NewTransferPage({ searchParams }: { searchParams: SearchParams }) {
   await requirePageUser();
   const params = await searchParams;
-  const vehicle = params.vehicleId ? await getVehicle(params.vehicleId) : null;
+  const [vehicle, requestedCustomer] = await Promise.all([
+    params.vehicleId ? getVehicle(params.vehicleId) : Promise.resolve(null),
+    params.customerId ? getCustomer(params.customerId) : Promise.resolve(null),
+  ]);
+  const customer =
+    requestedCustomer ?? (vehicle?.customer_id ? await getCustomer(vehicle.customer_id) : null);
 
   return (
     <div className="mx-auto max-w-3xl">
-      <Link href="/transfers" className="text-sm font-medium text-brand-700 hover:text-brand-600">
+      <Link href="/transfers" className="inline-flex min-h-[44px] items-center text-sm font-medium text-brand-700 hover:text-brand-600">
         ← Back to Customer Title Transfers
       </Link>
       <h1 className="mt-3 text-2xl font-bold tracking-tight text-slate-900">New Customer Title Transfer</h1>
@@ -26,6 +32,7 @@ export default async function NewTransferPage({ searchParams }: { searchParams: 
       <div className="card mt-6 p-5 sm:p-6">
         <TransferForm
           mode="create"
+          initialCustomer={customer ? { id: customer.id, name: customer.name, phone: customer.phone } : null}
           initialVehicle={
             vehicle
               ? {

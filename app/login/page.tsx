@@ -11,7 +11,7 @@ export const metadata: Metadata = { title: "Sign In" };
 
 export default async function LoginPage() {
   const currentUser = await getCurrentUser();
-  if (currentUser) redirect("/vehicles");
+  if (currentUser) redirect("/dashboard");
 
   const [{ count }] = await query<{ count: number }>("SELECT COUNT(*)::int AS count FROM users");
   if (count === 0) redirect("/setup");

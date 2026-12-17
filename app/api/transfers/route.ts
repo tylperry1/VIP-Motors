@@ -1,5 +1,6 @@
 import { ApiError, apiHandler, readJson } from "@/lib/api";
 import { requireUser } from "@/lib/auth";
+import { resolveLocationFilter } from "@/lib/location-filter";
 import { createTransfer, listTransfers, validateTransferInput } from "@/lib/transfers";
 
 export const dynamic = "force-dynamic";
@@ -8,10 +9,12 @@ export async function GET(request: Request) {
   return apiHandler(async () => {
     await requireUser();
     const url = new URL(request.url);
+    const { scope } = await resolveLocationFilter(url.searchParams.getAll("locations"));
     const transfers = await listTransfers({
       status: url.searchParams.get("status") ?? "",
       outstanding: url.searchParams.get("outstanding") === "1",
       search: url.searchParams.get("search") ?? "",
+      locationScope: scope,
     });
     return Response.json({ transfers });
   });

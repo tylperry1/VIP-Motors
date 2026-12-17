@@ -4,7 +4,10 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AlertIcon, CheckCircleIcon } from "./Icons";
 import { CustomerPicker } from "./CustomerPicker";
-import { DEALERSHIP_LOCATIONS, SUGGESTED_LOCATIONS, VEHICLE_STATUSES } from "@/lib/constants";
+import { DealPicker } from "./DealPicker";
+import { LocationSelect, type LocationOption } from "./LocationSelect";
+import type { Deal } from "@/lib/deals";
+import { VEHICLE_STATUSES } from "@/lib/constants";
 import { normalizeVin, validateVin } from "@/lib/validation";
 import type { Vehicle } from "@/lib/vehicles";
 
@@ -20,8 +23,19 @@ type DecodeResult = {
   details: { label: string; value: string }[];
 };
 
-export function VehicleForm({ mode, vehicle }: { mode: "create" | "edit"; vehicle?: Vehicle }) {
+export function VehicleForm({
+  mode,
+  vehicle,
+  locations,
+  presetCustomer,
+}: {
+  mode: "create" | "edit";
+  vehicle?: Vehicle;
+  locations: LocationOption[];
+  presetCustomer?: { id: string; name: string; dealership_location?: string | null } | null;
+}) {
   const router = useRouter();
+  const firstLocation = locations.find((location) => location.active !== false)?.name ?? "";
   const [vin, setVin] = useState(vehicle?.vin ?? "");
   const [nonstandardVin, setNonstandardVin] = useState(false);
   const [year, setYear] = useState(vehicle ? String(vehicle.year) : "");
@@ -31,12 +45,14 @@ export function VehicleForm({ mode, vehicle }: { mode: "create" | "edit"; vehicl
   const [bodyStyle, setBodyStyle] = useState(vehicle?.body_style ?? "");
   const [exteriorColor, setExteriorColor] = useState(vehicle?.exterior_color ?? "");
   const [dealNumber, setDealNumber] = useState(vehicle?.deal_number ?? "");
-  const [customerId, setCustomerId] = useState(vehicle?.customer_id ?? "");
-  const [customerLabel, setCustomerLabel] = useState(vehicle?.customer_name ?? "");
+  const [dealId, setDealId] = useState(vehicle?.deal_id ?? "");
+  const [dealLabel, setDealLabel] = useState(vehicle?.deal_number ?? "");
+  const [customerId, setCustomerId] = useState(vehicle?.customer_id ?? presetCustomer?.id ?? "");
+  const [customerLabel, setCustomerLabel] = useState(vehicle?.customer_name ?? presetCustomer?.name ?? "");
   const [dealershipLocation, setDealershipLocation] = useState(
-    vehicle?.dealership_location ?? DEALERSHIP_LOCATIONS[0],
+    vehicle?.dealership_location || presetCustomer?.dealership_location || firstLocation,
   );
-  const [vehicleLocation, setVehicleLocation] = useState(vehicle?.vehicle_location ?? DEALERSHIP_LOCATIONS[0]);
+  const [vehicleLocation, setVehicleLocation] = useState(vehicle?.vehicle_location || firstLocation);
   const [status, setStatus] = useState(vehicle?.status ?? "in_inventory");
   const [notes, setNotes] = useState(vehicle?.notes ?? "");
 
@@ -133,6 +149,7 @@ export function VehicleForm({ mode, vehicle }: { mode: "create" | "edit"; vehicl
       body_style: bodyStyle,
       exterior_color: exteriorColor,
       deal_number: dealNumber,
+      deal_id: dealId || null,
       customer_id: customerId || null,
       dealership_location: dealershipLocation,
       vehicle_location: vehicleLocation,
@@ -190,20 +207,24 @@ export function VehicleForm({ mode, vehicle }: { mode: "create" | "edit"; vehicl
         </label>
         <input
           id="vin"
-          className={`input font-mono uppercase ${fieldErrors.vin ? "input-error" : ""}`}
+          className={`input h-12 font-mono text-base uppercase ${fieldErrors.vin ? "input-error" : ""}`}
           value={vin}
           onChange={(event) => setVin(event.target.value.toUpperCase().replace(/[^A-Z0-9\s-]/g, ""))}
           placeholder="Enter the VIN"
           maxLength={30}
+          autoCapitalize="characters"
+          autoCorrect="off"
+          spellCheck={false}
+          enterKeyHint="next"
           required
         />
         {fieldErrors.vin ? <p className="field-error">{fieldErrors.vin}</p> : null}
-        <label className="mt-2 flex items-center gap-2 text-xs text-slate-600">
+        <label className="mt-2 flex min-h-[44px] items-center gap-2 text-sm text-slate-600">
           <input
             type="checkbox"
             checked={nonstandardVin}
             onChange={(event) => setNonstandardVin(event.target.checked)}
-            className="h-4 w-4 rounded border-slate-300"
+            className="h-5 w-5 rounded border-slate-300"
           />
           Non-standard VIN (historical or short VIN)
         </label>
@@ -218,7 +239,7 @@ export function VehicleForm({ mode, vehicle }: { mode: "create" | "edit"; vehicl
           </p>
         ) : null}
         {decodedDetails.length > 0 ? (
-          <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 rounded-lg bg-slate-50 px-3 py-2 text-xs sm:grid-cols-3">
+          <dl className="mt-2 grid grid-cols-1 gap-x-4 gap-y-1 rounded-lg bg-slate-50 px-3 py-2 text-xs min-[380px]:grid-cols-2 sm:grid-cols-3">
             {decodedDetails.map((detail) => (
               <div key={detail.label}>
                 <dt className="text-slate-400">{detail.label}</dt>
@@ -292,53 +313,84 @@ export function VehicleForm({ mode, vehicle }: { mode: "create" | "edit"; vehicl
             id="deal_number"
             className="input"
             value={dealNumber}
-            onChange={(event) => setDealNumber(event.target.value)}
+            onChange={(event) => {
+              setDealNumber(event.target.value);
+              setDealId("");
+              setDealLabel("");
+            }}
+            placeholder="Enter a new deal number or select an existing deal"
           />
+          {fieldErrors.deal_number ? <p className="field-error">{fieldErrors.deal_number}</p> : null}
+          <div className="mt-2">
+            <DealPicker
+              value={dealId}
+              initialLabel={dealLabel}
+              customerId={customerId || undefined}
+              onChange={(deal: Deal | null) => {
+                setDealId(deal?.id ?? "");
+                setDealLabel(deal?.deal_number ?? "");
+                if (deal) {
+                  setDealNumber(deal.deal_number);
+                  if (deal.customer_id && deal.customer_id !== customerId) {
+                    setCustomerId(deal.customer_id);
+                    setCustomerLabel(deal.customer_name ?? "");
+                  }
+                  if (deal.dealership_location) setDealershipLocation(deal.dealership_location);
+                }
+              }}
+              placeholder={customerId ? "Select existing deal for this customer…" : "Select existing deal…"}
+            />
+          </div>
         </div>
         <div className="sm:col-span-2">
           <label htmlFor="customer" className="label">Customer (optional)</label>
           <CustomerPicker
             value={customerId}
             initialLabel={customerLabel}
+            locations={locations}
             onChange={(customer) => {
-              setCustomerId(customer?.id ?? "");
+              const nextId = customer?.id ?? "";
+              setCustomerId(nextId);
               setCustomerLabel(customer?.name ?? "");
+              setDealId("");
+              setDealLabel("");
+              if (customer) {
+                if (mode === "create" && customer.dealership_location) {
+                  setDealershipLocation(customer.dealership_location);
+                }
+              }
             }}
           />
           {fieldErrors.customer_id ? <p className="field-error">{fieldErrors.customer_id}</p> : null}
+          {customerId ? (
+            <p className="mt-1 text-xs text-slate-500">
+              Selected customer will be linked by customer record ID. Existing deals can be searched above or a new deal
+              number entered manually.
+            </p>
+          ) : null}
         </div>
         <div>
           <label htmlFor="dealership_location" className="label">Dealership location</label>
-          <input
+          <LocationSelect
             id="dealership_location"
-            className={`input ${fieldErrors.dealership_location ? "input-error" : ""}`}
-            list="dealership-locations"
+            locations={locations}
             value={dealershipLocation}
-            onChange={(event) => setDealershipLocation(event.target.value)}
-            required
+            onChange={setDealershipLocation}
+            placeholder="Select dealership location…"
+            allowClear={false}
           />
-          <datalist id="dealership-locations">
-            {DEALERSHIP_LOCATIONS.map((location) => (
-              <option key={location} value={location} />
-            ))}
-          </datalist>
           {fieldErrors.dealership_location ? <p className="field-error">{fieldErrors.dealership_location}</p> : null}
         </div>
         <div>
           <label htmlFor="vehicle_location" className="label">Vehicle location</label>
-          <input
+          <LocationSelect
             id="vehicle_location"
-            className={`input ${fieldErrors.vehicle_location ? "input-error" : ""}`}
-            list="vehicle-locations"
+            locations={locations}
             value={vehicleLocation}
-            onChange={(event) => setVehicleLocation(event.target.value)}
-            required
+            onChange={setVehicleLocation}
+            placeholder="Select vehicle location…"
+            allowClear={false}
           />
-          <datalist id="vehicle-locations">
-            {SUGGESTED_LOCATIONS.map((location) => (
-              <option key={location} value={location} />
-            ))}
-          </datalist>
           {fieldErrors.vehicle_location ? <p className="field-error">{fieldErrors.vehicle_location}</p> : null}
         </div>
         <div>
@@ -364,8 +416,8 @@ export function VehicleForm({ mode, vehicle }: { mode: "create" | "edit"; vehicl
         />
       </div>
 
-      <div className="flex flex-wrap gap-3">
-        <button type="submit" className="btn-primary" disabled={saving}>
+      <div className="grid grid-cols-1 gap-2 min-[420px]:grid-cols-2">
+        <button type="submit" className="btn-primary w-full" disabled={saving}>
           {saving ? "Saving…" : mode === "create" ? "Save Vehicle" : "Save Changes"}
         </button>
       </div>

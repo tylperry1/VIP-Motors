@@ -21,6 +21,19 @@ export default async function AdministrationPage() {
       <h1 className="text-2xl font-bold tracking-tight text-slate-900">Administration</h1>
       <p className="mt-1 text-sm text-slate-500">Manage user accounts, password reset links and security policy.</p>
 
+      <div className="card mt-5 flex flex-wrap items-center justify-between gap-3 p-4">
+        <div>
+          <h2 className="text-sm font-semibold text-slate-900">Recently Deleted</h2>
+          <p className="text-xs text-slate-500">
+            Restore archived vehicles, customers, titles, transfers, dealers, expenses, time entries and documents, or
+            permanently delete records with no blocking dependencies.
+          </p>
+        </div>
+        <Link href="/settings/recently-deleted" className="btn-secondary">
+          Open Recently Deleted
+        </Link>
+      </div>
+
       {master ? (
         <div className="card mt-5 flex flex-wrap items-center justify-between gap-3 p-4">
           <div>

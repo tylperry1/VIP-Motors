@@ -3,6 +3,7 @@ import { apiHandler } from "@/lib/api";
 import { requireUser } from "@/lib/auth";
 import { EXPENSE_CATEGORIES, PAYMENT_METHODS } from "@/lib/constants";
 import { getExpenseTotals, listExpensesForExport } from "@/lib/expenses";
+import { resolveLocationFilter } from "@/lib/location-filter";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -12,14 +13,21 @@ export async function GET(request: Request) {
   return apiHandler(async () => {
     await requireUser();
     const url = new URL(request.url);
+    const { scope } = await resolveLocationFilter(url.searchParams.getAll("locations"));
     const filters = {
       from: url.searchParams.get("from") ?? "",
       to: url.searchParams.get("to") ?? "",
       category: url.searchParams.get("category") ?? "",
       search: url.searchParams.get("search") ?? "",
       vehicleId: url.searchParams.get("vehicleId") ?? "",
+      view: url.searchParams.get("view") ?? "",
+      paymentMethod: url.searchParams.get("payment_method") ?? url.searchParams.get("paymentMethod") ?? "",
+      location: url.searchParams.get("location") ?? "",
+      locationScope: scope,
+      vin: url.searchParams.get("vin") ?? "",
+      customerId: url.searchParams.get("customerId") ?? "",
     };
-    const [rows, totals] = await Promise.all([listExpensesForExport(filters), getExpenseTotals()]);
+    const [rows, totals] = await Promise.all([listExpensesForExport(filters), getExpenseTotals(scope)]);
 
     const workbook = new ExcelJS.Workbook();
     workbook.creator = "VIP Motors Title Tracker";

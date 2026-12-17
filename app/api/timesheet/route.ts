@@ -1,5 +1,6 @@
 import { ApiError, apiHandler, readJson } from "@/lib/api";
 import { requireUser } from "@/lib/auth";
+import { resolveLocationFilter } from "@/lib/location-filter";
 import { canSupervise } from "@/lib/roles";
 import { createManualEntry, getTimesheetSummary, listEntries } from "@/lib/timesheet";
 import { isUuid } from "@/lib/validation";
@@ -19,9 +20,10 @@ export async function GET(request: Request) {
 
     const from = url.searchParams.get("from") ?? "";
     const to = url.searchParams.get("to") ?? "";
+    const { scope } = await resolveLocationFilter(url.searchParams.getAll("locations"));
     const [entries, summary] = await Promise.all([
-      listEntries({ userId, from, to }),
-      getTimesheetSummary({ userId, from, to }),
+      listEntries({ userId, from, to, locationScope: scope }),
+      getTimesheetSummary({ userId, from, to, locationScope: scope }),
     ]);
     return Response.json({ entries, summary, userId });
   });

@@ -9,10 +9,18 @@ const TONES: Record<Tone, string> = {
   purple: "bg-violet-50 text-violet-800 ring-violet-200",
 };
 
-export function Badge({ tone = "slate", children }: { tone?: Tone; children: React.ReactNode }) {
+export function Badge({
+  tone = "slate",
+  className = "",
+  children,
+}: {
+  tone?: Tone;
+  className?: string;
+  children: React.ReactNode;
+}) {
   return (
     <span
-      className={`inline-flex items-center whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset ${TONES[tone]}`}
+      className={`inline-flex items-center whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset ${TONES[tone]} ${className}`}
     >
       {children}
     </span>

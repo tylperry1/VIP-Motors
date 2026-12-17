@@ -150,6 +150,6 @@ export async function POST(request: Request) {
       details: { twoFactor: true, method: usedRecovery ? "recovery" : "totp" },
     });
 
-    return Response.json({ ok: true, redirectTo: "/vehicles" });
+    return Response.json({ ok: true, redirectTo: "/dashboard" });
   });
 }

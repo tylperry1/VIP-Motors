@@ -2,15 +2,18 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AlertIcon, DownloadIcon, PencilIcon, TrashIcon } from "./Icons";
+import { BulkActionBar, BulkSelectCheckbox, BulkSelectionProvider } from "./BulkSelection";
+import { QuickClock, type QuickClockEntry } from "./QuickClock";
+import { canBulkArchive, canBulkPermanentDelete } from "@/lib/bulk-action-types";
 import {
   formatDate,
   formatDateTime,
   formatHours,
   formatTime,
-  toLocalDateInput,
   toLocalDateTimeInput,
   todayIso,
 } from "@/lib/format";
+import { BUSINESS_TIMEZONE_LABEL, zonedDateTimeInputToIso } from "@/lib/timezone";
 
 type Entry = {
   id: string;
@@ -23,6 +26,8 @@ type Entry = {
   notes: string | null;
   original_clock_in: string;
   original_clock_out: string | null;
+  location_id: string | null;
+  location_name: string | null;
   work_date: string;
 };
 
@@ -38,15 +43,44 @@ export function TimesheetClient({
   currentUser,
   users,
   canSupervise,
+  initialUserId,
+  initialFrom,
+  initialTo,
+  initialActive = null,
+  serverNowIso,
+  locations = [],
+  initialLocationTokens = [],
+  defaultClockLocationId = null,
+  scopeLabel = "All Locations",
 }: {
   currentUser: { id: string; name: string; role: string };
   users: { id: string; name: string }[];
   canSupervise: boolean;
+  initialUserId?: string;
+  initialFrom?: string;
+  initialTo?: string;
+  initialActive?: QuickClockEntry | null;
+  serverNowIso: string;
+  locations?: { id: string; name: string }[];
+  initialLocationTokens?: string[];
+  defaultClockLocationId?: string | null;
+  scopeLabel?: string;
 }) {
-  const now = useMemo(() => new Date(), []);
-  const [selectedUserId, setSelectedUserId] = useState(currentUser.id);
-  const [from, setFrom] = useState(() => toLocalDateInput(new Date(now.getFullYear(), now.getMonth(), 1)));
-  const [to, setTo] = useState(() => todayIso());
+  const [selectedUserId, setSelectedUserId] = useState(() =>
+    canSupervise && initialUserId && users.some((user) => user.id === initialUserId)
+      ? initialUserId
+      : currentUser.id,
+  );
+  const [from, setFrom] = useState(() => initialFrom || `${todayIso().slice(0, 8)}01`);
+  const [to, setTo] = useState(() => initialTo || todayIso());
+  const [locationTokens, setLocationTokens] = useState<string[]>(initialLocationTokens);
+  const locationSummary =
+    locationTokens.length === 0
+      ? "All locations"
+      : locationTokens
+          .map((token) => (token === "unassigned" ? "Unassigned" : locations.find((location) => location.id === token)?.name))
+          .filter(Boolean)
+          .join(", ");
 
   const [entries, setEntries] = useState<Entry[]>([]);
   const [summary, setSummary] = useState<Summary>({ today: 0, week: 0, month: 0, range: 0, activeCount: 0 });
@@ -55,29 +89,36 @@ export function TimesheetClient({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const [clockNotes, setClockNotes] = useState("");
-  const [clockBreak, setClockBreak] = useState("0");
-
   const [manualDate, setManualDate] = useState(todayIso());
   const [manualStart, setManualStart] = useState("08:00");
   const [manualEnd, setManualEnd] = useState("17:00");
   const [manualBreak, setManualBreak] = useState("30");
   const [manualNotes, setManualNotes] = useState("");
+  const [manualLocation, setManualLocation] = useState(defaultClockLocationId ?? "");
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editIn, setEditIn] = useState("");
   const [editOut, setEditOut] = useState("");
   const [editBreak, setEditBreak] = useState("0");
   const [editNotes, setEditNotes] = useState("");
+  const [editLocation, setEditLocation] = useState("");
   const [editReason, setEditReason] = useState("");
 
   const isSelf = selectedUserId === currentUser.id;
+  const canArchiveEntries = canBulkArchive(currentUser.role, "time_entry");
+  const canDeleteEntryPermanent = canBulkPermanentDelete(currentUser.role);
+  const bulkItems = entries.map((entry) => ({
+    id: entry.id,
+    label: `${formatDate(entry.work_date)} · ${formatTime(entry.clock_in)}${entry.clock_out ? ` – ${formatTime(entry.clock_out)}` : " (open)"}`,
+    detail: entry.notes,
+  }));
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
       const params = new URLSearchParams({ userId: selectedUserId, from, to });
+      for (const token of locationTokens) params.append("locations", token);
       const response = await fetch(`/api/timesheet?${params.toString()}`, { cache: "no-store" });
       const data = (await response.json().catch(() => ({}))) as {
         entries?: Entry[];
@@ -95,13 +136,11 @@ export function TimesheetClient({
     } finally {
       setLoading(false);
     }
-  }, [selectedUserId, from, to]);
+  }, [selectedUserId, from, to, locationTokens, scopeLabel]);
 
   useEffect(() => {
     void load();
   }, [load]);
-
-  const activeEntry = isSelf ? entries.find((entry) => !entry.clock_out) ?? null : null;
 
   const grouped = useMemo(() => {
     const map = new Map<string, Entry[]>();
@@ -113,45 +152,15 @@ export function TimesheetClient({
     return Array.from(map.entries()).sort((a, b) => (a[0] < b[0] ? 1 : -1));
   }, [entries]);
 
-  async function clock(action: "in" | "out") {
-    setBusy(true);
-    setError(null);
-    setNotice(null);
-    try {
-      const response = await fetch("/api/timesheet/clock", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(
-          action === "in"
-            ? { action, notes: clockNotes }
-            : { action, notes: clockNotes, break_minutes: Number(clockBreak || 0) },
-        ),
-      });
-      const data = (await response.json().catch(() => ({}))) as { error?: string };
-      if (!response.ok) {
-        setError(data.error ?? "Unable to update the clock.");
-        return;
-      }
-      setClockNotes("");
-      if (action === "out") setClockBreak("0");
-      setNotice(action === "in" ? "Clocked in." : "Clocked out.");
-      await load();
-    } catch {
-      setError("Network error. Please try again.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
   async function addManual(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
     setError(null);
     setNotice(null);
     try {
-      const start = new Date(`${manualDate}T${manualStart}:00`);
-      const end = new Date(`${manualDate}T${manualEnd}:00`);
-      if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
+      const startIso = zonedDateTimeInputToIso(`${manualDate}T${manualStart}`);
+      const endIso = zonedDateTimeInputToIso(`${manualDate}T${manualEnd}`);
+      if (!startIso || !endIso) {
         setError("Enter a valid date and start/end time.");
         return;
       }
@@ -159,10 +168,11 @@ export function TimesheetClient({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          clock_in: start.toISOString(),
-          clock_out: end.toISOString(),
+          clock_in: startIso,
+          clock_out: endIso,
           break_minutes: Number(manualBreak || 0),
           notes: manualNotes,
+          location_id: manualLocation || undefined,
           user_id: isSelf ? undefined : selectedUserId,
         }),
       });
@@ -187,6 +197,7 @@ export function TimesheetClient({
     setEditOut(toLocalDateTimeInput(entry.clock_out));
     setEditBreak(String(entry.break_minutes));
     setEditNotes(entry.notes ?? "");
+    setEditLocation(entry.location_id ?? "");
     setEditReason("");
     setError(null);
     setNotice(null);
@@ -197,13 +208,13 @@ export function TimesheetClient({
     setError(null);
     setNotice(null);
     try {
-      const inDate = new Date(editIn);
-      const outDate = editOut ? new Date(editOut) : null;
-      if (Number.isNaN(inDate.getTime())) {
+      const inIso = zonedDateTimeInputToIso(editIn);
+      const outIso = editOut.trim() ? zonedDateTimeInputToIso(editOut) : null;
+      if (!inIso) {
         setError("Enter a valid clock-in time.");
         return;
       }
-      if (outDate && Number.isNaN(outDate.getTime())) {
+      if (editOut.trim() && !outIso) {
         setError("Enter a valid clock-out time, or leave it blank for an open shift.");
         return;
       }
@@ -211,19 +222,26 @@ export function TimesheetClient({
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          clock_in: inDate.toISOString(),
-          clock_out: outDate ? outDate.toISOString() : null,
+          clock_in: inIso,
+          clock_out: outIso,
           break_minutes: Number(editBreak || 0),
           notes: editNotes,
+          location_id: editLocation,
           reason: editReason,
         }),
       });
-      const data = (await response.json().catch(() => ({}))) as { error?: string; fields?: Record<string, string> };
-      if (!response.ok) {
+      const data = (await response.json().catch(() => ({}))) as {
+        entry?: Entry;
+        error?: string;
+        fields?: Record<string, string>;
+      };
+      // Only show the success confirmation after the database returned the saved row.
+      if (!response.ok || !data.entry || data.entry.id !== entryId) {
         setError(data.fields ? Object.values(data.fields)[0] : data.error ?? "Unable to save the correction.");
         return;
       }
       setEditingId(null);
+      setEntries((current) => current.map((item) => (item.id === entryId ? data.entry as Entry : item)));
       setNotice("Correction saved and recorded in the audit history.");
       await load();
     } catch {
@@ -259,10 +277,40 @@ export function TimesheetClient({
     }
   }
 
-  const exportHref = `/api/export/timesheet?userId=${encodeURIComponent(selectedUserId)}&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`;
+  const exportParams = new URLSearchParams({ userId: selectedUserId, from, to });
+  for (const token of locationTokens) exportParams.append("locations", token);
+  const exportHref = `/api/export/timesheet?${exportParams.toString()}`;
 
   return (
-    <div className="space-y-6">
+    <BulkSelectionProvider
+      recordType="time_entry"
+      items={bulkItems}
+      canArchive={canArchiveEntries}
+      canDeletePermanent={canDeleteEntryPermanent}
+      onCompleted={(ids) => {
+        setEntries((current) => current.filter((entry) => !ids.includes(entry.id)));
+        void load();
+      }}
+    >
+    <div className="space-y-5 sm:space-y-6">
+      {isSelf ? (
+        <QuickClock
+          variant="page"
+          initialActive={initialActive}
+          serverNowIso={serverNowIso}
+          allowDetails
+          onChanged={() => void load()}
+          locations={locations}
+          defaultLocationId={defaultClockLocationId}
+        />
+      ) : (
+        <section className="card p-4 sm:p-5">
+          <h2 className="text-base font-semibold text-slate-900">Clock</h2>
+          <p className="mt-1 text-sm text-slate-600">
+            Viewing another user&apos;s timesheet. Clock actions are per user.
+          </p>
+        </section>
+      )}
       {error ? (
         <div role="alert" className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-sm text-red-700">
           <AlertIcon className="mt-0.5 h-4 w-4 shrink-0" />
@@ -275,71 +323,7 @@ export function TimesheetClient({
         </div>
       ) : null}
 
-      <section className="card p-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="text-base font-semibold text-slate-900">Clock</h2>
-            {isSelf ? (
-              <p className="mt-1 text-sm text-slate-600">
-                {activeEntry ? (
-                  <>
-                    <span className="font-semibold text-emerald-700">Clocked in</span> since {formatDateTime(activeEntry.clock_in)}
-                  </>
-                ) : (
-                  "Not clocked in"
-                )}
-              </p>
-            ) : (
-              <p className="mt-1 text-sm text-slate-600">Viewing another user&apos;s timesheet. Clock actions are per user.</p>
-            )}
-          </div>
-          {isSelf ? (
-            activeEntry ? (
-              <div className="flex flex-wrap items-end gap-2">
-                <div className="w-28">
-                  <label htmlFor="clock-break" className="label">Break min</label>
-                  <input
-                    id="clock-break"
-                    className="input py-2"
-                    inputMode="numeric"
-                    value={clockBreak}
-                    onChange={(event) => setClockBreak(event.target.value.replace(/\D/g, ""))}
-                  />
-                </div>
-                <div className="min-w-[160px]">
-                  <label htmlFor="clock-notes" className="label">Notes</label>
-                  <input
-                    id="clock-notes"
-                    className="input py-2"
-                    value={clockNotes}
-                    onChange={(event) => setClockNotes(event.target.value)}
-                  />
-                </div>
-                <button type="button" className="btn-primary" onClick={() => clock("out")} disabled={busy}>
-                  Clock Out
-                </button>
-              </div>
-            ) : (
-              <div className="flex flex-wrap items-end gap-2">
-                <div className="min-w-[160px]">
-                  <label htmlFor="clock-notes-in" className="label">Notes (optional)</label>
-                  <input
-                    id="clock-notes-in"
-                    className="input py-2"
-                    value={clockNotes}
-                    onChange={(event) => setClockNotes(event.target.value)}
-                  />
-                </div>
-                <button type="button" className="btn-primary" onClick={() => clock("in")} disabled={busy}>
-                  Clock In
-                </button>
-              </div>
-            )
-          ) : null}
-        </div>
-      </section>
-
-      <section className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+      <section className="grid grid-cols-1 gap-3 min-[380px]:grid-cols-2 lg:grid-cols-4">
         {[
           { label: "Hours today", value: summary.today },
           { label: "Hours this week", value: summary.week },
@@ -353,9 +337,9 @@ export function TimesheetClient({
         ))}
       </section>
 
-      <section className="card p-5">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div className="flex flex-wrap items-end gap-3">
+      <section className="card p-4 sm:p-5">
+        <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between">
+          <div className="grid grid-cols-1 gap-3 min-[380px]:grid-cols-2 sm:flex sm:flex-wrap sm:items-end">
             {canSupervise ? (
               <div>
                 <label htmlFor="timesheet-user" className="label">User</label>
@@ -394,14 +378,71 @@ export function TimesheetClient({
                 onChange={(event) => setTo(event.target.value)}
               />
             </div>
+            <div>
+              <span className="label">Dealership location</span>
+              <details className="relative">
+                <summary
+                  className="input flex min-h-[44px] cursor-pointer list-none items-center justify-between gap-2 py-2 text-left [&::-webkit-details-marker]:hidden"
+                  aria-label={`Timesheet location filter: ${locationSummary}`}
+                >
+                  <span className="min-w-0 truncate">{locationSummary}</span>
+                  <span aria-hidden="true" className="text-slate-400">▾</span>
+                </summary>
+                <div className="absolute left-0 z-40 mt-1 max-h-72 w-64 overflow-y-auto rounded-lg border border-slate-200 bg-white p-2 shadow-xl">
+                  <label className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-md px-2 py-2 text-sm text-slate-700 hover:bg-slate-50">
+                    <input
+                      type="checkbox"
+                      className="h-5 w-5 rounded border-slate-300"
+                      checked={locationTokens.includes("unassigned")}
+                      onChange={(event) =>
+                        setLocationTokens((current) =>
+                          event.target.checked
+                            ? [...current.filter((token) => token !== "unassigned"), "unassigned"]
+                            : current.filter((token) => token !== "unassigned"),
+                        )
+                      }
+                    />
+                    Unassigned
+                  </label>
+                  {locations.map((location) => (
+                    <label
+                      key={location.id}
+                      className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-md px-2 py-2 text-sm text-slate-700 hover:bg-slate-50"
+                    >
+                      <input
+                        type="checkbox"
+                        className="h-5 w-5 rounded border-slate-300"
+                        checked={locationTokens.includes(location.id)}
+                        onChange={(event) =>
+                          setLocationTokens((current) =>
+                            event.target.checked
+                              ? [...current.filter((token) => token !== location.id), location.id]
+                              : current.filter((token) => token !== location.id),
+                          )
+                        }
+                      />
+                      <span className="min-w-0 truncate">{location.name}</span>
+                    </label>
+                  ))}
+                  <button
+                    type="button"
+                    className="mt-1 flex min-h-[44px] w-full items-center justify-center rounded-md border border-slate-200 px-2 text-xs font-semibold text-brand-700 hover:bg-brand-50"
+                    onClick={() => setLocationTokens([])}
+                  >
+                    Clear filters
+                  </button>
+                </div>
+              </details>
+            </div>
           </div>
-          <a href={exportHref} className="btn-secondary">
+          <a href={exportHref} className="btn-secondary w-full sm:w-auto">
             <DownloadIcon className="h-4 w-4" /> Export Excel
           </a>
         </div>
+        <p className="mt-2 text-xs text-slate-500">Global location view: {scopeLabel}</p>
       </section>
 
-      <section className="card p-5">
+      <section className="card p-4 sm:p-5">
         <h2 className="text-base font-semibold text-slate-900">Add manual time entry</h2>
         <p className="mt-1 text-xs text-slate-500">
           {isSelf ? "For yourself." : `For ${users.find((user) => user.id === selectedUserId)?.name ?? "the selected user"}.`}
@@ -451,6 +492,22 @@ export function TimesheetClient({
             />
           </div>
           <div>
+            <label htmlFor="manual-location" className="label">Location</label>
+            <select
+              id="manual-location"
+              className="input py-2"
+              value={manualLocation}
+              onChange={(event) => setManualLocation(event.target.value)}
+            >
+              <option value="">Unassigned</option>
+              {locations.map((location) => (
+                <option key={location.id} value={location.id}>
+                  {location.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
             <label htmlFor="manual-notes-field" className="label">Notes</label>
             <input
               id="manual-notes-field"
@@ -465,8 +522,9 @@ export function TimesheetClient({
         </form>
       </section>
 
-      <section className="space-y-4">
+      <section id="history" className="scroll-mt-24 space-y-4">
         <h2 className="text-lg font-semibold text-slate-900">History</h2>
+        <BulkActionBar />
         {loading ? <p className="text-sm text-slate-500">Loading…</p> : null}
         {!loading && grouped.length === 0 ? (
           <div className="card p-6 text-sm text-slate-500">No time entries in this date range.</div>
@@ -495,6 +553,7 @@ export function TimesheetClient({
                     <div key={entry.id} className="px-4 py-3">
                       {editing ? (
                         <div className="space-y-3">
+                          <p className="text-xs text-slate-500">Times use {BUSINESS_TIMEZONE_LABEL}.</p>
                           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
                             <div>
                               <label className="label" htmlFor={`edit-in-${entry.id}`}>Clock in</label>
@@ -537,14 +596,32 @@ export function TimesheetClient({
                               />
                             </div>
                           </div>
-                          <div>
-                            <label className="label" htmlFor={`edit-notes-${entry.id}`}>Notes</label>
-                            <input
-                              id={`edit-notes-${entry.id}`}
-                              className="input py-2"
-                              value={editNotes}
-                              onChange={(event) => setEditNotes(event.target.value)}
-                            />
+                          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                            <div>
+                              <label className="label" htmlFor={`edit-location-${entry.id}`}>Location</label>
+                              <select
+                                id={`edit-location-${entry.id}`}
+                                className="input py-2"
+                                value={editLocation}
+                                onChange={(event) => setEditLocation(event.target.value)}
+                              >
+                                <option value="">Unassigned</option>
+                                {locations.map((location) => (
+                                  <option key={location.id} value={location.id}>
+                                    {location.name}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                            <div>
+                              <label className="label" htmlFor={`edit-notes-${entry.id}`}>Notes</label>
+                              <input
+                                id={`edit-notes-${entry.id}`}
+                                className="input py-2"
+                                value={editNotes}
+                                onChange={(event) => setEditNotes(event.target.value)}
+                              />
+                            </div>
                           </div>
                           <div className="flex gap-2">
                             <button
@@ -567,7 +644,12 @@ export function TimesheetClient({
                         </div>
                       ) : (
                         <div className="flex flex-wrap items-center justify-between gap-3">
-                          <div className="min-w-0">
+                          <div className="flex min-w-0 flex-1 items-start gap-1">
+                            <BulkSelectCheckbox
+                              id={entry.id}
+                              label={`${formatDate(entry.work_date)} ${formatTime(entry.clock_in)}`}
+                            />
+                            <div className="min-w-0">
                             <p className="text-sm font-medium text-slate-800">
                               {entry.clock_out ? (
                                 <>
@@ -586,7 +668,7 @@ export function TimesheetClient({
                               ) : null}
                             </p>
                             <p className="mt-0.5 text-xs text-slate-500">
-                              Break {entry.break_minutes} min · Total{" "}
+                              {entry.location_name ?? "Unassigned"} · Break {entry.break_minutes} min · Total{" "}
                               {entry.total_hours !== null ? `${formatHours(entry.total_hours)} hrs` : "in progress"}
                               {entry.notes ? ` · ${entry.notes}` : ""}
                             </p>
@@ -596,8 +678,9 @@ export function TimesheetClient({
                                 {entry.original_clock_out ? formatDateTime(entry.original_clock_out) : "open"}
                               </p>
                             ) : null}
+                            </div>
                           </div>
-                          {canSupervise ? (
+                          {canSupervise || isSelf ? (
                             <div className="flex shrink-0 items-center gap-1">
                               <button
                                 type="button"
@@ -608,15 +691,17 @@ export function TimesheetClient({
                               >
                                 <PencilIcon className="h-4 w-4" />
                               </button>
-                              <button
-                                type="button"
-                                className="icon-button hover:text-red-600"
-                                onClick={() => removeEntry(entry)}
-                                aria-label="Delete time entry"
-                                title="Delete entry"
-                              >
-                                <TrashIcon className="h-4 w-4" />
-                              </button>
+                              {canSupervise ? (
+                                <button
+                                  type="button"
+                                  className="icon-button hover:text-red-600"
+                                  onClick={() => removeEntry(entry)}
+                                  aria-label="Delete time entry"
+                                  title="Delete entry"
+                                >
+                                  <TrashIcon className="h-4 w-4" />
+                                </button>
+                              ) : null}
                             </div>
                           ) : null}
                         </div>
@@ -630,5 +715,6 @@ export function TimesheetClient({
         })}
       </section>
     </div>
+    </BulkSelectionProvider>
   );
 }

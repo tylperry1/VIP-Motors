@@ -1,13 +1,14 @@
 import type { Metadata } from "next";
 import { DealersManager } from "@/components/DealersManager";
 import { requirePageUser } from "@/lib/auth";
+import { canBulkArchive, canBulkPermanentDelete } from "@/lib/bulk-action-types";
 import { listDealers } from "@/lib/dealers";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Dealers" };
 
 export default async function DealersPage() {
-  await requirePageUser();
+  const user = await requirePageUser();
   const dealers = await listDealers();
 
   return (
@@ -16,7 +17,11 @@ export default async function DealersPage() {
       <p className="mt-1 text-sm text-slate-500">
         Saved dealer directory. Dealers entered during a title handoff are saved here automatically.
       </p>
-      <DealersManager initialDealers={dealers} />
+      <DealersManager
+        initialDealers={dealers}
+        canArchive={canBulkArchive(user.role, "dealer")}
+        canDeletePermanent={canBulkPermanentDelete(user.role)}
+      />
     </div>
   );
 }

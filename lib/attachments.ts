@@ -1,7 +1,14 @@
 import { ApiError } from "./api";
 import { recordAuditEvent } from "./audit";
-import { deleteStoredDocument, putStoredDocument } from "./blob";
-import { ALLOWED_DOCUMENT_TYPES, ATTACHMENT_CATEGORIES, MAX_DOCUMENT_BYTES } from "./constants";
+import { putStoredDocument } from "./blob";
+import {
+  ALLOWED_DOCUMENT_TYPES,
+  ATTACHMENT_CATEGORIES,
+  MAX_DOCUMENT_BYTES,
+  RECEIPT_EXTENSIONS,
+  RECEIPT_MIME_TYPES,
+} from "./constants";
+import { logCustomerActivity } from "./customer-activity";
 import { query } from "./db";
 import {
   attachmentPrefix,
@@ -35,25 +42,145 @@ export async function listAttachments(
     `SELECT a.*, u.name AS uploaded_by_name
        FROM attachments a
        LEFT JOIN users u ON u.id = a.uploaded_by
-      WHERE a.entity_type = $1 AND a.entity_id = $2
+      WHERE a.entity_type = $1 AND a.entity_id = $2 AND a.deleted_at IS NULL
       ORDER BY a.created_at DESC`,
     [entityType, entityId],
   );
 }
 
+export async function listAttachmentsForVehicle(vehicleId: string): Promise<Attachment[]> {
+  if (!isUuid(vehicleId)) return [];
+  return query<Attachment>(
+    `SELECT a.*, u.name AS uploaded_by_name
+       FROM attachments a
+       LEFT JOIN users u ON u.id = a.uploaded_by
+      WHERE a.deleted_at IS NULL
+        AND ((a.entity_type = 'vehicle' AND a.entity_id = $1)
+         OR (a.entity_type = 'title_record' AND a.entity_id IN (
+              SELECT id FROM title_records WHERE vehicle_id = $1 AND deleted_at IS NULL
+            ))
+         OR (a.entity_type = 'title_transaction' AND a.entity_id IN (
+              SELECT id FROM title_transactions WHERE vehicle_id = $1 AND deleted_at IS NULL
+            ))
+         OR (a.entity_type = 'customer' AND a.entity_id IN (
+              SELECT v.customer_id FROM vehicles v WHERE v.id = $1 AND v.customer_id IS NOT NULL
+              UNION
+              SELECT cv.customer_id FROM customer_vehicles cv WHERE cv.vehicle_id = $1
+            )))
+      ORDER BY a.created_at DESC`,
+    [vehicleId],
+  );
+}
+
+/** Documents directly on the customer plus files on their linked vehicles, titles, transfers and expenses. */
+export async function listAttachmentsForCustomer(customerId: string): Promise<Attachment[]> {
+  if (!isUuid(customerId)) return [];
+  const associatedVehicles = `
+    SELECT v.id FROM vehicles v WHERE v.customer_id = $1 AND v.deleted_at IS NULL
+    UNION
+    SELECT cv.vehicle_id FROM customer_vehicles cv
+    JOIN vehicles v ON v.id = cv.vehicle_id AND v.deleted_at IS NULL
+    WHERE cv.customer_id = $1
+  `;
+  return query<Attachment>(
+    `SELECT a.*, u.name AS uploaded_by_name
+       FROM attachments a
+       LEFT JOIN users u ON u.id = a.uploaded_by
+      WHERE a.deleted_at IS NULL
+        AND ((a.entity_type = 'customer' AND a.entity_id = $1)
+         OR (a.entity_type = 'vehicle' AND a.entity_id IN (${associatedVehicles}))
+         OR (a.entity_type = 'title_record' AND a.entity_id IN (
+              SELECT t.id FROM title_records t WHERE t.vehicle_id IN (${associatedVehicles}) AND t.deleted_at IS NULL
+            ))
+         OR (a.entity_type = 'title_transaction' AND a.entity_id IN (
+              SELECT t.id FROM title_transactions t WHERE t.vehicle_id IN (${associatedVehicles}) AND t.deleted_at IS NULL
+            ))
+         OR (a.entity_type = 'customer_transfer' AND a.entity_id IN (
+              SELECT ct.id FROM customer_transfers ct
+               WHERE ct.deleted_at IS NULL
+                 AND (ct.customer_id = $1 OR ct.vehicle_id IN (${associatedVehicles}))
+            ))
+         OR (a.entity_type = 'expense' AND a.entity_id IN (
+              SELECT e.id FROM expenses e
+               WHERE e.deleted_at IS NULL
+                 AND (e.customer_id = $1 OR e.vehicle_id IN (${associatedVehicles}))
+            )))
+      ORDER BY a.created_at DESC`,
+    [customerId],
+  );
+}
+
+export async function listAttachmentsForExpenses(expenseIds: string[]): Promise<Attachment[]> {
+  const ids = expenseIds.filter(isUuid);
+  if (ids.length === 0) return [];
+  return query<Attachment>(
+    `SELECT a.*, u.name AS uploaded_by_name
+       FROM attachments a
+       LEFT JOIN users u ON u.id = a.uploaded_by
+      WHERE a.entity_type = 'expense' AND a.entity_id = ANY($1::uuid[]) AND a.deleted_at IS NULL
+      ORDER BY a.created_at ASC`,
+    [ids],
+  );
+}
+
 export async function getAttachment(id: string): Promise<Attachment | null> {
   if (!isUuid(id)) return null;
-  const rows = await query<Attachment>("SELECT * FROM attachments WHERE id = $1 LIMIT 1", [id]);
+  const rows = await query<Attachment>("SELECT * FROM attachments WHERE id = $1 AND deleted_at IS NULL LIMIT 1", [id]);
   return rows[0] ?? null;
 }
 
+const EXTENSION_MIME: Record<string, string> = {
+  ".pdf": "application/pdf",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".png": "image/png",
+  ".heic": "image/heic",
+  ".heif": "image/heif",
+  ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  ".xls": "application/vnd.ms-excel",
+  ".csv": "text/csv",
+};
+
+export function resolveUploadMime(filename: string, provided: string): string {
+  const trimmed = provided.trim().toLowerCase();
+  if (trimmed === "image/jpg" || trimmed === "image/pjpeg") return "image/jpeg";
+  const ext = `.${
+    filename.split(".").pop()?.toLowerCase() ?? ""
+  }`;
+  const fromName = EXTENSION_MIME[ext];
+  // Mobile browsers sometimes send an empty or generic MIME type for HEIC
+  // camera-roll files. Use the extension only when the browser did not send a
+  // concrete type (or sent the HEIC family alias).
+  if (
+    (!trimmed || trimmed === "application/octet-stream" || trimmed === "binary/octet-stream") &&
+    fromName
+  ) {
+    return fromName;
+  }
+  if (trimmed === "image/heif" || trimmed === "image/heic") return fromName ?? trimmed;
+  return trimmed || fromName || "application/octet-stream";
+}
+
+export function isAllowedReceiptFile(filename: string, mimeType: string): boolean {
+  const lower = filename.toLowerCase();
+  if (!RECEIPT_EXTENSIONS.some((ext) => lower.endsWith(ext))) return false;
+  return (RECEIPT_MIME_TYPES as readonly string[]).includes(mimeType);
+}
+
 async function entityExists(entityType: AttachmentEntityType, entityId: string): Promise<boolean> {
-  const table: Record<AttachmentEntityType, string> = {
+  if (entityType === "expense") {
+    const rows = await query<{ id: string }>(
+      "SELECT id FROM expenses WHERE id = $1 AND deleted_at IS NULL LIMIT 1",
+      [entityId],
+    );
+    return Boolean(rows[0]);
+  }
+  const table: Record<Exclude<AttachmentEntityType, "expense">, string> = {
     vehicle: "vehicles",
     title_record: "title_records",
     title_transaction: "title_transactions",
     customer_transfer: "customer_transfers",
-    expense: "expenses",
+    customer: "customers",
   };
   const rows = await query<{ id: string }>(`SELECT id FROM ${table[entityType]} WHERE id = $1 LIMIT 1`, [entityId]);
   return Boolean(rows[0]);
@@ -77,8 +204,12 @@ export async function createAttachment(input: NewAttachmentInput): Promise<Attac
   if (!isUuid(entityId)) throw new ApiError(400, "Select a record before uploading.");
   if (!(await entityExists(entityType, entityId))) throw new ApiError(404, "The selected record was not found.");
 
-  const mimeType = input.mimeType || "application/octet-stream";
-  if (!(ALLOWED_DOCUMENT_TYPES as readonly string[]).includes(mimeType)) {
+  const mimeType = resolveUploadMime(input.filename || "document", input.mimeType || "");
+  if (entityType === "expense") {
+    if (!isAllowedReceiptFile(input.filename || "document", mimeType)) {
+      throw new ApiError(400, "Unsupported receipt file type. Use JPG, JPEG, PNG, HEIC or PDF.");
+    }
+  } else if (!(ALLOWED_DOCUMENT_TYPES as readonly string[]).includes(mimeType)) {
     throw new ApiError(400, "Unsupported file type. Use PDF, JPG, PNG, HEIC, XLSX, XLS or CSV.");
   }
   if (input.size <= 0) throw new ApiError(400, "The file is empty.");
@@ -117,23 +248,61 @@ export async function createAttachment(input: NewAttachmentInput): Promise<Attac
     details: { entityType, entityId, filename: originalFilename, category },
   });
 
+  if (entityType === "customer") {
+    await logCustomerActivity({
+      customerId: entityId,
+      actorId: input.userId,
+      activityType: "document.uploaded",
+      description: `Document uploaded: ${originalFilename}.`,
+      metadata: { attachmentId: inserted[0].id, category },
+    });
+  } else if (entityType === "vehicle") {
+    const owner = await query<{ customer_id: string | null }>("SELECT customer_id FROM vehicles WHERE id = $1", [entityId]);
+    if (owner[0]?.customer_id) {
+      await logCustomerActivity({
+        customerId: owner[0].customer_id,
+        actorId: input.userId,
+        activityType: "document.uploaded",
+        description: `Vehicle document uploaded: ${originalFilename}.`,
+        metadata: { attachmentId: inserted[0].id, vehicleId: entityId, category },
+      });
+    }
+  }
+
   return inserted[0];
 }
 
 export async function deleteAttachment(id: string, actorId: string): Promise<void> {
   if (!isUuid(id)) throw new ApiError(404, "Attachment not found.");
-  const rows = await query<Attachment>("SELECT * FROM attachments WHERE id = $1 LIMIT 1", [id]);
+  const rows = await query<Attachment>("SELECT * FROM attachments WHERE id = $1 AND deleted_at IS NULL LIMIT 1", [id]);
   const attachment = rows[0];
   if (!attachment) throw new ApiError(404, "Attachment not found.");
 
-  try {
-    await deleteStoredDocument(attachment.storage_path);
-  } catch (error) {
-    console.error("[attachments] blob delete failed", attachment.storage_path, error);
-    throw new ApiError(502, "Could not delete the stored file. The attachment was not removed; retry to finish.");
+  if (attachment.entity_type === "expense") {
+    const locked = await query<{ id: string }>(
+      `SELECT r.id
+         FROM attachments a
+         JOIN expenses e ON e.id = a.entity_id
+         JOIN weekly_report_revisions r
+           ON r.week_start <= e.expense_date AND r.week_end >= e.expense_date
+        WHERE a.id = $1 AND a.entity_type = 'expense' AND a.deleted_at IS NULL
+        LIMIT 1`,
+      [id],
+    );
+    if (locked[0]) {
+      throw new ApiError(
+        409,
+        "This receipt belongs to a submitted weekly report and must stay on file. Submit a correction instead.",
+      );
+    }
   }
 
-  await query("DELETE FROM attachments WHERE id = $1", [id]);
+  // Recoverable archive: keep the row and stored file so an administrator can
+  // restore it from Recently Deleted. Permanent purge deletes the stored file.
+  await query("UPDATE attachments SET deleted_at = now(), deleted_by = $2 WHERE id = $1 AND deleted_at IS NULL", [
+    id,
+    actorId,
+  ]);
   await recordAuditEvent({
     event_type: "attachment.deleted",
     actorId,
@@ -141,6 +310,7 @@ export async function deleteAttachment(id: string, actorId: string): Promise<voi
       entityType: attachment.entity_type,
       entityId: attachment.entity_id,
       filename: attachment.original_filename,
+      recoverable: true,
     },
   });
 }

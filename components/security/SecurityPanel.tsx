@@ -85,7 +85,7 @@ function RecoveryCodes({ codes, onDone }: { codes: string[]; onDone: () => void 
         </button>
       </div>
 
-      <label className="mt-4 flex items-start gap-2 text-xs font-medium text-amber-900">
+      <label className="mt-4 flex min-h-[44px] items-start gap-2 text-xs font-medium text-amber-900">
         <input
           type="checkbox"
           checked={saved}

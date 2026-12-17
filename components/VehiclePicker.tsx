@@ -12,6 +12,10 @@ export type VehicleOption = {
   label: string;
   deal_number?: string | null;
   title_state?: string | null;
+  customer_id?: string | null;
+  customer_name?: string | null;
+  customer_phone?: string | null;
+  customer_dealership_location?: string | null;
 };
 
 export function VehiclePicker({
@@ -20,12 +24,14 @@ export function VehiclePicker({
   initialSublabel,
   onChange,
   placeholder = "Search by VIN, year, make or model…",
+  customerId,
 }: {
   value: string;
   initialLabel?: string;
   initialSublabel?: string;
   onChange: (vehicle: VehicleOption | null) => void;
   placeholder?: string;
+  customerId?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -54,7 +60,9 @@ export function VehiclePicker({
     const timer = setTimeout(async () => {
       setLoading(true);
       try {
-        const response = await fetch(`/api/vehicles?options=1&search=${encodeURIComponent(query.trim())}`, {
+        const params = new URLSearchParams({ options: "1", search: query.trim() });
+        if (customerId) params.set("customerId", customerId);
+        const response = await fetch(`/api/vehicles?${params.toString()}`, {
           cache: "no-store",
           signal: controller.signal,
         });
@@ -72,7 +80,7 @@ export function VehiclePicker({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [open, query]);
+  }, [open, query, customerId]);
 
   function choose(option: VehicleOption) {
     setSelectedLabel(option.label || option.vin);
@@ -93,7 +101,7 @@ export function VehiclePicker({
       <button
         type="button"
         onClick={() => setOpen((current) => !current)}
-        className="input flex items-center justify-between gap-2 text-left"
+        className="input flex items-center justify-between gap-2 !py-0 text-left"
         aria-haspopup="listbox"
         aria-expanded={open}
       >
@@ -116,7 +124,7 @@ export function VehiclePicker({
                   clear();
                 }
               }}
-              className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded text-slate-400 hover:bg-slate-100 hover:text-slate-600"
             >
               <XIcon className="h-3.5 w-3.5" />
             </span>
@@ -126,7 +134,7 @@ export function VehiclePicker({
       </button>
 
       {open ? (
-        <div className="absolute left-0 right-0 z-40 mt-1 overflow-hidden rounded-lg border border-slate-200 bg-white shadow-xl">
+        <div className="absolute left-0 right-0 z-40 mt-1 max-h-[70vh] overflow-y-auto rounded-lg border border-slate-200 bg-white shadow-xl">
           <div className="border-b border-slate-100 p-2">
             <input
               autoFocus
@@ -136,7 +144,7 @@ export function VehiclePicker({
               className="input py-2"
             />
           </div>
-          <div className="max-h-60 overflow-y-auto">
+          <div>
             {loading ? <p className="px-3 py-2 text-sm text-slate-400">Searching…</p> : null}
             {!loading && options.length === 0 ? (
               <p className="px-3 py-2 text-sm text-slate-400">No vehicles found.</p>
@@ -146,7 +154,7 @@ export function VehiclePicker({
                   key={option.id}
                   type="button"
                   onClick={() => choose(option)}
-                  className={`block w-full px-3 py-2 text-left text-sm hover:bg-slate-50 ${
+                  className={`block min-h-[44px] w-full px-3 py-2 text-left text-sm hover:bg-slate-50 ${
                     option.id === value ? "bg-brand-50 font-semibold" : ""
                   }`}
                 >

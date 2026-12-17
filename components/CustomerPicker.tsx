@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { ChevronDownIcon, PlusIcon, XIcon } from "./Icons";
-import type { Customer } from "@/lib/customers";
+import { LocationSelect, type LocationOption } from "./LocationSelect";
+import type { Customer, DuplicateMatch } from "@/lib/customers";
 
 export function CustomerPicker({
   value,
@@ -10,12 +11,14 @@ export function CustomerPicker({
   onChange,
   placeholder = "Search customers…",
   allowCreate = true,
+  locations,
 }: {
   value: string;
   initialLabel?: string;
   onChange: (customer: Customer | null) => void;
   placeholder?: string;
   allowCreate?: boolean;
+  locations?: LocationOption[];
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -23,15 +26,24 @@ export function CustomerPicker({
   const [loading, setLoading] = useState(false);
   const [selectedLabel, setSelectedLabel] = useState(initialLabel ?? "");
   const [adding, setAdding] = useState(false);
-  const [newName, setNewName] = useState("");
+  const [firstName, setFirstName] = useState("");
+  const [lastName, setLastName] = useState("");
   const [newPhone, setNewPhone] = useState("");
+  const [newEmail, setNewEmail] = useState("");
+  const [newLocation, setNewLocation] = useState("");
+  const [locationOptions, setLocationOptions] = useState<LocationOption[]>(locations ?? []);
   const [createError, setCreateError] = useState<string | null>(null);
+  const [duplicates, setDuplicates] = useState<DuplicateMatch[]>([]);
   const [creating, setCreating] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setSelectedLabel(initialLabel ?? "");
   }, [initialLabel]);
+
+  useEffect(() => {
+    if (locations) setLocationOptions(locations);
+  }, [locations]);
 
   useEffect(() => {
     function onDocClick(event: MouseEvent) {
@@ -67,11 +79,25 @@ export function CustomerPicker({
     };
   }, [open, query]);
 
+  async function ensureLocations() {
+    if (locationOptions.length > 0 || locations) return;
+    try {
+      const response = await fetch("/api/locations", { cache: "no-store" });
+      if (response.ok) {
+        const data = (await response.json()) as { locations?: LocationOption[] };
+        setLocationOptions(data.locations ?? []);
+      }
+    } catch {
+      // Location is optional for quick customer creation.
+    }
+  }
+
   function choose(customer: Customer) {
     setSelectedLabel(customer.name || `${customer.first_name} ${customer.last_name}`.trim());
     onChange(customer);
     setOpen(false);
     setQuery("");
+    setAdding(false);
   }
 
   function clear() {
@@ -79,28 +105,65 @@ export function CustomerPicker({
     onChange(null);
   }
 
-  async function createCustomer() {
+  function startAdding() {
+    const clean = query.trim();
+    if (clean && !firstName && !lastName) {
+      const parts = clean.split(/\s+/);
+      setFirstName(parts[0] ?? "");
+      setLastName(parts.slice(1).join(" "));
+    }
+    setAdding(true);
+    setCreateError(null);
+    setDuplicates([]);
+    void ensureLocations();
+  }
+
+  async function createCustomer(confirmDuplicate = false) {
     setCreating(true);
     setCreateError(null);
     try {
       const response = await fetch("/api/customers", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: newName, phone: newPhone }),
+        body: JSON.stringify({
+          first_name: firstName,
+          last_name: lastName,
+          phone: newPhone,
+          email: newEmail,
+          dealership_location: newLocation || null,
+          confirmDuplicate,
+        }),
       });
       const data = (await response.json().catch(() => ({}))) as {
         customer?: Customer;
+        duplicates?: DuplicateMatch[];
         error?: string;
         fields?: Record<string, string>;
       };
+      if (response.status === 409) {
+        setDuplicates(data.duplicates ?? []);
+        setCreateError(data.error ?? "Possible duplicate customer. Confirm to save anyway.");
+        return;
+      }
       if (!response.ok || !data.customer) {
-        setCreateError(data.fields?.name ?? data.error ?? "Unable to create the customer.");
+        setCreateError(
+          data.fields?.first_name ??
+            data.fields?.email ??
+            data.fields?.phone ??
+            data.fields?.dealership_location ??
+            data.error ??
+            "Unable to create the customer.",
+        );
         return;
       }
       choose(data.customer);
       setAdding(false);
-      setNewName("");
+      setFirstName("");
+      setLastName("");
       setNewPhone("");
+      setNewEmail("");
+      setNewLocation("");
+      setDuplicates([]);
     } catch {
       setCreateError("Network error. Please try again.");
     } finally {
@@ -113,7 +176,7 @@ export function CustomerPicker({
       <button
         type="button"
         onClick={() => setOpen((current) => !current)}
-        className="input flex items-center justify-between gap-2 text-left"
+        className="input flex items-center justify-between gap-2 !py-0 text-left"
         aria-haspopup="listbox"
         aria-expanded={open}
       >
@@ -136,7 +199,7 @@ export function CustomerPicker({
                   clear();
                 }
               }}
-              className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded text-slate-400 hover:bg-slate-100 hover:text-slate-600"
             >
               <XIcon className="h-3.5 w-3.5" />
             </span>
@@ -146,13 +209,13 @@ export function CustomerPicker({
       </button>
 
       {open ? (
-        <div className="absolute left-0 right-0 z-40 mt-1 overflow-hidden rounded-lg border border-slate-200 bg-white shadow-xl">
+        <div className="absolute left-0 right-0 z-40 mt-1 max-h-[70vh] overflow-y-auto rounded-lg border border-slate-200 bg-white shadow-xl">
           <div className="border-b border-slate-100 p-2">
             <input
               autoFocus
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder="Search by name, phone or email…"
+              placeholder="Search by name, phone, email, VIN or deal…"
               className="input py-2"
             />
           </div>
@@ -161,46 +224,87 @@ export function CustomerPicker({
             <div className="border-b border-slate-100 p-2">
               {adding ? (
                 <div className="space-y-2 rounded-lg bg-slate-50 p-2">
-                  <input
-                    className="input py-2"
-                    placeholder="Customer name"
-                    value={newName}
-                    onChange={(event) => setNewName(event.target.value)}
-                  />
+                  <div className="grid grid-cols-1 gap-2 min-[380px]:grid-cols-2">
+                    <input
+                      className="input py-2"
+                      placeholder="First name"
+                      value={firstName}
+                      onChange={(event) => setFirstName(event.target.value)}
+                      aria-label="New customer first name"
+                    />
+                    <input
+                      className="input py-2"
+                      placeholder="Last name"
+                      value={lastName}
+                      onChange={(event) => setLastName(event.target.value)}
+                      aria-label="New customer last name"
+                    />
+                  </div>
                   <input
                     className="input py-2"
                     placeholder="Phone (optional)"
                     value={newPhone}
                     onChange={(event) => setNewPhone(event.target.value)}
+                    aria-label="New customer phone"
                   />
+                  <input
+                    className="input py-2"
+                    type="email"
+                    placeholder="Email (optional)"
+                    value={newEmail}
+                    onChange={(event) => setNewEmail(event.target.value)}
+                    aria-label="New customer email"
+                  />
+                  {locationOptions.length > 0 ? (
+                    <LocationSelect
+                      locations={locationOptions}
+                      value={newLocation}
+                      onChange={setNewLocation}
+                      placeholder="Dealership location (optional)"
+                      emptyLabel="No dealership location"
+                    />
+                  ) : null}
+                  {duplicates.length > 0 ? (
+                    <div role="alert" className="rounded border border-amber-300 bg-amber-50 px-2 py-1.5 text-xs text-amber-900">
+                      <p className="font-semibold">Possible duplicate customer:</p>
+                      {duplicates.map((match) => (
+                        <p key={match.id}>
+                          {match.name} ({match.customer_number}) — {match.reasons.join(" and ")}
+                        </p>
+                      ))}
+                    </div>
+                  ) : null}
                   {createError ? <p className="text-xs text-red-600">{createError}</p> : null}
-                  <div className="flex gap-2">
+                  <div className="grid grid-cols-1 gap-2 min-[380px]:grid-cols-2">
                     <button
                       type="button"
-                      className="btn-primary px-3 py-1.5 text-xs"
-                      disabled={creating || !newName.trim()}
-                      onClick={createCustomer}
+                      className="btn-primary w-full px-3 py-1.5 text-xs"
+                      disabled={creating || !firstName.trim()}
+                      onClick={() => void createCustomer(duplicates.length > 0)}
                     >
-                      {creating ? "Saving…" : "Save customer"}
+                      {creating ? "Saving…" : duplicates.length > 0 ? "Save anyway" : "Save customer"}
                     </button>
                     <button
                       type="button"
-                      className="btn-secondary px-3 py-1.5 text-xs"
-                      onClick={() => setAdding(false)}
+                      className="btn-secondary w-full px-3 py-1.5 text-xs"
+                      onClick={() => {
+                        setAdding(false);
+                        setCreateError(null);
+                        setDuplicates([]);
+                      }}
                     >
                       Cancel
                     </button>
                   </div>
+                  <p className="text-[11px] text-slate-500">
+                    The new customer is selected here without closing or resetting the current form.
+                  </p>
                 </div>
               ) : (
                 <button
                   type="button"
-                  className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm font-medium text-brand-700 hover:bg-brand-50"
-                  onClick={() => {
-                    setAdding(true);
-                    setNewName(query.trim());
-                    setCreateError(null);
-                  }}
+                  className="flex min-h-[44px] w-full items-center gap-2 rounded-md px-2 py-2 text-left text-sm font-medium text-brand-700 hover:bg-brand-50"
+                  onClick={startAdding}
                 >
                   <PlusIcon className="h-3.5 w-3.5" />
                   Add new customer
@@ -209,7 +313,7 @@ export function CustomerPicker({
             </div>
           ) : null}
 
-          <div className="max-h-60 overflow-y-auto">
+          <div>
             {loading ? <p className="px-3 py-2 text-sm text-slate-400">Searching…</p> : null}
             {!loading && customers.length === 0 ? (
               <p className="px-3 py-2 text-sm text-slate-400">No customers found.</p>
@@ -219,13 +323,15 @@ export function CustomerPicker({
                   key={customer.id}
                   type="button"
                   onClick={() => choose(customer)}
-                  className={`block w-full px-3 py-2 text-left text-sm hover:bg-slate-50 ${
+                  className={`block min-h-[44px] w-full px-3 py-2 text-left text-sm hover:bg-slate-50 ${
                     customer.id === value ? "bg-brand-50 font-semibold" : ""
                   }`}
                 >
                   <span className="block truncate text-slate-800">{customer.name || customer.customer_number}</span>
                   <span className="block truncate text-xs text-slate-500">
-                    {[customer.customer_number, customer.phone, customer.email].filter(Boolean).join(" · ")}
+                    {[customer.customer_number, customer.phone, customer.email, customer.dealership_location]
+                      .filter(Boolean)
+                      .join(" · ")}
                   </span>
                 </button>
               ))

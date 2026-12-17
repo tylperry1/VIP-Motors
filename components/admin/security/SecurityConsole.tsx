@@ -218,7 +218,26 @@ export function SecurityConsole({
               </label>
 
               <div className="overflow-x-auto rounded-lg border border-slate-200">
-                <table className="w-full min-w-[460px] table-fixed border-collapse text-left text-sm">
+                <div className="divide-y divide-slate-100 lg:hidden">
+                  {ROLE_FLAGS.map(({ role, flag, hint }) => (
+                    <label key={flag} className="flex min-h-[44px] items-start justify-between gap-3 px-4 py-3">
+                      <span className="min-w-0">
+                        <span className="block text-sm font-medium text-slate-900">{roleLabel(role)}</span>
+                        <span className="mt-0.5 block text-xs text-slate-500">{hint}</span>
+                      </span>
+                      <input
+                        type="checkbox"
+                        aria-label={`Require two-factor for ${roleLabel(role)}`}
+                        className="mt-1 h-5 w-5 shrink-0 rounded border-slate-300 text-brand-600 focus:ring-brand-500"
+                        checked={Boolean(settings?.[flag])}
+                        onChange={(event) =>
+                          setDraft((current) => (current ? { ...current, [flag]: event.target.checked } : current))
+                        }
+                      />
+                    </label>
+                  ))}
+                </div>
+                <table className="hidden w-full min-w-[460px] table-fixed border-collapse text-left text-sm lg:table">
                   <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
                     <tr>
                       <th className="w-[45%] px-4 py-2.5 font-semibold">Role</th>
@@ -271,14 +290,14 @@ export function SecurityConsole({
                     Enforcement deadline: {data.graceDeadline ? formatDateTime(data.graceDeadline) : "—"}
                   </p>
                 </div>
-                <div className="flex items-center gap-3">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
                   {saved ? (
                     <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-600">
                       <CheckCircleIcon className="h-4 w-4" />
                       {saved}
                     </span>
                   ) : null}
-                  <button type="button" className="btn-primary px-4 py-2 text-sm" onClick={savePolicy} disabled={saving}>
+                  <button type="button" className="btn-primary w-full px-4 py-2 text-sm sm:w-auto" onClick={savePolicy} disabled={saving}>
                     {saving ? "Saving…" : "Save policy"}
                   </button>
                 </div>
@@ -324,7 +343,89 @@ export function SecurityConsole({
             </div>
 
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[840px] table-fixed border-collapse text-left text-sm">
+              <div className="space-y-3 p-4 lg:hidden">
+                {filteredUsers.map((user) => {
+                  const self = user.id === currentUserId;
+                  return (
+                    <article
+                      key={user.id}
+                      className={`rounded-xl border border-slate-200 bg-white p-4 ${user.overdue ? "bg-amber-50/60" : ""}`}
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="break-words text-base font-bold text-slate-900">
+                            {user.name}
+                            {self ? <span className="ml-1 text-xs font-normal text-slate-400">(you)</span> : null}
+                          </p>
+                          <p className="mt-0.5 break-all text-xs text-slate-500">{user.email}</p>
+                        </div>
+                        <span
+                          className={`inline-flex shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${
+                            user.twoFactorEnabled
+                              ? "bg-emerald-50 text-emerald-700 ring-emerald-200"
+                              : "bg-slate-100 text-slate-600 ring-slate-200"
+                          }`}
+                        >
+                          {user.twoFactorEnabled ? "Enrolled" : "Not enrolled"}
+                        </span>
+                      </div>
+                      <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 text-sm">
+                        <div>
+                          <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Role</dt>
+                          <dd className="mt-0.5 text-slate-700">{roleLabel(user.role)}</dd>
+                        </div>
+                        <div>
+                          <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Policy</dt>
+                          <dd className="mt-0.5 text-slate-700">{user.requiredByPolicy ? "Required" : "Optional"}</dd>
+                        </div>
+                        <div>
+                          <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Recovery codes</dt>
+                          <dd className="mt-0.5 text-slate-700">{user.remainingRecoveryCodes}</dd>
+                        </div>
+                        {user.overdue ? (
+                          <div>
+                            <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Status</dt>
+                            <dd className="mt-0.5">
+                              <span className="inline-flex rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                                Overdue
+                              </span>
+                            </dd>
+                          </div>
+                        ) : null}
+                      </dl>
+                      <div className="mt-3">
+                        {self ? (
+                          <a href="/account/security" className="btn-secondary w-full">
+                            Manage my 2FA
+                          </a>
+                        ) : (
+                          <div className="grid grid-cols-2 gap-2">
+                            <button
+                              type="button"
+                              className="btn-secondary w-full"
+                              onClick={() => setDialog({ mode: "reset", user })}
+                            >
+                              Reset 2FA
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-secondary w-full"
+                              onClick={() => setDialog({ mode: "revoke", user })}
+                              disabled={user.remainingRecoveryCodes === 0}
+                            >
+                              Revoke codes
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </article>
+                  );
+                })}
+                {filteredUsers.length === 0 ? (
+                  <p className="py-4 text-center text-sm text-slate-500">No users match that search.</p>
+                ) : null}
+              </div>
+              <table className="hidden w-full min-w-[840px] table-fixed border-collapse text-left text-sm lg:table">
                 <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
                   <tr>
                     <th className="w-[28%] px-5 py-2.5 font-semibold">User</th>
@@ -587,7 +688,7 @@ function ReauthDialog({
               </label>
               <button
                 type="button"
-                className="text-[11px] font-semibold text-brand-700 hover:underline"
+                className="inline-flex min-h-[44px] items-center text-[11px] font-semibold text-brand-700 hover:underline"
                 onClick={() => {
                   setUseRecovery((value) => !value);
                   setCode("");
@@ -625,11 +726,11 @@ function ReauthDialog({
             />
           </div>
 
-          <div className="flex justify-end gap-2 pt-1">
-            <button type="button" className="btn-secondary px-4 py-2 text-sm" onClick={onClose}>
+          <div className="grid grid-cols-1 gap-2 pt-1 sm:flex sm:justify-end">
+            <button type="button" className="btn-secondary w-full px-4 py-2 text-sm sm:w-auto" onClick={onClose}>
               Cancel
             </button>
-            <button type="submit" className="btn-primary px-4 py-2 text-sm" disabled={busy}>
+            <button type="submit" className="btn-primary w-full px-4 py-2 text-sm sm:w-auto" disabled={busy}>
               {busy ? "Working…" : mode === "reset" ? "Reset enrolment" : "Revoke codes"}
             </button>
           </div>

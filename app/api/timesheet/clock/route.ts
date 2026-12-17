@@ -1,9 +1,17 @@
 import { ApiError, apiHandler, readJson } from "@/lib/api";
 import { requireUser } from "@/lib/auth";
-import { clockIn, clockOut } from "@/lib/timesheet";
+import { clockIn, clockOut, getActiveEntry } from "@/lib/timesheet";
 import { optionalText } from "@/lib/validation";
 
 export const dynamic = "force-dynamic";
+
+export async function GET() {
+  return apiHandler(async () => {
+    const user = await requireUser();
+    const activeEntry = await getActiveEntry(user.id);
+    return Response.json({ activeEntry });
+  });
+}
 
 export async function POST(request: Request) {
   return apiHandler(async () => {
@@ -11,7 +19,7 @@ export async function POST(request: Request) {
     const body = await readJson(request);
     const action = typeof body.action === "string" ? body.action : "";
     if (action === "in") {
-      const entry = await clockIn(user.id, optionalText(body.notes));
+      const entry = await clockIn(user.id, optionalText(body.notes), body.location_id);
       return Response.json({ entry });
     }
     if (action === "out") {

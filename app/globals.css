@@ -5,10 +5,28 @@
 @layer base {
   html {
     -webkit-text-size-adjust: 100%;
+    max-width: 100%;
+    overflow-x: hidden;
+    overflow-x: clip;
   }
 
   body {
     @apply bg-slate-50 text-slate-900 antialiased;
+    max-width: 100%;
+    overflow-x: hidden;
+    overflow-x: clip;
+    overflow-wrap: break-word;
+  }
+
+  img,
+  video,
+  canvas {
+    max-width: 100%;
+    height: auto;
+  }
+
+  main {
+    min-width: 0;
   }
 
   ::selection {
@@ -29,6 +47,7 @@
 
   .input {
     @apply w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 shadow-[0_1px_1px_rgba(15,23,42,0.03)] placeholder:text-slate-400 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-100 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-500;
+    min-height: 44px;
   }
 
   .input-error {
@@ -41,14 +60,17 @@
 
   .btn-primary {
     @apply inline-flex items-center justify-center gap-2 rounded-lg border border-brand-600 bg-gradient-to-b from-brand-400 to-brand-600 px-4 py-2.5 text-sm font-semibold text-[#1b160c] shadow-sm transition-colors hover:from-brand-300 hover:to-brand-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-300 disabled:cursor-not-allowed disabled:opacity-60;
+    min-height: 44px;
   }
 
   .btn-secondary {
     @apply inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-200 disabled:cursor-not-allowed disabled:opacity-60;
+    min-height: 44px;
   }
 
   .btn-danger {
     @apply inline-flex items-center justify-center gap-2 rounded-lg border border-red-200 bg-white px-4 py-2.5 text-sm font-semibold text-red-600 transition-colors hover:bg-red-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-100 disabled:cursor-not-allowed disabled:opacity-60;
+    min-height: 44px;
   }
 
   .card {
@@ -61,6 +83,7 @@
 
   .nav-link {
     @apply flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium text-[#b4ada0] transition-colors hover:bg-white/[0.04] hover:text-[#f0ebe1] focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/50;
+    min-height: 44px;
   }
 
   .nav-link-active {
@@ -68,8 +91,8 @@
   }
 
   /* iOS Safari zooms the page when a focused field is smaller than 16px, and
-     the zoom survives blur, so keep mobile fields at 16px. */
-  @media (max-width: 639px) {
+     the zoom survives blur, so keep mobile and tablet fields at 16px. */
+  @media (max-width: 1023px) {
     .input,
     select,
     textarea,
@@ -79,10 +102,12 @@
   }
 
   /* Touch screens need a bigger hit area than the 32px desktop control. */
-  @media (pointer: coarse) {
+  @media (max-width: 1023px), (pointer: coarse) {
     .icon-button {
-      height: 2.5rem;
-      width: 2.5rem;
+      height: 44px;
+      width: 44px;
+      min-height: 44px;
+      min-width: 44px;
     }
   }
 }
@@ -90,5 +115,34 @@
 @layer utilities {
   .scrollbar-thin {
     scrollbar-width: thin;
+  }
+}
+
+@media print {
+  aside,
+  header,
+  .no-print {
+    display: none !important;
+  }
+
+  .lg\:pl-\[248px\] {
+    padding-left: 0 !important;
+  }
+
+  body {
+    background: #fff !important;
+  }
+
+  main {
+    padding: 0 !important;
+  }
+
+  .card {
+    box-shadow: none !important;
+    break-inside: avoid;
+  }
+
+  a[href]::after {
+    content: "";
   }
 }

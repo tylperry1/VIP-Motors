@@ -3,23 +3,21 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { AlertIcon, CheckCircleIcon } from "./Icons";
-import {
-  SUGGESTED_LOCATIONS,
-  TITLE_HOLDERS,
-  TITLE_STATUSES,
-  US_STATES,
-} from "@/lib/constants";
+import { LocationSelect, type LocationOption } from "./LocationSelect";
+import { TITLE_HOLDERS, TITLE_STATUSES, US_STATES } from "@/lib/constants";
 import type { TitleRecord } from "@/lib/titles";
 
 export function TitleRecordForm({
   vehicleId,
   record,
   titleStatus,
+  locations,
 }: {
   vehicleId: string;
   record: TitleRecord;
   /** title_status lives on the joined vehicle query; pass it as a fallback. */
   titleStatus?: string;
+  locations: LocationOption[];
 }) {
   const router = useRouter();
   const [titleStatusValue, setTitleStatusValue] = useState(record.title_status || titleStatus || "waiting_to_receive");
@@ -153,19 +151,14 @@ export function TitleRecordForm({
         </div>
         <div className="sm:col-span-2">
           <label htmlFor="title_location" className="label">Current title location</label>
-          <input
+          <LocationSelect
             id="title_location"
-            className="input"
-            list="title-location-options"
+            locations={locations}
             value={titleLocation}
-            onChange={(event) => setTitleLocation(event.target.value)}
+            onChange={setTitleLocation}
             placeholder="Where is the physical title?"
+            emptyLabel="No title location"
           />
-          <datalist id="title-location-options">
-            {SUGGESTED_LOCATIONS.map((location) => (
-              <option key={location} value={location} />
-            ))}
-          </datalist>
         </div>
         <div>
           <label htmlFor="date_received" className="label">Date title received</label>
@@ -218,7 +211,7 @@ export function TitleRecordForm({
         />
       </div>
 
-      <button type="submit" className="btn-primary" disabled={saving}>
+      <button type="submit" className="btn-primary w-full sm:w-auto" disabled={saving}>
         {saving ? "Saving…" : "Save Title Record"}
       </button>
     </form>

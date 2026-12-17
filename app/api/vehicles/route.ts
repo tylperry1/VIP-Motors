@@ -1,5 +1,6 @@
 import { ApiError, apiHandler, readJson } from "@/lib/api";
 import { requireUser } from "@/lib/auth";
+import { resolveLocationFilter } from "@/lib/location-filter";
 import {
   createVehicle,
   listVehicles,
@@ -13,8 +14,13 @@ export async function GET(request: Request) {
   return apiHandler(async () => {
     await requireUser();
     const url = new URL(request.url);
+    const { scope } = await resolveLocationFilter(url.searchParams.getAll("locations"));
     if (url.searchParams.get("options") === "1") {
-      const options = await searchVehicleOptions(url.searchParams.get("search") ?? "");
+      const options = await searchVehicleOptions(
+        url.searchParams.get("search") ?? "",
+        url.searchParams.get("customerId") ?? "",
+        scope,
+      );
       return Response.json({ options });
     }
     const result = await listVehicles({
@@ -23,6 +29,9 @@ export async function GET(request: Request) {
       holder: url.searchParams.get("holder") ?? "",
       titleStatus: url.searchParams.get("titleStatus") ?? "",
       location: url.searchParams.get("location") ?? "",
+      vehicleLocation: url.searchParams.get("vehicleLocation") ?? "",
+      titleLocation: url.searchParams.get("titleLocation") ?? "",
+      locationScope: scope,
       page: Number(url.searchParams.get("page") ?? "1") || 1,
     });
     return Response.json(result);

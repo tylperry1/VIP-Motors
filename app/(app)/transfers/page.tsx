@@ -1,43 +1,62 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Badge } from "@/components/Badge";
+import { BulkActionBar, BulkSelectCell, BulkSelectCheckbox, BulkSelectHeader, BulkSelectionProvider } from "@/components/BulkSelection";
 import { PlusIcon, SearchIcon } from "@/components/Icons";
+import { RecordLocationFilter } from "@/components/RecordLocationFilter";
 import { requirePageUser } from "@/lib/auth";
+import { canBulkArchive, canBulkPermanentDelete } from "@/lib/bulk-action-types";
 import { TRANSFER_STATUSES } from "@/lib/constants";
 import { formatDate } from "@/lib/format";
+import { resolveLocationFilter } from "@/lib/location-filter";
 import { listTransfers } from "@/lib/transfers";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Customer Title Transfers" };
 
-type SearchParams = Promise<{ status?: string; outstanding?: string; search?: string }>;
+type SearchParams = Promise<{ status?: string; outstanding?: string; search?: string; locations?: string | string[] }>;
 
 export default async function TransfersPage({ searchParams }: { searchParams: SearchParams }) {
-  await requirePageUser();
+  const user = await requirePageUser();
   const params = await searchParams;
   const outstanding = params.outstanding === "1";
+  const location = await resolveLocationFilter(params.locations);
   const transfers = await listTransfers({
     status: params.status ?? "",
     outstanding,
     search: params.search ?? "",
+    locationScope: location.scope,
   });
   const outstandingCount = transfers.filter((transfer) => transfer.status !== "completed").length;
+  const canArchive = canBulkArchive(user.role, "transfer");
+  const canDeletePermanent = canBulkPermanentDelete(user.role);
+  const bulkItems = transfers.map((transfer) => ({
+    id: transfer.id,
+    label: transfer.customer_name || transfer.linked_customer_name || "Customer title transfer",
+    detail: [transfer.vin, TRANSFER_STATUSES.label(transfer.status)].filter(Boolean).join(" · "),
+  }));
 
   return (
+    <BulkSelectionProvider
+      recordType="transfer"
+      items={bulkItems}
+      canArchive={canArchive}
+      canDeletePermanent={canDeletePermanent}
+    >
     <div className="mx-auto max-w-7xl">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900">Customer Title Transfers</h1>
           <p className="mt-1 text-sm text-slate-500">
-            Track titles that need to be switched or transferred to customers.
+            Track titles that need to be switched or transferred to customers. Showing {location.label}.
           </p>
         </div>
-        <Link href="/transfers/new" className="btn-primary self-start">
+        <Link href="/transfers/new" className="btn-primary w-full self-start sm:w-auto">
           <PlusIcon className="h-4 w-4" /> New Transfer
         </Link>
       </div>
 
-      <form method="get" className="card mt-5 grid grid-cols-1 gap-3 p-4 sm:grid-cols-2 lg:grid-cols-5">
+      <form method="get" className="card mt-5 grid grid-cols-1 gap-3 p-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="relative lg:col-span-2">
           <label htmlFor="search" className="label">Search</label>
           <SearchIcon className="pointer-events-none absolute left-3 top-[38px] h-4 w-4 text-slate-400" />
@@ -61,35 +80,114 @@ export default async function TransfersPage({ searchParams }: { searchParams: Se
           </select>
         </div>
         <div className="flex items-end">
-          <label className="flex items-center gap-2 pb-2.5 text-sm text-slate-700">
+          <label className="flex min-h-[44px] items-center gap-2 text-sm text-slate-700">
             <input
               type="checkbox"
               name="outstanding"
               value="1"
               defaultChecked={outstanding}
-              className="h-4 w-4 rounded border-slate-300"
+              className="h-5 w-5 rounded border-slate-300"
             />
             Outstanding only
           </label>
         </div>
-        <div className="flex items-end gap-2">
-          <button type="submit" className="btn-primary">Filter</button>
-          <Link href="/transfers" className="btn-secondary">Clear</Link>
+        <RecordLocationFilter
+          locations={location.locations}
+          selected={location.pageTokens}
+          clearHref="/transfers"
+          idPrefix="transfers-location"
+        />
+        <div className="flex items-end gap-2 sm:col-span-2 lg:col-span-2">
+          <button type="submit" className="btn-primary flex-1 sm:flex-none">
+            Filter
+          </button>
+          <Link href="/transfers" className="btn-secondary flex-1 sm:flex-none">
+            Clear filters
+          </Link>
         </div>
       </form>
 
-      <div className="card mt-5 overflow-hidden">
-        <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 text-sm">
-          <span className="text-slate-600">
-            {transfers.length} transfer{transfers.length === 1 ? "" : "s"}
-            {outstanding ? " (outstanding)" : ""}
-          </span>
-          {!outstanding ? <span className="text-slate-500">{outstandingCount} outstanding in this list</span> : null}
-        </div>
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-sm text-slate-600">
+        <span>
+          {transfers.length} transfer{transfers.length === 1 ? "" : "s"} match {location.label}
+          {outstanding ? " (outstanding)" : ""}
+        </span>
+        {!outstanding ? <span className="text-slate-500">{outstandingCount} outstanding in this list</span> : null}
+      </div>
+
+      <BulkActionBar />
+
+      <div className="mt-3 space-y-3 lg:hidden">
+        {transfers.length === 0 ? (
+          <div className="card p-6 text-center text-sm text-slate-500">
+            No customer title transfers match these filters.
+          </div>
+        ) : (
+          transfers.map((transfer) => (
+            <article key={transfer.id} className="card p-4">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex min-w-0 items-start gap-1">
+                  <BulkSelectCheckbox
+                    id={transfer.id}
+                    label={transfer.customer_name || transfer.linked_customer_name || "Customer title transfer"}
+                  />
+                  <div className="min-w-0">
+                  <Link
+                    href={`/transfers/${transfer.id}`}
+                    className="text-base font-bold leading-snug text-slate-900 hover:text-brand-700"
+                  >
+                    {transfer.customer_name || transfer.linked_customer_name || "—"}
+                  </Link>
+                  {transfer.customer_phone ? <p className="mt-0.5 text-xs text-slate-500">{transfer.customer_phone}</p> : null}
+                  </div>
+                </div>
+                <Badge tone={TRANSFER_STATUSES.tone(transfer.status)}>{TRANSFER_STATUSES.label(transfer.status)}</Badge>
+              </div>
+              <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+                <Link href={`/vehicles/${transfer.vehicle_id}`} className="text-sm font-semibold text-slate-900 hover:text-brand-700">
+                  {transfer.vehicle_label}
+                </Link>
+                <p className="mt-0.5 break-all font-mono text-xs text-slate-500">{transfer.vin}</p>
+                <p className="mt-1 text-xs text-slate-500">Dealership: {transfer.dealership_location || "Unassigned"}</p>
+              </div>
+              <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 text-sm">
+                <div>
+                  <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Deal</dt>
+                  <dd className="mt-0.5 break-words text-slate-700">{transfer.deal_number || "—"}</dd>
+                </div>
+                <div>
+                  <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Title state</dt>
+                  <dd className="mt-0.5 break-words text-slate-700">
+                    {transfer.current_title_state || "—"} → {transfer.destination_title_state || "—"}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Requested</dt>
+                  <dd className="mt-0.5 text-slate-700">{formatDate(transfer.date_requested)}</dd>
+                </div>
+                <div>
+                  <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Submitted</dt>
+                  <dd className="mt-0.5 text-slate-700">{formatDate(transfer.date_submitted)}</dd>
+                </div>
+                <div>
+                  <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Completed</dt>
+                  <dd className="mt-0.5 text-slate-700">{formatDate(transfer.date_completed)}</dd>
+                </div>
+              </dl>
+              <Link href={`/transfers/${transfer.id}`} className="btn-secondary mt-3 w-full">
+                Open transfer
+              </Link>
+            </article>
+          ))
+        )}
+      </div>
+
+      <div className="card mt-4 hidden overflow-hidden lg:block">
         <div className="overflow-x-auto">
           <table className="w-full min-w-[980px] text-left text-sm">
             <thead>
               <tr className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
+                <BulkSelectHeader />
                 <th className="px-4 py-3 font-semibold">Customer</th>
                 <th className="px-4 py-3 font-semibold">Vehicle / VIN</th>
                 <th className="px-4 py-3 font-semibold">Deal</th>
@@ -103,13 +201,17 @@ export default async function TransfersPage({ searchParams }: { searchParams: Se
             <tbody className="divide-y divide-slate-100">
               {transfers.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="px-4 py-10 text-center text-slate-500">
+                  <td colSpan={canArchive ? 9 : 8} className="px-4 py-10 text-center text-slate-500">
                     No customer title transfers match these filters.
                   </td>
                 </tr>
               ) : (
                 transfers.map((transfer) => (
                   <tr key={transfer.id} className="hover:bg-slate-50/70">
+                    <BulkSelectCell
+                      id={transfer.id}
+                      label={transfer.customer_name || transfer.linked_customer_name || "Customer title transfer"}
+                    />
                     <td className="px-4 py-3">
                       <Link href={`/transfers/${transfer.id}`} className="font-semibold text-slate-900 hover:text-brand-700">
                         {transfer.customer_name || transfer.linked_customer_name || "—"}
@@ -121,6 +223,7 @@ export default async function TransfersPage({ searchParams }: { searchParams: Se
                         {transfer.vehicle_label}
                       </Link>
                       <p className="font-mono text-xs text-slate-500">{transfer.vin}</p>
+                      <p className="text-xs text-slate-500">Dealership: {transfer.dealership_location || "Unassigned"}</p>
                     </td>
                     <td className="px-4 py-3 text-slate-600">{transfer.deal_number || "—"}</td>
                     <td className="px-4 py-3 text-slate-600">
@@ -140,5 +243,6 @@ export default async function TransfersPage({ searchParams }: { searchParams: Se
         </div>
       </div>
     </div>
+    </BulkSelectionProvider>
   );
 }

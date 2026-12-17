@@ -98,7 +98,7 @@ export async function POST(request: Request) {
       ok: true,
       mustEnroll,
       enrollmentOverdue: mustEnroll && isEnrollmentOverdue(user.role, settings),
-      redirectTo: mustEnroll ? "/account/security?enforced=1" : "/vehicles",
+      redirectTo: mustEnroll ? "/account/security?enforced=1" : "/dashboard",
     });
     const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
     response.headers.append(

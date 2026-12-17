@@ -1,0 +1,39 @@
+import { ApiError, apiHandler } from "@/lib/api";
+import { requireUser } from "@/lib/auth";
+import { isAllLocationScope, resolveLocationFilter } from "@/lib/location-filter";
+import { canSupervise } from "@/lib/roles";
+import { isUuid } from "@/lib/validation";
+import { normalizeWeekStart } from "@/lib/weeks";
+import { buildWeeklyReport, filterWeeklyRevisionForLocation, getLatestRevision } from "@/lib/weekly-summary";
+
+export const dynamic = "force-dynamic";
+
+export async function GET(request: Request) {
+  return apiHandler(async () => {
+    const user = await requireUser();
+    const url = new URL(request.url);
+    const requestedUserId = url.searchParams.get("userId") ?? "";
+    const userId = requestedUserId && requestedUserId !== user.id ? requestedUserId : user.id;
+    if (userId !== user.id && !canSupervise(user.role)) {
+      throw new ApiError(403, "You can only view your own weekly summary.");
+    }
+    if (!isUuid(userId)) throw new ApiError(400, "Select a valid employee.");
+    const weekStart = normalizeWeekStart(url.searchParams.get("week"));
+    const { scope } = await resolveLocationFilter(url.searchParams.getAll("locations"));
+    const [data, rawLatestRevision] = await Promise.all([
+      buildWeeklyReport({ userId, weekStart, locationScope: scope }),
+      getLatestRevision(userId, weekStart),
+    ]);
+    const latestRevision = rawLatestRevision && !isAllLocationScope(scope)
+      ? filterWeeklyRevisionForLocation(rawLatestRevision, scope)
+      : rawLatestRevision;
+    const changedSinceSubmission = Boolean(
+      isAllLocationScope(scope) && rawLatestRevision && rawLatestRevision.snapshot.data.fingerprint !== data.fingerprint,
+    );
+    return Response.json({
+      report: data,
+      latestRevision,
+      changedSinceSubmission,
+    });
+  });
+}

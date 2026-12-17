@@ -1,6 +1,10 @@
 import type { PoolClient } from "pg";
 import { ApiError } from "./api";
-import { query } from "./db";
+import { listAttachmentsForCustomer, type Attachment } from "./attachments";
+import { logCustomerActivity, listCustomerActivities, type CustomerActivity } from "./customer-activity";
+import { query, withTransaction } from "./db";
+import { STATE_CODES } from "./constants";
+import { locationScopeClause, type LocationScope } from "./location-filter";
 import { isEmail, isUuid, optionalText, text } from "./validation";
 
 export type Customer = {
@@ -16,14 +20,27 @@ export type Customer = {
   state: string | null;
   zip: string | null;
   notes: string | null;
+  dealership_location_id: string | null;
+  dealership_location: string | null;
+  archived_at: string | null;
+  archived_by: string | null;
   created_at: string;
+  updated_at: string;
+};
+
+export type CustomerListRow = Customer & {
+  vehicle_count: number;
+  open_title_count: number;
 };
 
 const SELECT = `
-  SELECT id, customer_number, first_name, last_name,
-         NULLIF(trim(concat_ws(' ', first_name, last_name)), '') AS name,
-         phone, email, address_line1, city, state, zip, notes, created_at
-    FROM customers
+  SELECT c.id, c.customer_number, c.first_name, c.last_name,
+         NULLIF(trim(concat_ws(' ', c.first_name, c.last_name)), '') AS name,
+         c.phone, c.email, c.address_line1, c.city, c.state, c.zip, c.notes,
+         c.dealership_location_id, COALESCE(l.name, c.dealership_location) AS dealership_location,
+         c.archived_at, c.archived_by, c.created_at, c.updated_at
+    FROM customers c
+    LEFT JOIN locations l ON l.id = c.dealership_location_id
 `;
 
 export function splitName(name: string): { first_name: string; last_name: string } {
@@ -35,34 +52,158 @@ export function splitName(name: string): { first_name: string; last_name: string
   };
 }
 
-export async function listCustomers(search = ""): Promise<Customer[]> {
-  const term = search.trim().slice(0, 100);
-  return query<Customer>(
-    `${SELECT}
+export function normalizePhoneDigits(phone: string | null | undefined): string {
+  let digits = (phone ?? "").replace(/\D/g, "");
+  if (digits.length === 11 && digits.startsWith("1")) digits = digits.slice(1);
+  return digits;
+}
+
+export type CustomerFilters = {
+  search?: string;
+  status?: string;
+  location?: string;
+  locationScope?: LocationScope;
+  sort?: string;
+  order?: string;
+  limit?: number;
+};
+
+export async function listCustomers(filters: CustomerFilters | string = {}): Promise<CustomerListRow[]> {
+  const options: CustomerFilters = typeof filters === "string" ? { search: filters } : filters;
+  const term = (options.search ?? "").trim().slice(0, 100);
+  const status = options.status === "archived" || options.status === "all" ? options.status : "active";
+  const location = (options.location ?? "").trim().slice(0, 120);
+  const limit = Math.min(Math.max(options.limit ?? 200, 1), 500);
+  const sortMap: Record<string, string> = {
+    name: "lower(concat_ws(' ', c.first_name, c.last_name))",
+    phone: "COALESCE(c.phone, '')",
+    email: "lower(COALESCE(c.email, ''))",
+    vehicles: "vehicle_count",
+    open_title_records: "open_title_count",
+    updated: "c.updated_at",
+    created: "c.created_at",
+  };
+  const sortKey = Object.prototype.hasOwnProperty.call(sortMap, options.sort ?? "") ? options.sort! : "name";
+  const direction = options.order === "desc" ? "DESC" : "ASC";
+  const orderBy = `${sortMap[sortKey]} ${direction} NULLS LAST, lower(concat_ws(' ', c.first_name, c.last_name)) ASC`;
+
+  const phonePattern = /^[\d\s()+\-.]{3,}$/.test(term) ? `%${term.replace(/\D/g, "")}%` : "";
+  const vinPattern = /^[A-Za-z0-9\s-]{4,}$/.test(term) ? `%${term.replace(/[\s-]/g, "")}%` : "";
+  const params: unknown[] = [
+    term ? `%${term}%` : "",
+    status,
+    location ? `%${location}%` : "",
+    limit,
+    phonePattern,
+    vinPattern,
+  ];
+  let scopeClause = "";
+  if (options.locationScope) {
+    const scope = locationScopeClause("c.dealership_location_id", options.locationScope, params.length + 1);
+    params.push(...scope.params);
+    scopeClause = `AND ${scope.sql}`;
+  }
+
+  return query<CustomerListRow>(
+    `SELECT c.id, c.customer_number, c.first_name, c.last_name,
+            NULLIF(trim(concat_ws(' ', c.first_name, c.last_name)), '') AS name,
+            c.phone, c.email, c.address_line1, c.city, c.state, c.zip, c.notes,
+            c.dealership_location_id, COALESCE(l.name, c.dealership_location) AS dealership_location,
+            c.archived_at, c.archived_by, c.created_at, c.updated_at,
+            (
+              SELECT COUNT(DISTINCT v.id)::int
+                FROM vehicles v
+               WHERE v.deleted_at IS NULL
+                 AND (v.customer_id = c.id
+                  OR EXISTS (
+                    SELECT 1 FROM customer_vehicles cv
+                     WHERE cv.customer_id = c.id AND cv.vehicle_id = v.id
+                  ))
+            ) AS vehicle_count,
+            (
+              SELECT COUNT(*)::int
+                FROM title_records t
+                JOIN vehicles v ON v.id = t.vehicle_id
+               WHERE t.deleted_at IS NULL AND v.deleted_at IS NULL AND t.title_status <> 'completed'
+                 AND (
+                   v.customer_id = c.id
+                   OR EXISTS (
+                     SELECT 1 FROM customer_vehicles cv
+                      WHERE cv.customer_id = c.id AND cv.vehicle_id = v.id
+                   )
+                 )
+            ) AS open_title_count
+       FROM customers c
+       LEFT JOIN locations l ON l.id = c.dealership_location_id
       WHERE ($1 = ''
-        OR lower(concat_ws(' ', first_name, last_name)) ILIKE $1
-        OR COALESCE(phone, '') ILIKE $1
-        OR COALESCE(email, '') ILIKE $1)
-      ORDER BY lower(concat_ws(' ', first_name, last_name))
-      LIMIT 100`,
-    [term ? `%${term}%` : ""],
+        OR lower(concat_ws(' ', c.first_name, c.last_name)) ILIKE $1
+        OR COALESCE(c.phone, '') ILIKE $1
+        OR ($5 <> '' AND regexp_replace(COALESCE(c.phone, ''), '\\D', '', 'g') LIKE $5)
+        OR COALESCE(c.email, '') ILIKE $1
+        OR c.customer_number ILIKE $1
+        OR EXISTS (
+          SELECT 1 FROM vehicles v
+           WHERE v.deleted_at IS NULL
+             AND (v.customer_id = c.id
+             OR EXISTS (
+               SELECT 1 FROM customer_vehicles cv
+                WHERE cv.customer_id = c.id AND cv.vehicle_id = v.id
+             ))
+             AND (
+               v.vin ILIKE $1
+               OR ($6 <> '' AND regexp_replace(v.vin, '[[:space:]-]', '', 'g') ILIKE $6)
+               OR COALESCE(v.deal_number, '') ILIKE $1
+             )
+        )
+        OR EXISTS (SELECT 1 FROM deals d WHERE d.customer_id = c.id AND d.deal_number ILIKE $1))
+        AND ($2 = 'all' OR ($2 = 'archived' AND c.archived_at IS NOT NULL) OR ($2 = 'active' AND c.archived_at IS NULL))
+        AND ($3 = '' OR COALESCE(l.name, c.dealership_location, '') ILIKE $3)
+        ${scopeClause}
+      ORDER BY ${orderBy}
+      LIMIT $4`,
+    params,
   );
 }
 
 export async function getCustomer(id: string): Promise<Customer | null> {
-  const rows = await query<Customer>(`${SELECT} WHERE id = $1 LIMIT 1`, [id]);
+  if (!isUuid(id)) return null;
+  const rows = await query<Customer>(`${SELECT} WHERE c.id = $1 LIMIT 1`, [id]);
   return rows[0] ?? null;
 }
+
+export type CustomerValues = {
+  first_name: string;
+  last_name: string;
+  phone: string | null;
+  email: string | null;
+  address_line1: string | null;
+  city: string | null;
+  state: string | null;
+  zip: string | null;
+  notes: string | null;
+  dealership_location: string | null;
+};
 
 export function validateCustomerInput(body: Record<string, unknown>): {
   ok: boolean;
   errors: Record<string, string>;
-  values: { name: string; phone: string | null; email: string | null };
+  values: CustomerValues;
 } {
   const errors: Record<string, string> = {};
-  const name = text(body.name).replace(/\s+/g, " ");
-  if (!name) errors.name = "Customer name is required.";
-  else if (name.length > 200) errors.name = "Customer name must be 200 characters or fewer.";
+
+  let firstName = text(body.first_name);
+  let lastName = text(body.last_name);
+  if (!firstName && !lastName && text(body.name)) {
+    const split = splitName(text(body.name));
+    firstName = split.first_name;
+    lastName = split.last_name;
+  }
+  if (!firstName && !lastName) {
+    errors.first_name = "First name is required.";
+  } else if (firstName.length > 100) {
+    errors.first_name = "First name must be 100 characters or fewer.";
+  }
+  if (lastName.length > 100) errors.last_name = "Last name must be 100 characters or fewer.";
 
   const phone = optionalText(body.phone);
   if (phone && phone.length > 50) errors.phone = "Phone must be 50 characters or fewer.";
@@ -70,23 +211,541 @@ export function validateCustomerInput(body: Record<string, unknown>): {
   const email = optionalText(body.email);
   if (email && (email.length > 200 || !isEmail(email))) errors.email = "Enter a valid email address.";
 
-  return { ok: Object.keys(errors).length === 0, errors, values: { name, phone, email } };
+  const address_line1 = optionalText(body.address_line1 ?? body.street_address ?? body.address);
+  if (address_line1 && address_line1.length > 200) {
+    errors.address_line1 = "Street address must be 200 characters or fewer.";
+  }
+
+  const city = optionalText(body.city);
+  if (city && city.length > 100) errors.city = "City must be 100 characters or fewer.";
+
+  let state = optionalText(body.state);
+  if (state) {
+    state = state.toUpperCase();
+    if (state.length > 2) {
+      const found = STATE_CODES.find((code) => code === state) ?? null;
+      if (!found) {
+        // Allow full state names only if they map cleanly to a code.
+        state = state.slice(0, 2);
+      }
+    }
+    if (!STATE_CODES.includes(state)) errors.state = "Select a valid US state.";
+  }
+
+  const zip = optionalText(body.zip);
+  if (zip && zip.length > 20) errors.zip = "ZIP code must be 20 characters or fewer.";
+
+  const notes = optionalText(body.notes);
+  if (notes && notes.length > 5000) errors.notes = "Notes must be 5000 characters or fewer.";
+
+  const dealership_location = optionalText(body.dealership_location);
+  if (dealership_location && dealership_location.length > 200) {
+    errors.dealership_location = "Dealership location must be 200 characters or fewer.";
+  }
+
+  return {
+    ok: Object.keys(errors).length === 0,
+    errors,
+    values: {
+      first_name: firstName,
+      last_name: lastName,
+      phone,
+      email,
+      address_line1,
+      city,
+      state,
+      zip,
+      notes,
+      dealership_location,
+    },
+  };
+}
+
+export type DuplicateMatch = {
+  id: string;
+  customer_number: string;
+  name: string;
+  phone: string | null;
+  email: string | null;
+  archived_at: string | null;
+  reasons: string[];
+};
+
+export async function findDuplicateCustomers(input: {
+  phone?: string | null;
+  email?: string | null;
+  excludeId?: string | null;
+}): Promise<DuplicateMatch[]> {
+  const email = (input.email ?? "").trim().toLowerCase();
+  const phone = normalizePhoneDigits(input.phone);
+  if (!email && phone.length < 7) return [];
+  const excludeId = isUuid(input.excludeId ?? "") ? input.excludeId! : null;
+
+  const rows = await query<{
+    id: string;
+    customer_number: string;
+    first_name: string;
+    last_name: string;
+    phone: string | null;
+    email: string | null;
+    archived_at: string | null;
+    email_match: boolean;
+    phone_match: boolean;
+  }>(
+    `SELECT c.id, c.customer_number, c.first_name, c.last_name, c.phone, c.email, c.archived_at,
+            ($1 <> '' AND lower(btrim(COALESCE(c.email, ''))) = lower($1)) AS email_match,
+            ($2 <> '' AND CASE
+                WHEN length(regexp_replace(COALESCE(c.phone, ''), '\\D', '', 'g')) = 11
+                     AND left(regexp_replace(COALESCE(c.phone, ''), '\\D', '', 'g'), 1) = '1'
+                THEN right(regexp_replace(COALESCE(c.phone, ''), '\\D', '', 'g'), 10)
+                ELSE regexp_replace(COALESCE(c.phone, ''), '\\D', '', 'g')
+              END = $2) AS phone_match
+       FROM customers c
+      WHERE ($3::uuid IS NULL OR c.id <> $3::uuid)
+        AND (
+          ($1 <> '' AND lower(btrim(COALESCE(c.email, ''))) = lower($1))
+          OR ($2 <> '' AND CASE
+                WHEN length(regexp_replace(COALESCE(c.phone, ''), '\\D', '', 'g')) = 11
+                     AND left(regexp_replace(COALESCE(c.phone, ''), '\\D', '', 'g'), 1) = '1'
+                THEN right(regexp_replace(COALESCE(c.phone, ''), '\\D', '', 'g'), 10)
+                ELSE regexp_replace(COALESCE(c.phone, ''), '\\D', '', 'g')
+              END = $2)
+        )
+      ORDER BY c.archived_at NULLS FIRST, lower(concat_ws(' ', c.first_name, c.last_name))
+      LIMIT 10`,
+    [email, phone, excludeId],
+  );
+
+  return rows.map((row) => ({
+    id: row.id,
+    customer_number: row.customer_number,
+    name: `${row.first_name} ${row.last_name}`.trim() || row.customer_number,
+    phone: row.phone,
+    email: row.email,
+    archived_at: row.archived_at,
+    reasons: [row.email_match ? "Email matches" : "", row.phone_match ? "Phone matches" : ""].filter(Boolean),
+  }));
+}
+
+export async function resolveCustomerDealership(
+  client: PoolClient,
+  rawName: string | null,
+  existingName: string | null = null,
+): Promise<{ id: string | null; name: string | null }> {
+  const name = (rawName ?? "").trim();
+  if (!name) return { id: null, name: null };
+  const found = await client.query<{ id: string; name: string; active: boolean }>(
+    "SELECT id, name, active FROM locations WHERE lower(name) = lower($1) LIMIT 1",
+    [name],
+  );
+  const row = found.rows[0];
+  if (!row) {
+    throw new ApiError(400, "Select a dealership location from the directory.", {
+      dealership_location: "Select a valid dealership location.",
+    });
+  }
+  if (!row.active && existingName && row.name.toLowerCase() !== existingName.trim().toLowerCase()) {
+    throw new ApiError(400, "Selected dealership location is inactive.", {
+      dealership_location: "Select an active dealership location.",
+    });
+  }
+  return { id: row.id, name: row.name };
 }
 
 export async function createCustomer(
-  values: { name: string; phone: string | null; email: string | null },
+  values: CustomerValues,
   userId: string | null,
 ): Promise<Customer> {
-  const { first_name, last_name } = splitName(values.name);
-  const rows = await query<Customer>(
-    `INSERT INTO customers (first_name, last_name, phone, email, created_by)
-     VALUES ($1, $2, $3, $4, $5)
-     RETURNING id, customer_number, first_name, last_name,
-               NULLIF(trim(concat_ws(' ', first_name, last_name)), '') AS name,
-               phone, email, address_line1, city, state, zip, notes, created_at`,
-    [first_name, last_name, values.phone, values.email, userId],
+  const id = await withTransaction(async (client) => {
+    const dealership = await resolveCustomerDealership(client, values.dealership_location);
+    const inserted = await client.query<{ id: string }>(
+      `INSERT INTO customers
+         (first_name, last_name, phone, email, address_line1, city, state, zip, notes,
+          dealership_location_id, dealership_location, created_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+       RETURNING id`,
+      [
+        values.first_name,
+        values.last_name,
+        values.phone,
+        values.email,
+        values.address_line1,
+        values.city,
+        values.state,
+        values.zip,
+        values.notes,
+        dealership.id,
+        dealership.name,
+        userId,
+      ],
+    );
+    const customerId = inserted.rows[0].id;
+    await logCustomerActivity(
+      {
+        customerId,
+        actorId: userId,
+        activityType: "customer.created",
+        description: "Customer record created.",
+      },
+      client,
+    );
+    return customerId;
+  });
+  const customer = await getCustomer(id);
+  if (!customer) throw new ApiError(500, "Unable to load the new customer.");
+  return customer;
+}
+
+export async function updateCustomer(
+  id: string,
+  values: CustomerValues,
+  userId: string | null,
+): Promise<Customer> {
+  if (!isUuid(id)) throw new ApiError(404, "Customer not found.");
+  await withTransaction(async (client) => {
+    const existingRows = await client.query<Customer>(
+      `${SELECT} WHERE c.id = $1 FOR UPDATE OF c`,
+      [id],
+    );
+    const existing = existingRows.rows[0];
+    if (!existing) throw new ApiError(404, "Customer not found.");
+
+    const dealership = await resolveCustomerDealership(
+      client,
+      values.dealership_location,
+      existing.dealership_location,
+    );
+    await client.query(
+      `UPDATE customers
+          SET first_name = $2, last_name = $3, phone = $4, email = $5,
+              address_line1 = $6, city = $7, state = $8, zip = $9, notes = $10,
+              dealership_location_id = $11, dealership_location = $12
+        WHERE id = $1`,
+      [
+        id,
+        values.first_name,
+        values.last_name,
+        values.phone,
+        values.email,
+        values.address_line1,
+        values.city,
+        values.state,
+        values.zip,
+        values.notes,
+        dealership.id,
+        dealership.name,
+      ],
+    );
+
+    const changes: string[] = [];
+    if (existing.first_name !== values.first_name || existing.last_name !== values.last_name) changes.push("name");
+    if ((existing.phone ?? null) !== values.phone) changes.push("phone");
+    if ((existing.email ?? null) !== values.email) changes.push("email");
+    if ((existing.address_line1 ?? null) !== values.address_line1) changes.push("address");
+    if ((existing.city ?? null) !== values.city || (existing.state ?? null) !== values.state || (existing.zip ?? null) !== values.zip) {
+      changes.push("city/state/ZIP");
+    }
+    if ((existing.notes ?? null) !== values.notes) changes.push("notes");
+    if ((existing.dealership_location ?? null) !== (dealership.name ?? null)) changes.push("dealership location");
+    await logCustomerActivity(
+      {
+        customerId: id,
+        actorId: userId,
+        activityType: "customer.updated",
+        description: changes.length > 0 ? `Customer details updated (${changes.join(", ")}).` : "Customer record saved.",
+        metadata: { changes },
+      },
+      client,
+    );
+  });
+  const customer = await getCustomer(id);
+  if (!customer) throw new ApiError(404, "Customer not found.");
+  return customer;
+}
+
+export async function archiveCustomer(
+  id: string,
+  archived: boolean,
+  userId: string | null,
+): Promise<Customer> {
+  if (!isUuid(id)) throw new ApiError(404, "Customer not found.");
+  await withTransaction(async (client) => {
+    const existing = await client.query<{ id: string }>("SELECT id FROM customers WHERE id = $1 FOR UPDATE", [id]);
+    if (!existing.rows[0]) throw new ApiError(404, "Customer not found.");
+    if (archived) {
+      const dependencies = await client.query<{ active_vehicles: number; open_titles: number }>(
+        `SELECT
+           (SELECT COUNT(*)::int FROM vehicles v
+             WHERE v.deleted_at IS NULL
+               AND (v.customer_id = $1 OR EXISTS (
+                 SELECT 1 FROM customer_vehicles cv
+                  WHERE cv.customer_id = $1 AND cv.vehicle_id = v.id AND cv.is_current = true
+               ))) AS active_vehicles,
+           (SELECT COUNT(*)::int FROM title_records t
+             JOIN vehicles v ON v.id = t.vehicle_id
+             WHERE t.deleted_at IS NULL AND v.deleted_at IS NULL AND t.title_status <> 'completed'
+               AND (v.customer_id = $1 OR EXISTS (
+                 SELECT 1 FROM customer_vehicles cv
+                  WHERE cv.customer_id = $1 AND cv.vehicle_id = v.id AND cv.is_current = true
+               ))) AS open_titles`,
+        [id],
+      );
+      const activeVehicles = Number(dependencies.rows[0]?.active_vehicles ?? 0);
+      const openTitles = Number(dependencies.rows[0]?.open_titles ?? 0);
+      if (activeVehicles > 0 || openTitles > 0) {
+        throw new ApiError(
+          409,
+          `Customer has ${activeVehicles} active vehicle${activeVehicles === 1 ? "" : "s"} and ${openTitles} open title record${openTitles === 1 ? "" : "s"}. Reassign or archive those records before archiving this customer.`,
+        );
+      }
+    }
+    await client.query(
+      `UPDATE customers
+          SET archived_at = CASE WHEN $2 THEN now() ELSE NULL END,
+              archived_by = CASE WHEN $2 THEN $3::uuid ELSE NULL END
+        WHERE id = $1`,
+      [id, archived, archived ? userId : null],
+    );
+    await logCustomerActivity(
+      {
+        customerId: id,
+        actorId: userId,
+        activityType: archived ? "customer.archived" : "customer.restored",
+        description: archived ? "Customer archived. Linked records were preserved." : "Customer restored from archive.",
+      },
+      client,
+    );
+  });
+  const customer = await getCustomer(id);
+  if (!customer) throw new ApiError(404, "Customer not found.");
+  return customer;
+}
+
+export type CustomerProfileVehicle = {
+  id: string;
+  vin: string;
+  year: number;
+  make: string;
+  model: string;
+  deal_number: string | null;
+  dealership_location: string;
+  status: string;
+  customer_id: string | null;
+  is_current_customer: boolean;
+  title_status: string;
+  title_location: string | null;
+};
+
+export type CustomerProfileDeal = {
+  id: string;
+  deal_number: string;
+  vehicle_id: string | null;
+  vin: string | null;
+  vehicle_label: string | null;
+  dealership_location: string | null;
+  created_at: string;
+};
+
+export type CustomerProfileTitleRecord = {
+  id: string;
+  vehicle_id: string;
+  title_status: string;
+  title_state: string | null;
+  title_number: string | null;
+  title_holder: string | null;
+  title_location: string | null;
+  deal_number: string | null;
+  vin: string;
+  vehicle_label: string;
+  vehicle_status: string;
+  is_current_customer: boolean;
+  updated_at: string;
+};
+
+export type CustomerProfileTransfer = {
+  id: string;
+  vehicle_id: string;
+  customer_id: string | null;
+  customer_name: string | null;
+  customer_phone: string | null;
+  deal_number: string | null;
+  current_title_state: string | null;
+  destination_title_state: string | null;
+  date_requested: string;
+  date_submitted: string | null;
+  bmv_receipt: string | null;
+  date_completed: string | null;
+  status: string;
+  notes: string | null;
+  vin: string;
+  vehicle_label: string;
+  linked_customer_name: string | null;
+};
+
+export type CustomerProfileExpense = {
+  id: string;
+  expense_date: string;
+  description: string;
+  category: string;
+  amount: string;
+  payment_method: string | null;
+  vehicle_id: string | null;
+  vin_text: string | null;
+  dealer_name: string | null;
+  notes: string | null;
+  vehicle_vin: string | null;
+  vehicle_label: string | null;
+  receipt_count: number;
+  created_at: string;
+};
+
+export type CustomerProfile = {
+  customer: Customer;
+  vehicles: CustomerProfileVehicle[];
+  deals: CustomerProfileDeal[];
+  titleRecords: CustomerProfileTitleRecord[];
+  transfers: CustomerProfileTransfer[];
+  expenses: CustomerProfileExpense[];
+  documents: Attachment[];
+  activities: CustomerActivity[];
+};
+
+export async function getCustomerProfile(
+  id: string,
+  locationScope: LocationScope = { mode: "all" },
+): Promise<CustomerProfile | null> {
+  const customer = await getCustomer(id);
+  if (!customer || !isUuid(id)) return null;
+
+  const vehicleScope = locationScopeClause("v.dealership_location_id", locationScope, 2);
+  const dealScope = locationScopeClause("COALESCE(d.location_id, v.dealership_location_id)", locationScope, 2);
+  const titleScope = locationScopeClause("v.dealership_location_id", locationScope, 2);
+  const transferScope = locationScopeClause(
+    "COALESCE(ct.dealership_location_id, v.dealership_location_id)",
+    locationScope,
+    2,
   );
-  return rows[0];
+  const expenseScope = locationScopeClause(
+    "COALESCE(e.dealership_location_id, v.dealership_location_id, c.dealership_location_id)",
+    locationScope,
+    2,
+  );
+
+  const associatedVehicleIds = `
+    SELECT v.id FROM vehicles v WHERE v.customer_id = $1 AND v.deleted_at IS NULL
+    UNION
+    SELECT cv.vehicle_id FROM customer_vehicles cv
+    JOIN vehicles v ON v.id = cv.vehicle_id AND v.deleted_at IS NULL
+    WHERE cv.customer_id = $1
+  `;
+
+  const [vehicles, deals, titleRecords, transfers, expenses, documents, activities] = await Promise.all([
+    query<CustomerProfileVehicle>(
+      `SELECT v.id, v.vin, v.year, v.make, v.model, v.deal_number,
+              v.dealership_location, v.status, v.customer_id,
+              (v.customer_id = $1) AS is_current_customer,
+              t.title_status, t.title_location
+         FROM vehicles v
+         JOIN title_records t ON t.vehicle_id = v.id
+        WHERE v.id IN (${associatedVehicleIds})
+          AND v.deleted_at IS NULL AND t.deleted_at IS NULL
+          AND ${vehicleScope.sql}
+        ORDER BY v.created_at DESC`,
+      [id, ...vehicleScope.params],
+    ),
+    query<CustomerProfileDeal>(
+      `SELECT d.id, d.deal_number, d.vehicle_id, v.vin,
+              CASE WHEN v.id IS NULL THEN NULL ELSE concat_ws(' ', v.year, v.make, v.model) END AS vehicle_label,
+              COALESCE(l.name, d.dealership_location) AS dealership_location,
+              d.created_at
+         FROM deals d
+         LEFT JOIN vehicles v ON v.id = d.vehicle_id
+         LEFT JOIN locations l ON l.id = d.location_id
+        WHERE (d.customer_id = $1 OR d.vehicle_id IN (${associatedVehicleIds}))
+          AND ${dealScope.sql}
+        ORDER BY d.created_at DESC, d.id DESC`,
+      [id, ...dealScope.params],
+    ),
+    query<CustomerProfileTitleRecord>(
+      `SELECT t.id, t.vehicle_id, t.title_status, t.title_state, t.title_number,
+              t.title_holder, t.title_location,
+              COALESCE(t.deal_number, v.deal_number) AS deal_number,
+              v.vin, concat_ws(' ', v.year, v.make, v.model) AS vehicle_label,
+              v.status AS vehicle_status,
+              (v.customer_id = $1) AS is_current_customer,
+              t.updated_at
+         FROM title_records t
+         JOIN vehicles v ON v.id = t.vehicle_id
+        WHERE t.vehicle_id IN (${associatedVehicleIds})
+          AND t.deleted_at IS NULL AND v.deleted_at IS NULL
+          AND ${titleScope.sql}
+        ORDER BY t.updated_at DESC`,
+      [id, ...titleScope.params],
+    ),
+    query<CustomerProfileTransfer>(
+      `SELECT ct.id, ct.vehicle_id, ct.customer_id, ct.customer_name, ct.customer_phone,
+              ct.deal_number, ct.current_title_state, ct.destination_title_state,
+              ct.date_requested, ct.date_submitted, ct.bmv_receipt, ct.date_completed,
+              ct.status, ct.notes, v.vin,
+              concat_ws(' ', v.year, v.make, v.model) AS vehicle_label,
+              NULLIF(trim(concat_ws(' ', c.first_name, c.last_name)), '') AS linked_customer_name
+         FROM customer_transfers ct
+         JOIN vehicles v ON v.id = ct.vehicle_id
+         LEFT JOIN customers c ON c.id = ct.customer_id
+        WHERE ct.deleted_at IS NULL AND v.deleted_at IS NULL
+          AND (ct.customer_id = $1 OR ct.vehicle_id IN (${associatedVehicleIds}))
+          AND ${transferScope.sql}
+        ORDER BY ct.date_requested DESC, ct.created_at DESC`,
+      [id, ...transferScope.params],
+    ),
+    query<CustomerProfileExpense>(
+      `SELECT e.id, e.expense_date, e.description, e.category, e.amount, e.payment_method,
+              e.vehicle_id, e.vin_text, e.notes,
+              v.vin AS vehicle_vin,
+              CASE WHEN v.id IS NULL THEN NULL ELSE concat_ws(' ', v.year, v.make, v.model) END AS vehicle_label,
+              d.name AS dealer_name,
+              (SELECT COUNT(*)::int FROM attachments a
+                WHERE a.entity_type = 'expense' AND a.entity_id = e.id AND a.deleted_at IS NULL) AS receipt_count,
+              e.created_at
+         FROM expenses e
+         LEFT JOIN vehicles v ON v.id = e.vehicle_id
+         LEFT JOIN customers c ON c.id = COALESCE(e.customer_id, v.customer_id)
+         LEFT JOIN dealers d ON d.id = e.dealer_id
+        WHERE e.deleted_at IS NULL
+          AND (e.customer_id = $1 OR e.vehicle_id IN (${associatedVehicleIds}))
+          AND ${expenseScope.sql}
+        ORDER BY e.expense_date DESC, e.created_at DESC`,
+      [id, ...expenseScope.params],
+    ),
+    listAttachmentsForCustomer(id),
+    listCustomerActivities(id),
+  ]);
+
+  const timeline = [...activities];
+  if (!timeline.some((entry) => entry.activity_type === "customer.created")) {
+    timeline.push({
+      id: `created-${customer.id}`,
+      customer_id: customer.id,
+      activity_type: "customer.created",
+      description: "Customer record created.",
+      actor_id: null,
+      actor_name: null,
+      metadata: null,
+      created_at: customer.created_at,
+    });
+  }
+  timeline.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+
+  return {
+    customer,
+    vehicles,
+    deals,
+    titleRecords,
+    transfers,
+    expenses,
+    documents,
+    activities: timeline,
+  };
 }
 
 export type CustomerLinkInput = {
@@ -119,11 +778,16 @@ export async function findOrCreateCustomer(
   const email = (input.email ?? "").trim() || null;
   if (!name) return null;
 
-  const phoneDigits = (phone ?? "").replace(/\D/g, "");
+  const phoneDigits = normalizePhoneDigits(phone);
   const match = await client.query<{ id: string }>(
     `SELECT id FROM customers
       WHERE lower(trim(concat_ws(' ', first_name, last_name))) = lower($1)
-        AND ($2 = '' OR regexp_replace(COALESCE(phone, ''), '\\D', '', 'g') = $2)
+        AND ($2 = '' OR CASE
+              WHEN length(regexp_replace(COALESCE(phone, ''), '\\D', '', 'g')) = 11
+                   AND left(regexp_replace(COALESCE(phone, ''), '\\D', '', 'g'), 1) = '1'
+              THEN right(regexp_replace(COALESCE(phone, ''), '\\D', '', 'g'), 10)
+              ELSE regexp_replace(COALESCE(phone, ''), '\\D', '', 'g')
+            END = $2)
       ORDER BY created_at
       LIMIT 1`,
     [name, phoneDigits],

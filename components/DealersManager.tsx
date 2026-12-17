@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { AlertIcon, PencilIcon, PlusIcon, SearchIcon, XIcon } from "./Icons";
+import { BulkActionBar, BulkSelectCell, BulkSelectCheckbox, BulkSelectHeader, BulkSelectionProvider } from "./BulkSelection";
 import { US_STATES } from "@/lib/constants";
 import type { Dealer } from "@/lib/dealers";
 
@@ -43,7 +44,15 @@ function draftFrom(dealer: Dealer): DealerDraft {
   };
 }
 
-export function DealersManager({ initialDealers }: { initialDealers: Dealer[] }) {
+export function DealersManager({
+  initialDealers,
+  canArchive,
+  canDeletePermanent,
+}: {
+  initialDealers: Dealer[];
+  canArchive: boolean;
+  canDeletePermanent: boolean;
+}) {
   const [dealers, setDealers] = useState<Dealer[]>(initialDealers);
   const [search, setSearch] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -114,7 +123,20 @@ export function DealersManager({ initialDealers }: { initialDealers: Dealer[] })
     }
   }
 
+  const bulkItems = filtered.map((dealer) => ({
+    id: dealer.id,
+    label: dealer.name,
+    detail: [dealer.phone, [dealer.city, dealer.state].filter(Boolean).join(", ")].filter(Boolean).join(" · ") || null,
+  }));
+
   return (
+    <BulkSelectionProvider
+      recordType="dealer"
+      items={bulkItems}
+      canArchive={canArchive}
+      canDeletePermanent={canDeletePermanent}
+      onCompleted={(ids) => setDealers((current) => current.filter((dealer) => !ids.includes(dealer.id)))}
+    >
     <div className="mt-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="relative w-full sm:max-w-sm">
@@ -127,16 +149,70 @@ export function DealersManager({ initialDealers }: { initialDealers: Dealer[] })
             aria-label="Search dealers"
           />
         </div>
-        <button type="button" className="btn-primary self-start" onClick={openAdd}>
+        <button type="button" className="btn-primary w-full self-start sm:w-auto" onClick={openAdd}>
           <PlusIcon className="h-4 w-4" /> Add Dealer
         </button>
       </div>
 
+      <BulkActionBar />
+
       <div className="card mt-4 overflow-hidden">
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[720px] text-left text-sm">
+          {filtered.length === 0 ? (
+            <p className="px-4 py-8 text-center text-sm text-slate-500 lg:hidden">
+              No dealers found. Add a dealer here, or add one during a dealer handoff.
+            </p>
+          ) : (
+            <div className="space-y-3 p-4 lg:hidden">
+              {filtered.map((dealer) => (
+                <article key={dealer.id} className="rounded-xl border border-slate-200 bg-white p-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex min-w-0 items-start gap-1">
+                      <BulkSelectCheckbox id={dealer.id} label={dealer.name} />
+                      <p className="min-w-0 break-words text-base font-bold text-slate-900">{dealer.name}</p>
+                    </div>
+                    <button
+                      type="button"
+                      className="icon-button shrink-0"
+                      onClick={() => openEdit(dealer)}
+                      aria-label={`Edit ${dealer.name}`}
+                      title="Edit"
+                    >
+                      <PencilIcon className="h-4 w-4" />
+                    </button>
+                  </div>
+                  <dl className="mt-2 grid grid-cols-1 gap-y-2 text-sm">
+                    <div>
+                      <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Contact</dt>
+                      <dd className="mt-0.5 break-words text-slate-700">{dealer.contact_name || "—"}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Phone</dt>
+                      <dd className="mt-0.5 break-words text-slate-700">{dealer.phone || "—"}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Email</dt>
+                      <dd className="mt-0.5 break-all text-slate-700">{dealer.email || "—"}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Location</dt>
+                      <dd className="mt-0.5 break-words text-slate-700">
+                        {[dealer.city, dealer.state, dealer.zip].filter(Boolean).join(", ") || "—"}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Handoffs</dt>
+                      <dd className="mt-0.5 font-medium text-slate-700">{dealer.handoff_count ?? 0}</dd>
+                    </div>
+                  </dl>
+                </article>
+              ))}
+            </div>
+          )}
+          <table className="hidden w-full min-w-[720px] text-left text-sm lg:table">
             <thead>
               <tr className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
+                <BulkSelectHeader />
                 <th className="px-4 py-3 font-semibold">Dealer</th>
                 <th className="px-4 py-3 font-semibold">Contact</th>
                 <th className="px-4 py-3 font-semibold">Phone</th>
@@ -149,13 +225,14 @@ export function DealersManager({ initialDealers }: { initialDealers: Dealer[] })
             <tbody className="divide-y divide-slate-100">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="px-4 py-8 text-center text-slate-500">
+                  <td colSpan={canArchive ? 8 : 7} className="px-4 py-8 text-center text-slate-500">
                     No dealers found. Add a dealer here, or add one during a dealer handoff.
                   </td>
                 </tr>
               ) : (
                 filtered.map((dealer) => (
                   <tr key={dealer.id} className="hover:bg-slate-50/70">
+                    <BulkSelectCell id={dealer.id} label={dealer.name} />
                     <td className="px-4 py-3 font-medium text-slate-900">{dealer.name}</td>
                     <td className="px-4 py-3 text-slate-600">{dealer.contact_name || "—"}</td>
                     <td className="px-4 py-3 text-slate-600">{dealer.phone || "—"}</td>
@@ -195,7 +272,7 @@ export function DealersManager({ initialDealers }: { initialDealers: Dealer[] })
             role="dialog"
             aria-modal="true"
             aria-label={editingId ? "Edit dealer" : "Add dealer"}
-            className="relative max-h-[calc(100dvh-3rem)] w-full max-w-lg overflow-y-auto rounded-xl border border-slate-200 bg-white p-6 shadow-xl"
+            className="relative max-h-[calc(100dvh-3rem)] w-full max-w-lg overflow-y-auto rounded-xl border border-slate-200 bg-white p-4 shadow-xl sm:p-6"
           >
             <div className="flex items-start justify-between">
               <h2 className="text-lg font-semibold text-slate-900">{editingId ? "Edit Dealer" : "Add Dealer"}</h2>
@@ -308,11 +385,11 @@ export function DealersManager({ initialDealers }: { initialDealers: Dealer[] })
                   onChange={(event) => setDraft({ ...draft, notes: event.target.value })}
                 />
               </div>
-              <div className="flex justify-end gap-3">
-                <button type="button" className="btn-secondary" onClick={() => setOpen(false)} disabled={saving}>
+              <div className="grid grid-cols-1 gap-2 sm:flex sm:justify-end sm:gap-3">
+                <button type="button" className="btn-secondary w-full sm:w-auto" onClick={() => setOpen(false)} disabled={saving}>
                   Cancel
                 </button>
-                <button type="submit" className="btn-primary" disabled={saving}>
+                <button type="submit" className="btn-primary w-full sm:w-auto" disabled={saving}>
                   {saving ? "Saving…" : "Save Dealer"}
                 </button>
               </div>
@@ -321,5 +398,6 @@ export function DealersManager({ initialDealers }: { initialDealers: Dealer[] })
         </div>
       ) : null}
     </div>
+    </BulkSelectionProvider>
   );
 }

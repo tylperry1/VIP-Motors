@@ -18,12 +18,12 @@ export async function GET(_request: Request, { params }: Params) {
 
 export async function PATCH(request: Request, { params }: Params) {
   return apiHandler(async () => {
-    await requireUser();
+    const user = await requireUser();
     const { id } = await params;
     const body = await readJson(request);
     const result = validateExpenseInput(body);
     if (!result.ok) throw new ApiError(400, "Please correct the highlighted fields.", result.errors);
-    await updateExpense(id, result.values);
+    await updateExpense(id, result.values, user.id);
     return Response.json({ ok: true });
   });
 }

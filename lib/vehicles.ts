@@ -1,7 +1,12 @@
 import type { PoolClient } from "pg";
 import { ApiError } from "./api";
 import { VEHICLE_STATUSES } from "./constants";
+import { logCustomerActivity } from "./customer-activity";
+import { linkCustomerVehicle } from "./customer-vehicles";
 import { query, withTransaction } from "./db";
+import { syncDealForVehicle } from "./deals";
+import { ensureLocation } from "./locations";
+import { locationScopeClause, type LocationScope } from "./location-filter";
 import { isUuid, normalizeVin, optionalText, text, validateVin } from "./validation";
 
 export type Vehicle = {
@@ -14,9 +19,11 @@ export type Vehicle = {
   body_style: string | null;
   exterior_color: string | null;
   deal_number: string | null;
+  deal_id: string | null;
   customer_id: string | null;
   customer_name: string | null;
   customer_phone: string | null;
+  dealership_location_id: string | null;
   dealership_location: string;
   vehicle_location: string;
   status: string;
@@ -46,6 +53,10 @@ export type VehicleOption = {
   label: string;
   deal_number?: string | null;
   title_state?: string | null;
+  customer_id?: string | null;
+  customer_name?: string | null;
+  customer_phone?: string | null;
+  customer_dealership_location?: string | null;
 };
 
 export type VehicleValues = {
@@ -57,6 +68,7 @@ export type VehicleValues = {
   body_style: string | null;
   exterior_color: string | null;
   deal_number: string | null;
+  deal_id: string | null;
   customer_id: string | null;
   dealership_location: string;
   vehicle_location: string;
@@ -66,10 +78,10 @@ export type VehicleValues = {
 
 const SELECT = `
   SELECT v.id, v.vin, v.year, v.make, v.model, v.trim, v.body_style, v.exterior_color,
-         v.deal_number, v.customer_id,
+         v.deal_number, v.deal_id, v.customer_id,
          NULLIF(trim(concat_ws(' ', c.first_name, c.last_name)), '') AS customer_name,
          c.phone AS customer_phone,
-         v.dealership_location, v.vehicle_location, v.status, v.notes,
+         v.dealership_location_id, v.dealership_location, v.vehicle_location, v.status, v.notes,
          v.created_by, v.created_at, v.updated_at,
          t.id AS title_record_id, t.title_status, t.title_state, t.title_number,
          t.title_holder, t.title_location, t.date_received, t.date_sent, t.date_returned,
@@ -85,6 +97,9 @@ export type VehicleFilters = {
   holder?: string;
   titleStatus?: string;
   location?: string;
+  vehicleLocation?: string;
+  titleLocation?: string;
+  locationScope?: LocationScope;
   page?: number;
   pageSize?: number;
 };
@@ -95,12 +110,30 @@ function buildWhere(filters: VehicleFilters) {
   const holder = (filters.holder ?? "").trim();
   const titleStatus = (filters.titleStatus ?? "").trim();
   const location = (filters.location ?? "").trim().slice(0, 100);
+  const vehicleLocation = (filters.vehicleLocation ?? "").trim().slice(0, 100);
+  const titleLocation = (filters.titleLocation ?? "").trim().slice(0, 100);
   const page = Number.isFinite(filters.page ?? 1) ? Math.max(Math.floor(filters.page ?? 1), 1) : 1;
   const pageSize = Math.min(Math.max(filters.pageSize ?? 25, 1), 100);
-  const params = [search ? `%${search}%` : "", status, holder, titleStatus, location ? `%${location}%` : ""];
+  const params: unknown[] = [
+    search ? `%${search}%` : "",
+    status,
+    holder,
+    titleStatus,
+    location ? `%${location}%` : "",
+    vehicleLocation ? `%${vehicleLocation}%` : "",
+    titleLocation ? `%${titleLocation}%` : "",
+  ];
+  let scopeClause = "";
+  if (filters.locationScope) {
+    const scope = locationScopeClause("v.dealership_location_id", filters.locationScope, params.length + 1);
+    params.push(...scope.params);
+    scopeClause = `AND ${scope.sql}`;
+  }
   const where = `
-    WHERE ($1 = '' OR
-      v.vin ILIKE $1 OR regexp_replace(v.vin, '[[:space:]-]', '', 'g') ILIKE $1 OR
+    WHERE v.deleted_at IS NULL
+    AND t.deleted_at IS NULL
+    AND ($1 = '' OR
+      v.vin ILIKE $1 OR regexp_replace(v.vin, '[[:space:]-]', '', 'g') ILIKE regexp_replace($1, '[[:space:]-]', '', 'g') OR
       v.make ILIKE $1 OR v.model ILIKE $1 OR COALESCE(v.trim, '') ILIKE $1 OR
       v.year::text ILIKE $1 OR COALESCE(v.deal_number, '') ILIKE $1 OR
       CONCAT(v.year, ' ', v.make, ' ', v.model) ILIKE $1 OR
@@ -111,7 +144,10 @@ function buildWhere(filters: VehicleFilters) {
     AND ($2 = '' OR v.status = $2)
     AND ($3 = '' OR t.title_holder = $3)
     AND ($4 = '' OR t.title_status = $4)
-    AND ($5 = '' OR v.dealership_location ILIKE $5 OR v.vehicle_location ILIKE $5)
+    AND ($5 = '' OR v.dealership_location ILIKE $5)
+    AND ($6 = '' OR v.vehicle_location ILIKE $6)
+    AND ($7 = '' OR COALESCE(t.title_location, '') ILIKE $7)
+    ${scopeClause}
   `;
   return { params, where, page, pageSize };
 }
@@ -124,9 +160,11 @@ export async function listVehicles(filters: VehicleFilters): Promise<{
   totalPages: number;
 }> {
   const { params, where, page, pageSize } = buildWhere(filters);
+  const limitIndex = params.length + 1;
+  const offsetIndex = params.length + 2;
   const [rows, countRows] = await Promise.all([
     query<Vehicle>(
-      `${SELECT} ${where} ORDER BY v.created_at DESC LIMIT $6 OFFSET $7`,
+      `${SELECT} ${where} ORDER BY v.created_at DESC LIMIT $${limitIndex} OFFSET $${offsetIndex}`,
       [...params, pageSize, (page - 1) * pageSize],
     ),
     query<{ total: number }>(
@@ -144,24 +182,44 @@ export async function listVehicles(filters: VehicleFilters): Promise<{
 
 export async function getVehicle(id: string): Promise<Vehicle | null> {
   if (!isUuid(id)) return null;
-  const rows = await query<Vehicle>(`${SELECT} WHERE v.id = $1 LIMIT 1`, [id]);
+  const rows = await query<Vehicle>(
+    `${SELECT} WHERE v.id = $1 AND v.deleted_at IS NULL AND t.deleted_at IS NULL LIMIT 1`,
+    [id],
+  );
   return rows[0] ?? null;
 }
 
-export async function searchVehicleOptions(search = ""): Promise<VehicleOption[]> {
+export async function searchVehicleOptions(
+  search = "",
+  customerId = "",
+  locationScope?: LocationScope,
+): Promise<VehicleOption[]> {
   const term = search.trim().slice(0, 100);
+  const ownerId = isUuid(customerId) ? customerId : "";
+  const scope = locationScopeClause("v.dealership_location_id", locationScope ?? { mode: "all" }, 3);
   const rows = await query<VehicleOption>(
     `SELECT v.id, v.vin, v.year, v.make, v.model, concat_ws(' ', v.year, v.make, v.model) AS label,
-            v.deal_number, t.title_state
+            v.deal_number, t.title_state,
+            v.customer_id,
+            NULLIF(trim(concat_ws(' ', c.first_name, c.last_name)), '') AS customer_name,
+            c.phone AS customer_phone,
+            c.dealership_location AS customer_dealership_location
        FROM vehicles v
        JOIN title_records t ON t.vehicle_id = v.id
-      WHERE ($1 = ''
+       LEFT JOIN customers c ON c.id = v.customer_id
+      WHERE v.deleted_at IS NULL AND t.deleted_at IS NULL
+        AND ($1 = ''
         OR v.vin ILIKE $1
+        OR regexp_replace(v.vin, '[[:space:]-]', '', 'g') ILIKE regexp_replace($1, '[[:space:]-]', '', 'g')
         OR v.make ILIKE $1 OR v.model ILIKE $1 OR v.year::text ILIKE $1
+        OR concat_ws(' ', v.year, v.make, v.model) ILIKE $1
+        OR v.id::text ILIKE $1
         OR COALESCE(v.deal_number, '') ILIKE $1)
+        AND ($2 = '' OR v.customer_id = NULLIF($2, '')::uuid)
+        AND ${scope.sql}
       ORDER BY v.created_at DESC
       LIMIT 100`,
-    [term ? `%${term}%` : ""],
+    [term ? `%${term}%` : "", ownerId, ...scope.params],
   );
   return rows;
 }
@@ -203,6 +261,9 @@ export function validateVehicleInput(body: Record<string, unknown>): {
   const exterior_color = limit(body.exterior_color, "exterior_color", "Exterior color", 60);
   const deal_number = limit(body.deal_number, "deal_number", "Deal number", 60);
 
+  const deal_id = optionalText(body.deal_id);
+  if (deal_id && !isUuid(deal_id)) errors.deal_id = "Select a valid deal.";
+
   const customer_id = optionalText(body.customer_id);
   if (customer_id && !isUuid(customer_id)) errors.customer_id = "Select a valid customer.";
 
@@ -229,6 +290,7 @@ export function validateVehicleInput(body: Record<string, unknown>): {
       body_style,
       exterior_color,
       deal_number,
+      deal_id,
       customer_id,
       dealership_location,
       vehicle_location,
@@ -244,15 +306,19 @@ async function assertCustomer(client: PoolClient, customerId: string | null) {
   if (!found.rows[0]) throw new ApiError(400, "Selected customer not found.", { customer_id: "Customer not found." });
 }
 
-export async function createVehicle(values: VehicleValues, userId: string): Promise<string> {
+export async function createVehicle(values: VehicleValues, userId: string | null): Promise<string> {
   try {
     return await withTransaction(async (client) => {
       await assertCustomer(client, values.customer_id);
+      const dealershipLocation = await ensureLocation(client, values.dealership_location);
+      const vehicleLocation = await ensureLocation(client, values.vehicle_location);
+      const dealershipName = dealershipLocation?.name ?? values.dealership_location;
       const inserted = await client.query<{ id: string }>(
         `INSERT INTO vehicles
            (vin, year, make, model, trim, body_style, exterior_color, deal_number, customer_id,
-            dealership_location, vehicle_location, status, notes, created_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+            dealership_location, vehicle_location, dealership_location_id, vehicle_location_id,
+            status, notes, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
          RETURNING id`,
         [
           values.vin,
@@ -264,19 +330,50 @@ export async function createVehicle(values: VehicleValues, userId: string): Prom
           values.exterior_color,
           values.deal_number,
           values.customer_id,
-          values.dealership_location,
-          values.vehicle_location,
+          dealershipName,
+          vehicleLocation?.name ?? values.vehicle_location,
+          dealershipLocation?.id ?? null,
+          vehicleLocation?.id ?? null,
           values.status,
           values.notes,
           userId,
         ],
       );
       const id = inserted.rows[0].id;
+
+      const dealId = await syncDealForVehicle(client, {
+        vehicleId: id,
+        customerId: values.customer_id,
+        dealId: values.deal_id,
+        dealNumber: values.deal_number,
+        locationId: dealershipLocation?.id ?? null,
+        locationName: dealershipName,
+        userId,
+      });
+      if (dealId) await client.query("UPDATE vehicles SET deal_id = $2 WHERE id = $1", [id, dealId]);
+
+      await linkCustomerVehicle(client, id, values.customer_id, null);
+
       await client.query(
-        `INSERT INTO title_records (vehicle_id, title_status, title_location)
-         VALUES ($1, 'waiting_to_receive', $2)`,
-        [id, values.dealership_location],
+        `INSERT INTO title_records (vehicle_id, title_status, title_location, title_location_id, deal_number)
+         VALUES ($1, 'waiting_to_receive', $2, $3, $4)`,
+        [id, dealershipName, dealershipLocation?.id ?? null, values.deal_number],
       );
+
+      if (values.customer_id) {
+        await logCustomerActivity(
+          {
+            customerId: values.customer_id,
+            actorId: userId,
+            activityType: "vehicle.linked",
+            description: `Vehicle ${values.year} ${values.make} ${values.model} (VIN ${values.vin}) added${
+              values.deal_number ? ` — deal ${values.deal_number}` : ""
+            } at ${dealershipName}.`,
+            metadata: { vehicleId: id, dealNumber: values.deal_number, dealershipLocation: dealershipName },
+          },
+          client,
+        );
+      }
       return id;
     });
   } catch (error) {
@@ -287,18 +384,40 @@ export async function createVehicle(values: VehicleValues, userId: string): Prom
   }
 }
 
-export async function updateVehicle(id: string, values: VehicleValues): Promise<void> {
+export async function updateVehicle(id: string, values: VehicleValues, userId: string | null = null): Promise<void> {
   if (!isUuid(id)) throw new ApiError(404, "Vehicle not found.");
   try {
     await withTransaction(async (client) => {
-      const existing = await client.query<{ id: string }>("SELECT id FROM vehicles WHERE id = $1 FOR UPDATE", [id]);
-      if (!existing.rows[0]) throw new ApiError(404, "Vehicle not found.");
+      const existingRows = await client.query<{
+        id: string;
+        customer_id: string | null;
+        deal_number: string | null;
+        deal_id: string | null;
+        dealership_location: string;
+        dealership_location_id: string | null;
+        year: number;
+        make: string;
+        model: string;
+        vin: string;
+      }>(
+        `SELECT id, customer_id, deal_number, deal_id, dealership_location, dealership_location_id,
+                year, make, model, vin
+           FROM vehicles WHERE id = $1 FOR UPDATE`,
+        [id],
+      );
+      const existing = existingRows.rows[0];
+      if (!existing) throw new ApiError(404, "Vehicle not found.");
       await assertCustomer(client, values.customer_id);
+      const dealershipLocation = await ensureLocation(client, values.dealership_location);
+      const vehicleLocation = await ensureLocation(client, values.vehicle_location);
+      const dealershipName = dealershipLocation?.name ?? values.dealership_location;
+
       await client.query(
         `UPDATE vehicles
             SET vin = $2, year = $3, make = $4, model = $5, trim = $6, body_style = $7,
                 exterior_color = $8, deal_number = $9, customer_id = $10,
-                dealership_location = $11, vehicle_location = $12, status = $13, notes = $14
+                dealership_location = $11, vehicle_location = $12, status = $13, notes = $14,
+                dealership_location_id = $15, vehicle_location_id = $16
           WHERE id = $1`,
         [
           id,
@@ -311,12 +430,97 @@ export async function updateVehicle(id: string, values: VehicleValues): Promise<
           values.exterior_color,
           values.deal_number,
           values.customer_id,
-          values.dealership_location,
-          values.vehicle_location,
+          dealershipName,
+          vehicleLocation?.name ?? values.vehicle_location,
           values.status,
           values.notes,
+          dealershipLocation?.id ?? null,
+          vehicleLocation?.id ?? null,
         ],
       );
+
+      const dealId = await syncDealForVehicle(client, {
+        vehicleId: id,
+        customerId: values.customer_id,
+        dealId: values.deal_id,
+        dealNumber: values.deal_number,
+        locationId: dealershipLocation?.id ?? null,
+        locationName: dealershipName,
+        userId,
+      });
+      await client.query("UPDATE vehicles SET deal_id = $2 WHERE id = $1", [id, dealId]);
+
+      // Carry deal number and initial dealership location into the title record.
+      // A title that has already moved away from the old dealership keeps its
+      // current location; only an empty/original dealership location follows.
+      await client.query(
+        `UPDATE title_records
+            SET deal_number = $2,
+                title_location = CASE
+                  WHEN NULLIF(btrim(COALESCE(title_location, '')), '') IS NULL
+                    OR title_location = $3
+                    OR title_location_id = $5::uuid
+                  THEN $4
+                  ELSE title_location
+                END,
+                title_location_id = CASE
+                  WHEN NULLIF(btrim(COALESCE(title_location, '')), '') IS NULL
+                    OR title_location = $3
+                    OR title_location_id = $5::uuid
+                  THEN $6::uuid
+                  ELSE title_location_id
+                END
+          WHERE vehicle_id = $1`,
+        [
+          id,
+          values.deal_number,
+          existing.dealership_location,
+          dealershipName,
+          existing.dealership_location_id,
+          dealershipLocation?.id ?? null,
+        ],
+      );
+
+      await linkCustomerVehicle(client, id, values.customer_id, existing.customer_id);
+      if (existing.customer_id !== values.customer_id) {
+        if (existing.customer_id) {
+          await logCustomerActivity(
+            {
+              customerId: existing.customer_id,
+              actorId: userId,
+              activityType: "vehicle.unlinked",
+              description: `Vehicle ${values.year} ${values.make} ${values.model} (VIN ${values.vin}) is no longer listed as this customer's current vehicle. Historical records are preserved.`,
+              metadata: { vehicleId: id },
+            },
+            client,
+          );
+        }
+        if (values.customer_id) {
+          await logCustomerActivity(
+            {
+              customerId: values.customer_id,
+              actorId: userId,
+              activityType: "vehicle.linked",
+              description: `Vehicle ${values.year} ${values.make} ${values.model} (VIN ${values.vin}) linked${
+                values.deal_number ? ` — deal ${values.deal_number}` : ""
+              }.`,
+              metadata: { vehicleId: id, dealNumber: values.deal_number },
+            },
+            client,
+          );
+        }
+      } else if (values.customer_id && existing.deal_number !== values.deal_number) {
+        await logCustomerActivity(
+          {
+            customerId: values.customer_id,
+            actorId: userId,
+            activityType: "deal.updated",
+            description: `Deal number for VIN ${values.vin} changed from ${existing.deal_number || "—"} to ${values.deal_number || "—"}.`,
+            metadata: { vehicleId: id, dealNumber: values.deal_number },
+          },
+          client,
+        );
+      }
     });
   } catch (error) {
     if ((error as { code?: string }).code === "23505") {

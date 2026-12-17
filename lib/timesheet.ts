@@ -1,7 +1,10 @@
+import type { PoolClient } from "pg";
 import { ApiError } from "./api";
 import type { SessionUser } from "./auth";
 import { query, withTransaction } from "./db";
+import { locationScopeClause, type LocationScope } from "./location-filter";
 import { canSupervise } from "./roles";
+import { BUSINESS_TIMEZONE, zonedDateTimeInputToIso } from "./timezone";
 import { isUuid, optionalText, text } from "./validation";
 
 export type TimeEntry = {
@@ -15,6 +18,8 @@ export type TimeEntry = {
   notes: string | null;
   original_clock_in: string;
   original_clock_out: string | null;
+  location_id: string | null;
+  location_name: string | null;
   work_date: string;
   created_at: string;
   updated_at: string;
@@ -25,13 +30,14 @@ type RawTimeEntry = Omit<TimeEntry, "total_hours" | "break_minutes"> & {
   break_minutes: number | string;
 };
 
-const TIMEZONE = "America/New_York";
+const TIMEZONE = BUSINESS_TIMEZONE;
 
 const SELECT = `
-  SELECT e.*, u.name AS user_name,
+  SELECT e.*, u.name AS user_name, l.name AS location_name,
          (e.clock_in AT TIME ZONE '${TIMEZONE}')::date::text AS work_date
     FROM time_entries e
     LEFT JOIN users u ON u.id = e.user_id
+    LEFT JOIN locations l ON l.id = e.location_id
 `;
 
 function normalize(row: RawTimeEntry): TimeEntry {
@@ -40,6 +46,44 @@ function normalize(row: RawTimeEntry): TimeEntry {
     break_minutes: Number(row.break_minutes),
     total_hours: row.total_hours === null || row.total_hours === undefined ? null : Number(row.total_hours),
   };
+}
+
+async function completeEntry(row: RawTimeEntry, client?: PoolClient): Promise<TimeEntry> {
+  const entry = normalize(row);
+  if (!entry.location_id) {
+    entry.location_name = null;
+    return entry;
+  }
+  if (entry.location_name) return entry;
+  const sql = "SELECT name FROM locations WHERE id = $1 LIMIT 1";
+  const found = client
+    ? (await client.query<{ name: string }>(sql, [entry.location_id])).rows
+    : await query<{ name: string }>(sql, [entry.location_id]);
+  entry.location_name = found[0]?.name ?? null;
+  return entry;
+}
+
+async function resolveTimeEntryLocation(
+  raw: unknown,
+  existingId: string | null = null,
+): Promise<{ id: string; name: string } | null> {
+  const id = optionalText(raw);
+  if (!id) return null;
+  if (!isUuid(id)) {
+    throw new ApiError(400, "Select a valid location.", { location_id: "Select a valid location." });
+  }
+  const rows = await query<{ id: string; name: string; active: boolean }>(
+    "SELECT id, name, active FROM locations WHERE id = $1 LIMIT 1",
+    [id],
+  );
+  const row = rows[0];
+  if (!row) {
+    throw new ApiError(400, "Selected location not found.", { location_id: "Select a valid location." });
+  }
+  if (!row.active && row.id !== existingId) {
+    throw new ApiError(400, "Selected location is inactive.", { location_id: "Select an active location." });
+  }
+  return { id: row.id, name: row.name };
 }
 
 export function computeTotalHours(clockIn: string, clockOut: string | null, breakMinutes: number): number | null {
@@ -53,7 +97,7 @@ export function computeTotalHours(clockIn: string, clockOut: string | null, brea
 
 export async function getActiveEntry(userId: string): Promise<TimeEntry | null> {
   const rows = await query<RawTimeEntry>(
-    `${SELECT} WHERE e.user_id = $1 AND e.clock_out IS NULL ORDER BY e.clock_in DESC LIMIT 1`,
+    `${SELECT} WHERE e.user_id = $1 AND e.clock_out IS NULL AND e.deleted_at IS NULL ORDER BY e.clock_in DESC LIMIT 1`,
     [userId],
   );
   return rows[0] ? normalize(rows[0]) : null;
@@ -63,17 +107,27 @@ export async function listEntries(params: {
   userId: string;
   from?: string;
   to?: string;
+  locationScope?: LocationScope;
 }): Promise<TimeEntry[]> {
   const from = params.from && /^\d{4}-\d{2}-\d{2}$/.test(params.from) ? params.from : null;
   const to = params.to && /^\d{4}-\d{2}-\d{2}$/.test(params.to) ? params.to : null;
+  const queryParams: unknown[] = [params.userId, from, to];
+  let scopeClause = "";
+  if (params.locationScope) {
+    const scope = locationScopeClause("e.location_id", params.locationScope, queryParams.length + 1);
+    queryParams.push(...scope.params);
+    scopeClause = `AND ${scope.sql}`;
+  }
   const rows = await query<RawTimeEntry>(
     `${SELECT}
       WHERE e.user_id = $1
+        AND e.deleted_at IS NULL
         AND ($2::date IS NULL OR (e.clock_in AT TIME ZONE '${TIMEZONE}')::date >= $2::date)
         AND ($3::date IS NULL OR (e.clock_in AT TIME ZONE '${TIMEZONE}')::date <= $3::date)
+        ${scopeClause}
       ORDER BY e.clock_in DESC
       LIMIT 1000`,
-    [params.userId, from, to],
+    queryParams,
   );
   return rows.map(normalize);
 }
@@ -90,9 +144,17 @@ export async function getTimesheetSummary(params: {
   userId: string;
   from?: string;
   to?: string;
+  locationScope?: LocationScope;
 }): Promise<TimeSummary> {
   const from = params.from && /^\d{4}-\d{2}-\d{2}$/.test(params.from) ? params.from : null;
   const to = params.to && /^\d{4}-\d{2}-\d{2}$/.test(params.to) ? params.to : null;
+  const queryParams: unknown[] = [params.userId, from, to];
+  let scopeClause = "";
+  if (params.locationScope) {
+    const scope = locationScopeClause("e.location_id", params.locationScope, queryParams.length + 1);
+    queryParams.push(...scope.params);
+    scopeClause = `AND ${scope.sql}`;
+  }
   const rows = await query<TimeSummary>(
     `WITH e AS (
        SELECT e.*,
@@ -103,7 +165,7 @@ export async function getTimesheetSummary(params: {
               ) AS hours,
               (e.clock_in AT TIME ZONE '${TIMEZONE}')::date AS work_date
          FROM time_entries e
-        WHERE e.user_id = $1
+        WHERE e.user_id = $1 AND e.deleted_at IS NULL ${scopeClause}
      )
      SELECT
        COALESCE(SUM(hours) FILTER (WHERE work_date = (now() AT TIME ZONE '${TIMEZONE}')::date), 0)::float AS today,
@@ -120,28 +182,29 @@ export async function getTimesheetSummary(params: {
        ), 0)::float AS range,
        COUNT(*) FILTER (WHERE clock_out IS NULL)::int AS "activeCount"
      FROM e`,
-    [params.userId, from, to],
+    queryParams,
   );
   return rows[0] ?? { today: 0, week: 0, month: 0, range: 0, activeCount: 0 };
 }
 
-export async function clockIn(userId: string, notes: string | null): Promise<TimeEntry> {
+export async function clockIn(userId: string, notes: string | null, rawLocationId?: unknown): Promise<TimeEntry> {
+  const location = await resolveTimeEntryLocation(rawLocationId);
   try {
     return await withTransaction(async (client) => {
       const active = await client.query<{ id: string }>(
-        "SELECT id FROM time_entries WHERE user_id = $1 AND clock_out IS NULL LIMIT 1",
+        "SELECT id FROM time_entries WHERE user_id = $1 AND clock_out IS NULL AND deleted_at IS NULL LIMIT 1",
         [userId],
       );
       if (active.rows[0]) {
         throw new ApiError(409, "You already have an active clock-in. Clock out before starting another.");
       }
       const inserted = await client.query<RawTimeEntry>(
-        `INSERT INTO time_entries (user_id, clock_in, notes, original_clock_in, created_by)
-         VALUES ($1, now(), $2, now(), $1)
+        `INSERT INTO time_entries (user_id, clock_in, notes, original_clock_in, created_by, location_id)
+         VALUES ($1, now(), $2, now(), $1, $3)
          RETURNING *, (clock_in AT TIME ZONE '${TIMEZONE}')::date::text AS work_date`,
-        [userId, notes],
+        [userId, notes, location?.id ?? null],
       );
-      return normalize(inserted.rows[0]);
+      return completeEntry(inserted.rows[0], client);
     });
   } catch (error) {
     if ((error as { code?: string }).code === "23505") {
@@ -164,7 +227,7 @@ export async function clockOut(
   const notes = optionalText(input.notes);
   return withTransaction(async (client) => {
     const active = await client.query<{ id: string }>(
-      "SELECT id FROM time_entries WHERE user_id = $1 AND clock_out IS NULL FOR UPDATE",
+      "SELECT id FROM time_entries WHERE user_id = $1 AND clock_out IS NULL AND deleted_at IS NULL FOR UPDATE",
       [userId],
     );
     if (!active.rows[0]) {
@@ -181,19 +244,43 @@ export async function clockOut(
         RETURNING *, (clock_in AT TIME ZONE '${TIMEZONE}')::date::text AS work_date`,
       [active.rows[0].id, Math.round(breakMinutes), notes],
     );
-    return normalize(updated.rows[0]);
+    return completeEntry(updated.rows[0], client);
   });
 }
 
 function parseIso(value: unknown, field: string, errors: Record<string, string>): string | null {
   const raw = text(value);
   if (!raw) return null;
+  // A datetime-local value has no offset, so interpret it in the business
+  // timezone instead of the server's or browser's local timezone.
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?$/.test(raw)) {
+    const zoned = zonedDateTimeInputToIso(raw);
+    if (!zoned) {
+      errors[field] = "Enter a valid date and time.";
+      return null;
+    }
+    return zoned;
+  }
   const parsed = new Date(raw);
   if (Number.isNaN(parsed.getTime())) {
     errors[field] = "Enter a valid date and time.";
     return null;
   }
   return parsed.toISOString();
+}
+
+function validateShiftLength(
+  clockInIso: string | null,
+  clockOutIso: string | null,
+  breakMinutes: number,
+  errors: Record<string, string>,
+): void {
+  if (!errors.break_minutes && clockInIso && clockOutIso && Number.isFinite(breakMinutes) && breakMinutes >= 0) {
+    const shiftMinutes = (new Date(clockOutIso).getTime() - new Date(clockInIso).getTime()) / 60_000;
+    if (shiftMinutes > 0 && breakMinutes > shiftMinutes) {
+      errors.break_minutes = "Break cannot be longer than the shift.";
+    }
+  }
 }
 
 export async function createManualEntry(
@@ -213,8 +300,10 @@ export async function createManualEntry(
   if (!Number.isInteger(breakMinutes) || breakMinutes < 0 || breakMinutes > 1440) {
     errors.break_minutes = "Break minutes must be a whole number between 0 and 1440.";
   }
+  validateShiftLength(clockInIso, clockOutIso, breakMinutes, errors);
   const notes = optionalText(input.notes);
   if (notes && notes.length > 2000) errors.notes = "Notes must be 2000 characters or fewer.";
+  const location = await resolveTimeEntryLocation(input.location_id);
 
   const userId = targetUserId ?? actor.id;
   if (userId !== actor.id && !canSupervise(actor.role)) {
@@ -233,15 +322,24 @@ export async function createManualEntry(
       userId,
     ]);
     if (!target.rows[0]) throw new ApiError(400, "Selected user not found.");
+    const duplicate = await client.query<{ id: string }>(
+      `SELECT id FROM time_entries
+        WHERE user_id = $1 AND deleted_at IS NULL AND clock_in = $2 AND clock_out IS NOT DISTINCT FROM $3::timestamptz
+        LIMIT 1`,
+      [userId, clockInIso, clockOutIso],
+    );
+    if (duplicate.rows[0]) {
+      throw new ApiError(409, "An identical time entry already exists for this user.");
+    }
     const inserted = await client.query<RawTimeEntry>(
       `INSERT INTO time_entries
          (user_id, clock_in, clock_out, break_minutes, total_hours, notes,
-          original_clock_in, original_clock_out, created_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$2,$3,$7)
+          original_clock_in, original_clock_out, created_by, location_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$2,$3,$7,$8)
        RETURNING *, (clock_in AT TIME ZONE '${TIMEZONE}')::date::text AS work_date`,
-      [userId, clockInIso, clockOutIso, Math.round(breakMinutes), totalHours, notes, actor.id],
+      [userId, clockInIso, clockOutIso, Math.round(breakMinutes), totalHours, notes, actor.id, location?.id ?? null],
     );
-    const entry = normalize(inserted.rows[0]);
+    const entry = { ...normalize(inserted.rows[0]), location_name: location?.name ?? null };
     await client.query(
       `INSERT INTO time_entry_audits
          (time_entry_id, user_id, changed_by, changed_by_name, reason, action, previous_values, new_values)
@@ -264,10 +362,17 @@ export async function updateEntry(
   input: Record<string, unknown>,
   actor: SessionUser,
 ): Promise<TimeEntry> {
-  if (!canSupervise(actor.role)) {
-    throw new ApiError(403, "Only managers and administrators can correct time entries.");
-  }
   if (!isUuid(id)) throw new ApiError(404, "Time entry not found.");
+  // Owners may correct their own entries before submitting a weekly report;
+  // managers and administrators may correct any entry.
+  const ownerRows = await query<{ user_id: string }>(
+    "SELECT user_id FROM time_entries WHERE id = $1 AND deleted_at IS NULL LIMIT 1",
+    [id],
+  );
+  if (!ownerRows[0]) throw new ApiError(404, "Time entry not found.");
+  if (ownerRows[0].user_id !== actor.id && !canSupervise(actor.role)) {
+    throw new ApiError(403, "You can only correct your own time entries.");
+  }
 
   const errors: Record<string, string> = {};
   const clockInIso = parseIso(input.clock_in, "clock_in", errors);
@@ -282,11 +387,14 @@ export async function updateEntry(
   if (!Number.isInteger(breakMinutes) || breakMinutes < 0 || breakMinutes > 1440) {
     errors.break_minutes = "Break minutes must be a whole number between 0 and 1440.";
   }
+  validateShiftLength(clockInIso, clockOutIso, breakMinutes, errors);
   const notes = optionalText(input.notes);
   if (notes && notes.length > 2000) errors.notes = "Notes must be 2000 characters or fewer.";
   const reason = text(input.reason);
   if (!reason) errors.reason = "Enter a reason for this correction.";
   else if (reason.length > 500) errors.reason = "Reason must be 500 characters or fewer.";
+  const locationProvided = Object.prototype.hasOwnProperty.call(input, "location_id");
+  const requestedLocation = locationProvided ? await resolveTimeEntryLocation(input.location_id) : null;
 
   if (Object.keys(errors).length > 0) {
     throw new ApiError(400, "Please correct the highlighted fields.", errors);
@@ -297,20 +405,51 @@ export async function updateEntry(
   return withTransaction(async (client) => {
     const existingRows = await client.query<RawTimeEntry>(
       `SELECT *, (clock_in AT TIME ZONE '${TIMEZONE}')::date::text AS work_date
-         FROM time_entries WHERE id = $1 FOR UPDATE`,
+         FROM time_entries WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`,
       [id],
     );
     if (!existingRows.rows[0]) throw new ApiError(404, "Time entry not found.");
-    const previous = normalize(existingRows.rows[0]);
+    const previous = await completeEntry(existingRows.rows[0], client);
+    if (previous.user_id !== actor.id && !canSupervise(actor.role)) {
+      throw new ApiError(403, "You can only correct your own time entries.");
+    }
+    if (!clockOutIso) {
+      const otherOpen = await client.query<{ id: string }>(
+        "SELECT id FROM time_entries WHERE user_id = $1 AND clock_out IS NULL AND deleted_at IS NULL AND id <> $2 LIMIT 1",
+        [previous.user_id, id],
+      );
+      if (otherOpen.rows[0]) {
+        throw new ApiError(409, "This user already has another open shift. Complete that shift first.");
+      }
+    }
+    const duplicate = await client.query<{ id: string }>(
+      `SELECT id FROM time_entries
+        WHERE user_id = $1 AND deleted_at IS NULL AND id <> $2
+          AND clock_in = $3 AND clock_out IS NOT DISTINCT FROM $4::timestamptz
+        LIMIT 1`,
+      [previous.user_id, id, clockInIso, clockOutIso],
+    );
+    if (duplicate.rows[0]) {
+      throw new ApiError(409, "An identical time entry already exists for this user.");
+    }
 
     const updatedRows = await client.query<RawTimeEntry>(
       `UPDATE time_entries
-          SET clock_in = $2, clock_out = $3, break_minutes = $4, total_hours = $5, notes = $6
+          SET clock_in = $2, clock_out = $3, break_minutes = $4, total_hours = $5, notes = $6,
+              location_id = $7
         WHERE id = $1
         RETURNING *, (clock_in AT TIME ZONE '${TIMEZONE}')::date::text AS work_date`,
-      [id, clockInIso, clockOutIso, Math.round(breakMinutes), totalHours, notes],
+      [
+        id,
+        clockInIso,
+        clockOutIso,
+        Math.round(breakMinutes),
+        totalHours,
+        notes,
+        locationProvided ? (requestedLocation?.id ?? null) : previous.location_id,
+      ],
     );
-    const updated = normalize(updatedRows.rows[0]);
+    const updated = await completeEntry(updatedRows.rows[0], client);
 
     await client.query(
       `INSERT INTO time_entry_audits
@@ -330,6 +469,27 @@ export async function updateEntry(
   });
 }
 
+export async function listEntryAudits(entryId: string): Promise<
+  Array<{
+    id: string;
+    action: string;
+    reason: string | null;
+    changed_by_name: string | null;
+    changed_at: string;
+    previous_values: Record<string, unknown> | null;
+    new_values: Record<string, unknown> | null;
+  }>
+> {
+  if (!isUuid(entryId)) return [];
+  return query(
+    `SELECT id, action, reason, changed_by_name, changed_at, previous_values, new_values
+       FROM time_entry_audits
+      WHERE time_entry_id = $1
+      ORDER BY changed_at DESC`,
+    [entryId],
+  );
+}
+
 export async function deleteEntry(id: string, input: { reason?: unknown }, actor: SessionUser): Promise<void> {
   if (!canSupervise(actor.role)) {
     throw new ApiError(403, "Only managers and administrators can delete time entries.");
@@ -340,7 +500,7 @@ export async function deleteEntry(id: string, input: { reason?: unknown }, actor
   await withTransaction(async (client) => {
     const existingRows = await client.query<RawTimeEntry>(
       `SELECT *, (clock_in AT TIME ZONE '${TIMEZONE}')::date::text AS work_date
-         FROM time_entries WHERE id = $1 FOR UPDATE`,
+         FROM time_entries WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`,
       [id],
     );
     if (!existingRows.rows[0]) throw new ApiError(404, "Time entry not found.");
@@ -352,6 +512,6 @@ export async function deleteEntry(id: string, input: { reason?: unknown }, actor
        VALUES ($1, $2, $3, $4, $5, 'deletion', $6::jsonb, NULL)`,
       [id, previous.user_id, actor.id, actor.name, reason, JSON.stringify(previous)],
     );
-    await client.query("DELETE FROM time_entries WHERE id = $1", [id]);
+    await client.query("UPDATE time_entries SET deleted_at = now(), deleted_by = $2 WHERE id = $1", [id, actor.id]);
   });
 }
