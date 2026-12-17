@@ -11,6 +11,7 @@ import {
   CarIcon,
   ClockIcon,
   DashboardIcon,
+  FileIcon,
   LogoutIcon,
   MapPinIcon,
   MenuIcon,
@@ -94,6 +95,7 @@ export function AppShell({
 
   const mainItems: NavItem[] = [
     { href: "/dashboard", label: "Dashboard", icon: DashboardIcon, exact: true },
+    { href: "/bmv-documents", label: "BMV Document Center", icon: FileIcon },
     { href: "/vehicles", label: "Vehicles & Titles", icon: CarIcon },
     { href: "/transfers", label: "Customer Title Transfers", icon: SendIcon },
     { href: "/customers", label: "CUSTOMERS", icon: UsersIcon },
@@ -125,6 +127,7 @@ export function AppShell({
   ];
 
   const moreItems: NavItem[] = [
+    { href: "/bmv-documents", label: "BMV Document Center", icon: FileIcon },
     { href: "/transfers", label: "Title Transfers", icon: SendIcon },
     { href: "/dealers", label: "Dealers", icon: UsersIcon },
     { href: "/expenses", label: "Expenses", icon: ReceiptIcon },
@@ -150,7 +153,7 @@ export function AppShell({
     return pathname === href || pathname.startsWith(`${href}/`);
   }
 
-  const moreActive = ["/transfers", "/dealers", "/expenses", "/weekly-summary", "/settings"].some((prefix) =>
+  const moreActive = ["/bmv-documents", "/transfers", "/dealers", "/expenses", "/weekly-summary", "/settings"].some((prefix) =>
     isActive(prefix),
   );
 

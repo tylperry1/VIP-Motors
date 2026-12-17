@@ -37,6 +37,9 @@ export async function listAttachments(
   entityType: AttachmentEntityType,
   entityId: string,
 ): Promise<Attachment[]> {
+  if (entityType === "bmv_requirement" || entityType === "bmv_library_form") {
+    throw new ApiError(400, "BMV documents are managed from the BMV Document Center.");
+  }
   if (!isUuid(entityId)) return [];
   return query<Attachment>(
     `SELECT a.*, u.name AS uploaded_by_name
@@ -181,6 +184,8 @@ async function entityExists(entityType: AttachmentEntityType, entityId: string):
     title_transaction: "title_transactions",
     customer_transfer: "customer_transfers",
     customer: "customers",
+    bmv_requirement: "bmv_workflow_requirements",
+    bmv_library_form: "bmv_library_forms",
   };
   const rows = await query<{ id: string }>(`SELECT id FROM ${table[entityType]} WHERE id = $1 LIMIT 1`, [entityId]);
   return Boolean(rows[0]);
@@ -200,6 +205,9 @@ export type NewAttachmentInput = {
 export async function createAttachment(input: NewAttachmentInput): Promise<Attachment> {
   if (!isAttachmentEntityType(input.entityType)) throw new ApiError(400, "Invalid attachment owner.");
   const entityType = input.entityType;
+  if (entityType === "bmv_requirement" || entityType === "bmv_library_form") {
+    throw new ApiError(400, "BMV documents must be uploaded from the BMV Document Center.");
+  }
   const entityId = typeof input.entityId === "string" ? input.entityId : "";
   if (!isUuid(entityId)) throw new ApiError(400, "Select a record before uploading.");
   if (!(await entityExists(entityType, entityId))) throw new ApiError(404, "The selected record was not found.");
@@ -277,6 +285,9 @@ export async function deleteAttachment(id: string, actorId: string): Promise<voi
   const rows = await query<Attachment>("SELECT * FROM attachments WHERE id = $1 AND deleted_at IS NULL LIMIT 1", [id]);
   const attachment = rows[0];
   if (!attachment) throw new ApiError(404, "Attachment not found.");
+  if (attachment.entity_type === "bmv_requirement" || attachment.entity_type === "bmv_library_form") {
+    throw new ApiError(400, "BMV documents must be managed from the BMV Document Center.");
+  }
 
   if (attachment.entity_type === "expense") {
     const locked = await query<{ id: string }>(

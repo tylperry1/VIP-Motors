@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AttachmentManager } from "@/components/AttachmentManager";
 import { Badge } from "@/components/Badge";
+import { BmvWorkflowSummaryList } from "@/components/BmvWorkflowSummaryList";
 import { BulkActionBar, BulkSelectCheckbox, BulkSelectionProvider } from "@/components/BulkSelection";
 import { TitleManagementPanel } from "@/components/TitleManagementPanel";
 import { ReceiptList } from "@/components/ReceiptPreviewList";
@@ -13,6 +14,7 @@ import { requirePageUser } from "@/lib/auth";
 import { canBulkArchive, canBulkPermanentDelete } from "@/lib/bulk-action-types";
 import { isAdminRole } from "@/lib/roles";
 import { listAttachmentsForExpenses, listAttachmentsForVehicle } from "@/lib/attachments";
+import { listBmvWorkflowsForVehicle } from "@/lib/bmv-documents";
 import { listBmvLocations } from "@/lib/bmv-locations";
 import {
   EXPENSE_CATEGORIES,
@@ -58,13 +60,14 @@ export default async function VehicleDetailPage({ params }: { params: Params }) 
   if (!vehicle) notFound();
   if (!locationScopeMatches(location.scope, vehicle.dealership_location_id)) notFound();
 
-  const [titleRecord, transactions, transfers, attachments, locations, bmvLocations] = await Promise.all([
+  const [titleRecord, transactions, transfers, attachments, locations, bmvLocations, bmvWorkflows] = await Promise.all([
     getTitleRecord(vehicle.id),
     listTitleTransactions(vehicle.id, location.scope),
     listTransfersForVehicle(vehicle.id),
     listAttachmentsForVehicle(vehicle.id),
     listLocations(),
     listBmvLocations(),
+    listBmvWorkflowsForVehicle(vehicle.id, vehicle.vin, location.scope),
   ]);
   if (!titleRecord) notFound();
   const expenses = await listExpensesForVehicle(vehicle.id);
@@ -155,6 +158,25 @@ export default async function VehicleDetailPage({ params }: { params: Params }) 
             dealershipLocation={vehicle.dealership_location}
           />
         </div>
+      </section>
+
+      <section id="bmv-documents" className="card mt-5 scroll-mt-24 p-4 sm:mt-6 sm:p-5">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div>
+            <h2 className="text-base font-bold uppercase tracking-wide text-slate-900">BMV Documents</h2>
+            <p className="mt-1 text-xs text-slate-500">
+              BMV workflows associated with this vehicle and VIN. Open a workflow to upload documents, add notes and track
+              submission.
+            </p>
+          </div>
+          <Link href={`/bmv-documents/workflows/new?vehicleId=${vehicle.id}`} className="btn-primary w-full sm:w-auto">
+            + Start BMV Workflow
+          </Link>
+        </div>
+        <BmvWorkflowSummaryList
+          workflows={bmvWorkflows}
+          emptyText="No BMV workflows are associated with this vehicle yet."
+        />
       </section>
 
       <section id="title-history" className="mt-5 scroll-mt-24 sm:mt-6">

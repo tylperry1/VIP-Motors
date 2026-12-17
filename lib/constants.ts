@@ -114,6 +114,8 @@ export const ATTACHMENT_CATEGORIES = optionList([
   { value: "id", label: "ID / License" },
   { value: "insurance", label: "Insurance" },
   { value: "receipt", label: "Receipt" },
+  { value: "bmv_document", label: "BMV Document" },
+  { value: "bmv_form", label: "BMV Blank Form" },
   { value: "other", label: "Other" },
 ] as const);
 
@@ -142,6 +144,30 @@ export const RECEIPT_MIME_TYPES = [
 
 export const RECEIPT_EXTENSIONS = [".pdf", ".jpg", ".jpeg", ".png", ".heic", ".heif"] as const;
 export const RECEIPT_INPUT_ACCEPT =
+  ".pdf,.jpg,.jpeg,.png,.heic,.heif,application/pdf,image/jpeg,image/png,image/heic,image/heif";
+
+/* ---------------------------------------------------------------- BMV Document Center */
+
+export const BMV_WORKFLOW_STATUSES = optionList([
+  { value: "not_started", label: "Not Started", tone: "slate" },
+  { value: "in_progress", label: "In Progress", tone: "blue" },
+  { value: "missing_documents", label: "Missing Documents", tone: "yellow" },
+  { value: "ready_for_submission", label: "Ready for Submission", tone: "purple" },
+  { value: "submitted", label: "Submitted", tone: "blue" },
+  { value: "completed", label: "Completed", tone: "green" },
+  { value: "on_hold", label: "On Hold", tone: "red" },
+] as const);
+
+export const BMV_DOCUMENT_MIME_TYPES = [
+  "application/pdf",
+  "image/jpeg",
+  "image/png",
+  "image/heic",
+  "image/heif",
+] as const;
+
+export const BMV_DOCUMENT_EXTENSIONS = [".pdf", ".jpg", ".jpeg", ".png", ".heic", ".heif"] as const;
+export const BMV_DOCUMENT_INPUT_ACCEPT =
   ".pdf,.jpg,.jpeg,.png,.heic,.heif,application/pdf,image/jpeg,image/png,image/heic,image/heif";
 
 /* ---------------------------------------------------------------- states */

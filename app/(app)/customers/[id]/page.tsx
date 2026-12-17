@@ -3,10 +3,12 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AttachmentManager } from "@/components/AttachmentManager";
 import { Badge } from "@/components/Badge";
+import { BmvWorkflowSummaryList } from "@/components/BmvWorkflowSummaryList";
 import { CustomerArchiveButton, CustomerEditButton } from "@/components/CustomerDialogs";
 import { requirePageUser } from "@/lib/auth";
 import { isAdminRole } from "@/lib/roles";
 import { EXPENSE_CATEGORIES, PAYMENT_METHODS, stateLabel, TITLE_STATUSES, TRANSFER_STATUSES, VEHICLE_STATUSES } from "@/lib/constants";
+import { listBmvWorkflowsForCustomer } from "@/lib/bmv-documents";
 import { getCustomerProfile } from "@/lib/customers";
 import { formatDate, formatDateTime, formatMoney } from "@/lib/format";
 import { locationScopeMatches, resolveLocationFilter } from "@/lib/location-filter";
@@ -35,7 +37,11 @@ export default async function CustomerProfilePage({ params }: { params: Params }
   const user = await requirePageUser();
   const { id } = await params;
   const location = await resolveLocationFilter();
-  const [profile, locations] = await Promise.all([getCustomerProfile(id, location.scope), listLocations()]);
+  const [profile, locations, bmvWorkflows] = await Promise.all([
+    getCustomerProfile(id, location.scope),
+    listLocations(),
+    listBmvWorkflowsForCustomer(id, location.scope),
+  ]);
   if (!profile) notFound();
   if (!locationScopeMatches(location.scope, profile.customer.dealership_location_id)) notFound();
   const { customer, vehicles, deals, titleRecords, transfers, expenses, documents, activities } = profile;
@@ -98,6 +104,26 @@ export default async function CustomerProfilePage({ params }: { params: Params }
           <InfoItem label="Created">{formatDate(customer.created_at)}</InfoItem>
           <InfoItem label="Last updated">{formatDateTime(customer.updated_at)}</InfoItem>
         </dl>
+      </section>
+
+      <section id="bmv-documents" className="card mt-5 p-4 sm:mt-6 sm:p-5">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div>
+            <h2 className="text-base font-bold uppercase tracking-wide text-slate-900">BMV Documents</h2>
+            <p className="mt-1 text-xs text-slate-500">
+              BMV workflows associated with this customer and their vehicles. Open a workflow to view documents, notes and
+              submission status.
+            </p>
+          </div>
+          <Link href={`/bmv-documents/workflows/new?customerId=${customer.id}`} className="btn-primary w-full sm:w-auto">
+            + Start BMV Workflow
+          </Link>
+        </div>
+        <BmvWorkflowSummaryList
+          workflows={bmvWorkflows}
+          showVehicle
+          emptyText="No BMV workflows are associated with this customer yet."
+        />
       </section>
 
       <section id="deals" className="card mt-5 p-4 sm:mt-6 sm:p-5">

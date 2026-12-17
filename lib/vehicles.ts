@@ -57,6 +57,8 @@ export type VehicleOption = {
   customer_name?: string | null;
   customer_phone?: string | null;
   customer_dealership_location?: string | null;
+  dealership_location_id?: string | null;
+  dealership_location?: string | null;
 };
 
 export type VehicleValues = {
@@ -203,7 +205,8 @@ export async function searchVehicleOptions(
             v.customer_id,
             NULLIF(trim(concat_ws(' ', c.first_name, c.last_name)), '') AS customer_name,
             c.phone AS customer_phone,
-            c.dealership_location AS customer_dealership_location
+            c.dealership_location AS customer_dealership_location,
+            v.dealership_location_id, v.dealership_location
        FROM vehicles v
        JOIN title_records t ON t.vehicle_id = v.id
        LEFT JOIN customers c ON c.id = v.customer_id

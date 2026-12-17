@@ -16,6 +16,8 @@ export type VehicleOption = {
   customer_name?: string | null;
   customer_phone?: string | null;
   customer_dealership_location?: string | null;
+  dealership_location_id?: string | null;
+  dealership_location?: string | null;
 };
 
 export function VehiclePicker({

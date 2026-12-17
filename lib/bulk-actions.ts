@@ -318,7 +318,9 @@ async function loadItems(
                 a.deleted_at,
                 a.storage_path
            FROM attachments a
-          WHERE a.id = ANY($1::uuid[]) ${stateFilter("a.deleted_at")}${lockSuffix("a")}`,
+          WHERE a.id = ANY($1::uuid[])
+            AND a.entity_type NOT IN ('bmv_requirement', 'bmv_library_form')
+            ${stateFilter("a.deleted_at")}${lockSuffix("a")}`,
         [ids],
       );
       rows = result.rows.map((row) => ({
@@ -1281,7 +1283,8 @@ export async function listDeletedRecords(actor: SessionUser): Promise<DeletedRec
         `SELECT a.id, a.original_filename AS label, a.entity_type || ' · ' || a.category AS detail,
                 a.deleted_at, u.name AS deleted_by_name
            FROM attachments a LEFT JOIN users u ON u.id = a.deleted_by
-          WHERE a.deleted_at IS NOT NULL`,
+          WHERE a.deleted_at IS NOT NULL
+            AND a.entity_type NOT IN ('bmv_requirement', 'bmv_library_form')`,
       ),
     ]);
 
