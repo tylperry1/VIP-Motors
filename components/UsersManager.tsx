@@ -154,14 +154,18 @@ export function UsersManager({
                   </span>
                 </div>
                 <p className="mt-2 text-xs text-slate-500">Created {formatDateTime(user.created_at)}</p>
-                <button
-                  type="button"
-                  className="btn-secondary mt-3 w-full"
-                  onClick={() => generateResetLink(user)}
-                  disabled={generatingFor === user.id}
-                >
-                  {generatingFor === user.id ? "Generating…" : "Reset password"}
-                </button>
+                {user.id === currentUserId || canManageRole(actorRole, user.role) ? (
+                  <button
+                    type="button"
+                    className="btn-secondary mt-3 w-full"
+                    onClick={() => generateResetLink(user)}
+                    disabled={generatingFor === user.id}
+                  >
+                    {generatingFor === user.id ? "Generating…" : "Reset password"}
+                  </button>
+                ) : (
+                  <p className="mt-3 text-xs font-medium text-slate-500">Managed by a Master Admin</p>
+                )}
               </article>
             ))}
           </div>
@@ -194,14 +198,18 @@ export function UsersManager({
                   </td>
                   <td className="hidden px-5 py-3.5 text-slate-600 sm:table-cell">{formatDateTime(user.created_at)}</td>
                   <td className="px-5 py-3.5 text-right">
-                    <button
-                      type="button"
-                      className="inline-flex min-h-[44px] items-center text-xs font-semibold text-brand-600 hover:text-brand-700 disabled:opacity-60"
-                      onClick={() => generateResetLink(user)}
-                      disabled={generatingFor === user.id}
-                    >
-                      {generatingFor === user.id ? "Generating…" : "Reset password"}
-                    </button>
+                    {user.id === currentUserId || canManageRole(actorRole, user.role) ? (
+                      <button
+                        type="button"
+                        className="inline-flex min-h-[44px] items-center text-xs font-semibold text-brand-600 hover:text-brand-700 disabled:opacity-60"
+                        onClick={() => generateResetLink(user)}
+                        disabled={generatingFor === user.id}
+                      >
+                        {generatingFor === user.id ? "Generating…" : "Reset password"}
+                      </button>
+                    ) : (
+                      <span className="text-xs text-slate-400">Master Admin only</span>
+                    )}
                   </td>
                 </tr>
               ))}

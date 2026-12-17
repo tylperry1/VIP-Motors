@@ -610,7 +610,7 @@ async function main() {
   const livePdfHref = livePdfMatch ? livePdfMatch[1].replace(/&amp;/g, "&") : "";
   check(
     "Filtered weekly summary exports live scoped report when stored snapshot has no location metadata",
-    Boolean(livePdfHref) && livePdfHref.includes("week=2026-12-14") && !livePdfHref.includes("revisionId=95ec8e5e") && livePageIn.html.includes("No submitted snapshot matches VIP Motors IN"),
+    Boolean(livePdfHref) && livePdfHref.includes("week=2026-12-14") && !livePdfHref.includes("revisionId=") && livePageIn.html.includes("No submitted snapshot matches the current filters"),
     livePdfHref,
   );
   const livePdf = livePdfHref ? await getPage(withLocation(adminCookie, inId), livePdfHref) : { status: 0 };

@@ -27,6 +27,7 @@ type UserRow = {
   role: UserRole;
   is_active: boolean;
   two_factor_enabled_at: string | null;
+  session_version: number;
 };
 
 function signingKey(): Uint8Array {
@@ -38,7 +39,12 @@ function signingKey(): Uint8Array {
 }
 
 export async function createSession(userId: string): Promise<void> {
-  const token = await new SignJWT({ sub: userId })
+  const versionRows = await query<{ session_version: number }>(
+    "SELECT session_version FROM users WHERE id = $1 LIMIT 1",
+    [userId],
+  );
+  const sessionVersion = Number(versionRows[0]?.session_version ?? 0);
+  const token = await new SignJWT({ sub: userId, ver: sessionVersion })
     .setProtectedHeader({ alg: "HS256", typ: "JWT" })
     .setIssuedAt()
     .setExpirationTime(`${SESSION_TTL_SECONDS}s`)
@@ -72,20 +78,23 @@ export async function getCurrentUser(): Promise<SessionUser | null> {
   if (!token) return null;
 
   let userId: string | undefined;
+  let tokenVersion = -1;
   try {
     const { payload } = await jwtVerify(token, signingKey(), { algorithms: ["HS256"] });
     userId = typeof payload.sub === "string" ? payload.sub : undefined;
+    tokenVersion = typeof payload.ver === "number" ? payload.ver : -1;
   } catch {
     return null;
   }
   if (!userId) return null;
 
   const rows = await query<UserRow>(
-    "SELECT id, name, email, role, is_active, two_factor_enabled_at FROM users WHERE id = $1 LIMIT 1",
+    "SELECT id, name, email, role, is_active, two_factor_enabled_at, session_version FROM users WHERE id = $1 LIMIT 1",
     [userId],
   );
   const user = rows[0];
   if (!user || !user.is_active) return null;
+  if (Number(user.session_version ?? 0) !== tokenVersion) return null;
 
   return {
     id: user.id,

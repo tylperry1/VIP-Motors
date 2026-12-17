@@ -33,7 +33,8 @@ export async function POST(request: Request, { params }: Params) {
     await query(
       `UPDATE users
        SET two_factor_secret = NULL, two_factor_pending_secret = NULL,
-           two_factor_enabled_at = NULL, two_factor_last_step = NULL
+           two_factor_enabled_at = NULL, two_factor_last_step = NULL,
+           session_version = session_version + 1
        WHERE id = $1`,
       [id],
     );

@@ -763,7 +763,10 @@ async function main() {
   assert("Admin archives an open shift", openShiftArchive.status === 200 && openShiftArchive.data.processed === 1, JSON.stringify(openShiftArchive.data));
   const staffClockState = await getJson(staffCookie, "/api/timesheet/clock");
   assert("Archived open shift is no longer reported as active", staffClockState.status === 200 && staffClockState.data.activeEntry === null);
-  const staffClockIn = await post(staffCookie, "/api/timesheet/clock", { action: "in" });
+  const clockLocation = await one(
+    "SELECT id FROM locations WHERE active = true AND is_dealership = true ORDER BY name LIMIT 1",
+  );
+  const staffClockIn = await post(staffCookie, "/api/timesheet/clock", { action: "in", location_id: clockLocation?.id });
   assert("Staff can clock in after an open shift was archived", staffClockIn.status === 200 && Boolean(staffClockIn.data.entry?.id), JSON.stringify(staffClockIn.data));
   if (staffClockIn.data.entry?.id) {
     seeded.timeEntries.push(staffClockIn.data.entry.id);

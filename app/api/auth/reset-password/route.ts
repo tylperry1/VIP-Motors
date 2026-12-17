@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { ApiError, apiHandler, checkRateLimit, clientKey, readJson } from "@/lib/api";
+import { clientIp, recordAuditEvent } from "@/lib/audit";
 import { query } from "@/lib/db";
 import { hashPassword, validatePasswordStrength } from "@/lib/password";
 
@@ -42,12 +43,22 @@ export async function POST(request: Request) {
 
     const passwordHash = await hashPassword(password);
 
-    await query("UPDATE users SET password_hash = $2 WHERE id = $1", [record.user_id, passwordHash]);
+    await query(
+      "UPDATE users SET password_hash = $2, session_version = session_version + 1 WHERE id = $1",
+      [record.user_id, passwordHash],
+    );
     await query("UPDATE password_reset_tokens SET used_at = now() WHERE id = $1", [record.id]);
     await query(
       "UPDATE password_reset_tokens SET used_at = now() WHERE user_id = $1 AND used_at IS NULL",
       [record.user_id],
     );
+    await recordAuditEvent({
+      event_type: "auth.password_reset",
+      actorId: record.user_id,
+      targetUserId: record.user_id,
+      ip: clientIp(request),
+      details: { sessionsRevoked: true },
+    });
 
     return Response.json({ ok: true });
   });
