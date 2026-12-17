@@ -5,7 +5,7 @@
  * the end. Append-only audit rows remain in the QA database by design.
  */
 import pg from "pg";
-import bcrypt from "bcryptjs";
+import { createHmac } from "node:crypto";
 import { existsSync, rmSync } from "node:fs";
 import path from "node:path";
 import { SignJWT } from "jose";
@@ -43,6 +43,45 @@ function must(name, condition, detail = "") {
 async function one(sql, params = []) {
   const result = await pool.query(sql, params);
   return result.rows[0];
+}
+
+const BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+function base32Decode(input) {
+  let bits = 0;
+  let value = 0;
+  const bytes = [];
+  for (const char of input.replace(/=+$/, "").toUpperCase().replace(/[^A-Z2-7]/g, "")) {
+    const index = BASE32.indexOf(char);
+    if (index === -1) continue;
+    value = (value << 5) | index;
+    bits += 5;
+    if (bits >= 8) {
+      bytes.push((value >>> (bits - 8)) & 0xff);
+      bits -= 8;
+    }
+  }
+  return Buffer.from(bytes);
+}
+
+function totpCode(secret) {
+  const step = Math.floor(Date.now() / 1000 / 30);
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(step));
+  const digest = createHmac("sha1", base32Decode(secret)).update(counter).digest();
+  const offset = digest[digest.length - 1] & 0x0f;
+  const binary =
+    ((digest[offset] & 0x7f) << 24) |
+    ((digest[offset + 1] & 0xff) << 16) |
+    ((digest[offset + 2] & 0xff) << 8) |
+    (digest[offset + 3] & 0xff);
+  return String(binary % 1_000_000).padStart(6, "0");
+}
+
+function sessionCookieFrom(setCookies) {
+  return (setCookies ?? [])
+    .filter((entry) => entry.startsWith("vip_session="))
+    .map((entry) => entry.split(";")[0])
+    .join("; ");
 }
 
 async function request(cookie, method, pathName, body, isForm = false) {
@@ -339,6 +378,64 @@ async function main() {
   check("Two-factor enrolment requires the correct password (401)", wrongTwoFactorPassword.status === 401, `status ${wrongTwoFactorPassword.status}`);
   const invalidVin = await request(staffCookie, "POST", "/api/vin/decode", { vin: "123" });
   check("Malformed VIN is rejected before any decoder call (400)", invalidVin.status === 400, `status ${invalidVin.status}`);
+
+  // Full two-factor enrolment and sign-in flow on a temporary account.
+  const tempMfaEmail = `qa.audit.mfa.${suffix}@vipmotors.test`;
+  const tempMfaCreate = await request(adminCookie, "POST", "/api/users", {
+    name: "QA Audit MFA",
+    email: tempMfaEmail,
+    password: tempPassword,
+    role: "user",
+  });
+  must("Master Admin creates temporary MFA user", tempMfaCreate.status === 201 && Boolean(tempMfaCreate.data?.id));
+  seeded.userIds.push(tempMfaCreate.data.id);
+  const mfaLoginBefore = await login(tempMfaEmail, tempPassword);
+  must("Temporary MFA user signs in before enrolment", mfaLoginBefore.status === 200);
+  const twoFactorStart = await request(mfaLoginBefore.cookie, "POST", "/api/account/2fa/start", { password: tempPassword });
+  const twoFactorSecret = twoFactorStart.data?.secret ?? "";
+  check(
+    "Two-factor setup starts with a secret and QR code",
+    twoFactorStart.status === 200 && /^[A-Z2-7]{20,}$/.test(twoFactorSecret) && String(twoFactorStart.data?.qrSvg ?? "").includes("<svg"),
+    `${twoFactorStart.status} ${twoFactorStart.text.slice(0, 180)}`,
+  );
+  const twoFactorConfirm = await request(mfaLoginBefore.cookie, "POST", "/api/account/2fa/confirm", { code: totpCode(twoFactorSecret) });
+  const recoveryCodes = Array.isArray(twoFactorConfirm.data?.recoveryCodes) ? twoFactorConfirm.data.recoveryCodes : [];
+  check(
+    "Two-factor setup confirms a valid code and returns ten recovery codes",
+    twoFactorConfirm.status === 200 && recoveryCodes.length === 10,
+    `${twoFactorConfirm.status} ${twoFactorConfirm.text.slice(0, 180)}`,
+  );
+  const mfaPasswordStep = await login(tempMfaEmail, tempPassword);
+  const mfaChallenge = mfaPasswordStep.data?.challenge ?? "";
+  check(
+    "2FA account gets a single-use sign-in challenge instead of a session cookie",
+    mfaPasswordStep.status === 200 && mfaPasswordStep.data?.mfaRequired === true && Boolean(mfaChallenge) && !mfaPasswordStep.cookie,
+    `${mfaPasswordStep.status} ${JSON.stringify(mfaPasswordStep.data)} cookie=${mfaPasswordStep.cookie}`,
+  );
+  const mfaWrongCode = await request("", "POST", "/api/auth/login/mfa", { challenge: mfaChallenge, code: "000000" });
+  check("Wrong authenticator code is rejected (401)", mfaWrongCode.status === 401, `status ${mfaWrongCode.status}`);
+  const mfaCorrectCode = await request("", "POST", "/api/auth/login/mfa", { challenge: mfaChallenge, code: totpCode(twoFactorSecret) });
+  const mfaSessionCookie = sessionCookieFrom(mfaCorrectCode.setCookies);
+  const mfaSessionCheck = mfaSessionCookie ? await request(mfaSessionCookie, "GET", "/api/timesheet") : { status: 0 };
+  check(
+    "Valid authenticator code completes sign-in and issues a working session",
+    mfaCorrectCode.status === 200 && Boolean(mfaSessionCookie) && mfaSessionCheck.status === 200,
+    `${mfaCorrectCode.status} ${mfaCorrectCode.text.slice(0, 180)}`,
+  );
+  const mfaChallengeReplay = await request("", "POST", "/api/auth/login/mfa", { challenge: mfaChallenge, code: totpCode(twoFactorSecret) });
+  check("Used MFA challenge cannot be replayed (400)", mfaChallengeReplay.status === 400, `status ${mfaChallengeReplay.status}`);
+  const recoveryPasswordStep = await login(tempMfaEmail, tempPassword);
+  const recoveryChallenge = recoveryPasswordStep.data?.challenge ?? "";
+  const recoveryFirst = recoveryCodes[0] ?? "";
+  const recoveryLogin = await request("", "POST", "/api/auth/login/mfa", { challenge: recoveryChallenge, recoveryCode: recoveryFirst });
+  check(
+    "Recovery code completes sign-in when the authenticator is unavailable",
+    recoveryLogin.status === 200 && Boolean(sessionCookieFrom(recoveryLogin.setCookies)),
+    `${recoveryLogin.status} ${recoveryLogin.text.slice(0, 180)}`,
+  );
+  const recoveryPasswordStep2 = await login(tempMfaEmail, tempPassword);
+  const recoveryReplay = await request("", "POST", "/api/auth/login/mfa", { challenge: recoveryPasswordStep2.data?.challenge ?? "", recoveryCode: recoveryFirst });
+  check("Recovery code cannot be reused (401)", recoveryReplay.status === 401, `status ${recoveryReplay.status}`);
 
   // File access, upload validation, private headers and delete permission behavior.
   const vin = `QAUD${suffix.toUpperCase().replace(/[IOQ]/g, "X")}`.padEnd(17, "X").slice(0, 17);
