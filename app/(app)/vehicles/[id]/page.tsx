@@ -15,7 +15,7 @@ import { VehicleStatusSummary } from "@/components/VehicleStatusSummary";
 import { requirePageUser } from "@/lib/auth";
 import { accessHas, canViewAllEarnings, loadAccessContext } from "@/lib/access";
 import { query } from "@/lib/db";
-import { accessLocationScope, locationScopeClause } from "@/lib/location-filter";
+import { accessLocationScope, locationScopeClause, locationScopeMatches } from "@/lib/location-filter";
 import { canBulkArchive, canBulkPermanentDelete } from "@/lib/bulk-action-types";
 import { isAdminRole } from "@/lib/roles";
 import { listAttachmentsForExpenses, listAttachmentsForVehicle } from "@/lib/attachments";
@@ -38,7 +38,6 @@ import { formatDate, formatMoney } from "@/lib/format";
 import { DEADLINE_PAYMENT_STATUSES } from "@/lib/constants";
 import { expirationTypeLabel, formatDaysRemaining } from "@/lib/title-deadline-calc";
 import { listDeadlinesForVehicle } from "@/lib/title-deadlines";
-import { locationScopeMatches, resolveLocationFilter } from "@/lib/location-filter";
 import { listLocations } from "@/lib/locations";
 import { getTitleOperationsBundle } from "@/lib/title-operations";
 import { getTitleRecord, listTitleTransactions } from "@/lib/titles";
@@ -71,26 +70,29 @@ function HistoryField({ label, children }: { label: string; children: React.Reac
 export default async function VehicleDetailPage({ params }: { params: Params }) {
   const user = await requirePageUser();
   const { id } = await params;
-  const location = await resolveLocationFilter();
+  const access = await loadAccessContext(user);
+  // Detail pages use the user's assigned locations, not the global view filter.
+  // A record must stay openable from a duplicate warning or a direct link.
+  const recordScope = accessLocationScope(access);
   const vehicle = await getVehicle(id);
   if (!vehicle) notFound();
-  if (!locationScopeMatches(location.scope, vehicle.dealership_location_id)) notFound();
+  if (!locationScopeMatches(recordScope, vehicle.dealership_location_id)) notFound();
 
-  const [titleRecord, transactions, transfers, attachments, locations, bmvLocations, bmvWorkflows, titleDeadlines] =
+  const titleRecord = await getTitleRecord(vehicle.id);
+  const [transactions, transfers, attachments, locations, bmvLocations, bmvWorkflows, titleDeadlines] =
     await Promise.all([
-      getTitleRecord(vehicle.id),
-      listTitleTransactions(vehicle.id, location.scope),
+      listTitleTransactions(vehicle.id, recordScope),
       listTransfersForVehicle(vehicle.id),
       listAttachmentsForVehicle(vehicle.id),
       listLocations(),
       listBmvLocations(),
-      listBmvWorkflowsForVehicle(vehicle.id, vehicle.vin, location.scope),
+      listBmvWorkflowsForVehicle(vehicle.id, vehicle.vin, recordScope),
       listDeadlinesForVehicle(vehicle.id),
     ]);
-  if (!titleRecord) notFound();
-  const access = await loadAccessContext(user);
   const canSeeAllCompensation = canViewAllEarnings(access, "earnings");
-  const titleOpsBundle = await getTitleOperationsBundle(vehicle.id, location.scope, { maskCompensation: !canSeeAllCompensation });
+  const titleOpsBundle = titleRecord
+    ? await getTitleOperationsBundle(vehicle.id, recordScope, { maskCompensation: !canSeeAllCompensation })
+    : null;
   const canEditTitleOps = accessHas(access, "titles:edit");
   const compScope = accessLocationScope(access);
   const compParams: unknown[] = [vehicle.id];
@@ -211,9 +213,13 @@ export default async function VehicleDetailPage({ params }: { params: Params }) 
         </div>
         <div className="flex w-full flex-col items-stretch gap-2 sm:w-auto sm:items-end">
           <div className="flex flex-wrap items-center gap-2">
-            <Badge tone={TITLE_STATUSES.tone(vehicle.title_status)}>
-              Title: {TITLE_STATUSES.label(vehicle.title_status)}
-            </Badge>
+            {vehicle.title_status ? (
+              <Badge tone={TITLE_STATUSES.tone(vehicle.title_status)}>
+                Title: {TITLE_STATUSES.label(vehicle.title_status)}
+              </Badge>
+            ) : (
+              <Badge tone="slate">No title record</Badge>
+            )}
             <Badge tone={VEHICLE_STATUSES.tone(vehicle.status)}>{VEHICLE_STATUSES.label(vehicle.status)}</Badge>
           </div>
           <div className="action-group w-full sm:w-auto sm:justify-end">
@@ -229,9 +235,9 @@ export default async function VehicleDetailPage({ params }: { params: Params }) 
 
       <VehicleStatusSummary
         vehicleLocation={vehicle.vehicle_location}
-        titleLocation={titleRecord.title_location}
-        titleHolder={titleRecord.title_holder}
-        titleStatus={titleRecord.title_status}
+        titleLocation={titleRecord?.title_location}
+        titleHolder={titleRecord?.title_holder}
+        titleStatus={titleRecord?.title_status}
         latestActivity={transactions.length > 0 ? transactions[transactions.length - 1] : null}
       />
 
@@ -252,15 +258,22 @@ export default async function VehicleDetailPage({ params }: { params: Params }) 
           Current title information and title activity in one place.
         </p>
         <div className="mt-4">
-          <TitleManagementPanel
-            vehicleId={vehicle.id}
-            record={titleRecord}
-            titleStatus={vehicle.title_status}
-            locations={locations}
-            bmvLocations={bmvLocations}
-            dealershipLocation={vehicle.dealership_location}
-            latestBmvLocation={latestBmvLocation}
-          />
+          {titleRecord ? (
+            <TitleManagementPanel
+              vehicleId={vehicle.id}
+              record={titleRecord}
+              titleStatus={vehicle.title_status ?? undefined}
+              locations={locations}
+              bmvLocations={bmvLocations}
+              dealershipLocation={vehicle.dealership_location}
+              latestBmvLocation={latestBmvLocation}
+            />
+          ) : (
+            <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-900">
+              No title record is linked to this vehicle. The vehicle record is still available. Restore the title record
+              or contact an administrator before recording title activity.
+            </p>
+          )}
         </div>
       </section>
 
@@ -273,12 +286,18 @@ export default async function VehicleDetailPage({ params }: { params: Params }) 
             </p>
           </div>
         </div>
-        <TitleOperationsPanel
-          vehicleId={vehicle.id}
-          initialBundle={titleOpsBundle}
-          earnings={compensationRows}
-          canEdit={canEditTitleOps}
-        />
+        {titleOpsBundle ? (
+          <TitleOperationsPanel
+            vehicleId={vehicle.id}
+            initialBundle={titleOpsBundle}
+            earnings={compensationRows}
+            canEdit={canEditTitleOps}
+          />
+        ) : (
+          <p className="mt-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-900">
+            Title operations are unavailable until a title record exists for this vehicle.
+          </p>
+        )}
       </section>
 
       <section id="title-compensation" className="card mt-5 scroll-mt-24 p-4 sm:mt-6 sm:p-5">

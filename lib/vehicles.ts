@@ -28,8 +28,8 @@ export type Vehicle = {
   vehicle_location: string;
   status: string;
   notes: string | null;
-  title_record_id: string;
-  title_status: string;
+  title_record_id: string | null;
+  title_status: string | null;
   title_state: string | null;
   title_number: string | null;
   title_holder: string | null;
@@ -106,7 +106,7 @@ const SELECT = `
          latest.bmv_status AS latest_bmv_status, latest.earnings_status AS latest_earnings_status
     FROM vehicles v
     LEFT JOIN customers c ON c.id = v.customer_id
-    JOIN title_records t ON t.vehicle_id = v.id
+    LEFT JOIN title_records t ON t.vehicle_id = v.id AND t.deleted_at IS NULL
     LEFT JOIN users au ON au.id = t.assigned_employee_id
     LEFT JOIN LATERAL (
       SELECT s.bmv_status, e.status AS earnings_status
@@ -217,7 +217,6 @@ function buildWhere(filters: VehicleFilters) {
   }
   const where = `
     WHERE v.deleted_at IS NULL
-    AND t.deleted_at IS NULL
     AND ($1 = '' OR
       v.vin ILIKE $1 OR regexp_replace(v.vin, '[[:space:]-]', '', 'g') ILIKE regexp_replace($1, '[[:space:]-]', '', 'g') OR
       v.make ILIKE $1 OR v.model ILIKE $1 OR COALESCE(v.trim, '') ILIKE $1 OR
@@ -266,7 +265,7 @@ export async function listVehicles(filters: VehicleFilters): Promise<{
       `SELECT COUNT(*)::int AS total
          FROM vehicles v
          LEFT JOIN customers c ON c.id = v.customer_id
-         JOIN title_records t ON t.vehicle_id = v.id
+         LEFT JOIN title_records t ON t.vehicle_id = v.id AND t.deleted_at IS NULL
          ${where}`,
       params,
     ),
@@ -278,7 +277,7 @@ export async function listVehicles(filters: VehicleFilters): Promise<{
 export async function getVehicle(id: string): Promise<Vehicle | null> {
   if (!isUuid(id)) return null;
   const rows = await query<Vehicle>(
-    `${SELECT} WHERE v.id = $1 AND v.deleted_at IS NULL AND t.deleted_at IS NULL LIMIT 1`,
+    `${SELECT} WHERE v.id = $1 AND v.deleted_at IS NULL LIMIT 1`,
     [id],
   );
   return rows[0] ?? null;
@@ -301,9 +300,9 @@ export async function searchVehicleOptions(
             c.dealership_location AS customer_dealership_location,
             v.dealership_location_id, v.dealership_location
        FROM vehicles v
-       JOIN title_records t ON t.vehicle_id = v.id
+       LEFT JOIN title_records t ON t.vehicle_id = v.id AND t.deleted_at IS NULL
        LEFT JOIN customers c ON c.id = v.customer_id
-      WHERE v.deleted_at IS NULL AND t.deleted_at IS NULL
+      WHERE v.deleted_at IS NULL
         AND ($1 = ''
         OR v.vin ILIKE $1
         OR regexp_replace(v.vin, '[[:space:]-]', '', 'g') ILIKE regexp_replace($1, '[[:space:]-]', '', 'g')
@@ -402,6 +401,44 @@ async function assertCustomer(client: PoolClient, customerId: string | null) {
   if (!found.rows[0]) throw new ApiError(400, "Selected customer not found.", { customer_id: "Customer not found." });
 }
 
+export type ExistingVehicleMatch = {
+  id: string;
+  vin: string;
+  year: number;
+  make: string;
+  model: string;
+  status: string;
+  dealership_location: string | null;
+  dealership_location_id: string | null;
+  deleted_at: string | null;
+  title_record_id: string | null;
+  title_status: string | null;
+  active_title_transactions: number;
+  latest_title_transaction_date: string | null;
+};
+
+/** Finds an existing vehicle by VIN, including archived rows, without changing it. */
+export async function findVehicleByVin(vin: string): Promise<ExistingVehicleMatch | null> {
+  const rows = await query<ExistingVehicleMatch>(
+    `SELECT v.id, v.vin, v.year, v.make, v.model, v.status,
+            COALESCE(l.name, v.dealership_location) AS dealership_location,
+            v.dealership_location_id, v.deleted_at,
+            t.id AS title_record_id, t.title_status,
+            (SELECT COUNT(*)::int FROM title_transactions tx
+              WHERE tx.vehicle_id = v.id AND tx.deleted_at IS NULL) AS active_title_transactions,
+            (SELECT MAX(tx.transaction_date)::text FROM title_transactions tx
+              WHERE tx.vehicle_id = v.id AND tx.deleted_at IS NULL) AS latest_title_transaction_date
+       FROM vehicles v
+       LEFT JOIN title_records t ON t.vehicle_id = v.id AND t.deleted_at IS NULL
+       LEFT JOIN locations l ON l.id = v.dealership_location_id
+      WHERE upper(v.vin) = upper($1)
+      ORDER BY v.created_at ASC
+      LIMIT 1`,
+    [vin],
+  );
+  return rows[0] ?? null;
+}
+
 export async function createVehicle(values: VehicleValues, userId: string | null): Promise<string> {
   try {
     return await withTransaction(async (client) => {
@@ -473,8 +510,16 @@ export async function createVehicle(values: VehicleValues, userId: string | null
       return id;
     });
   } catch (error) {
-    if ((error as { code?: string }).code === "23505") {
-      throw new ApiError(409, "A vehicle with this VIN already exists.", { vin: "This VIN is already on file." });
+    if ((error as { code?: string; constraint?: string }).code === "23505" && (error as { constraint?: string }).constraint === "vehicles_vin_unique") {
+      const existingVehicle = await findVehicleByVin(values.vin);
+      throw new ApiError(
+        409,
+        existingVehicle
+          ? "This VIN already exists on file. Open the existing vehicle instead of creating a duplicate."
+          : "A vehicle with this VIN already exists.",
+        { vin: "This VIN is already on file." },
+        existingVehicle ? { existingVehicle } : undefined,
+      );
     }
     throw error;
   }
@@ -619,8 +664,16 @@ export async function updateVehicle(id: string, values: VehicleValues, userId: s
       }
     });
   } catch (error) {
-    if ((error as { code?: string }).code === "23505") {
-      throw new ApiError(409, "Another vehicle already uses this VIN.", { vin: "This VIN is already on file." });
+    if ((error as { code?: string; constraint?: string }).code === "23505" && (error as { constraint?: string }).constraint === "vehicles_vin_unique") {
+      const existingVehicle = await findVehicleByVin(values.vin);
+      throw new ApiError(
+        409,
+        existingVehicle
+          ? "Another vehicle already uses this VIN. Open the existing vehicle instead of creating a duplicate."
+          : "Another vehicle already uses this VIN.",
+        { vin: "This VIN is already on file." },
+        existingVehicle ? { existingVehicle } : undefined,
+      );
     }
     throw error;
   }

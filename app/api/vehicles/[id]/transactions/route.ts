@@ -1,21 +1,21 @@
 import { ApiError, apiHandler, readJson } from "@/lib/api";
 import { requireAccess } from "@/lib/access";
 import { requireVehicleInScope } from "@/lib/record-scope";
-import { resolveLocationFilter } from "@/lib/location-filter";
+import { accessLocationScope } from "@/lib/location-filter";
 import { createTitleTransaction, listTitleTransactions } from "@/lib/titles";
 
 export const dynamic = "force-dynamic";
 
 type Params = { params: Promise<{ id: string }> };
 
-export async function GET(request: Request, { params }: Params) {
+export async function GET(_request: Request, { params }: Params) {
   return apiHandler(async () => {
-    const { user } = await requireAccess("titles:view");
+    const { user, access } = await requireAccess("titles:view");
     const { id } = await params;
     await requireVehicleInScope(id, user.id);
-    const url = new URL(request.url);
-    const { scope } = await resolveLocationFilter(url.searchParams.getAll("locations"));
-    const transactions = await listTitleTransactions(id, scope);
+    // Title history follows the user's assigned locations, not the current
+    // global view filter, so an existing transaction stays accessible.
+    const transactions = await listTitleTransactions(id, accessLocationScope(access));
     return Response.json({ transactions });
   });
 }

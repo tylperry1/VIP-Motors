@@ -7,6 +7,7 @@ import { DeadlinePriorityBadge } from "@/components/DeadlinePriorityBadge";
 import { BmvWorkflowSummaryList } from "@/components/BmvWorkflowSummaryList";
 import { ContactRoleActions } from "@/components/ContactRoleActions";
 import { CustomerArchiveButton, CustomerEditButton } from "@/components/CustomerDialogs";
+import { loadAccessContext } from "@/lib/access";
 import { requirePageUser } from "@/lib/auth";
 import { isAdminRole } from "@/lib/roles";
 import { DEADLINE_PAYMENT_STATUSES, EXPENSE_CATEGORIES, PAYMENT_METHODS, stateLabel, TITLE_STATUSES, TRANSFER_STATUSES, VEHICLE_STATUSES } from "@/lib/constants";
@@ -14,7 +15,7 @@ import { listBmvWorkflowsForCustomer } from "@/lib/bmv-documents";
 import { getContact } from "@/lib/contacts";
 import { getCustomerProfile } from "@/lib/customers";
 import { formatDate, formatDateTime, formatMoney } from "@/lib/format";
-import { locationScopeMatches, resolveLocationFilter } from "@/lib/location-filter";
+import { accessLocationScope, locationScopeMatches } from "@/lib/location-filter";
 import { listLocations } from "@/lib/locations";
 import { expirationTypeLabel, formatDaysRemaining } from "@/lib/title-deadline-calc";
 import { listDeadlinesForCustomer } from "@/lib/title-deadlines";
@@ -41,16 +42,19 @@ function InfoItem({ label, children }: { label: string; children: React.ReactNod
 export default async function CustomerProfilePage({ params }: { params: Params }) {
   const user = await requirePageUser();
   const { id } = await params;
-  const location = await resolveLocationFilter();
+  const access = await loadAccessContext(user);
+  // Detail pages use the user's assigned locations, not the global view filter.
+  // An archived or filtered customer must stay openable from a duplicate warning.
+  const recordScope = accessLocationScope(access);
   const [profile, locations, bmvWorkflows, titleDeadlines] = await Promise.all([
-    getCustomerProfile(id, location.scope),
+    getCustomerProfile(id, recordScope),
     listLocations(),
-    listBmvWorkflowsForCustomer(id, location.scope),
+    listBmvWorkflowsForCustomer(id, recordScope),
     listDeadlinesForCustomer(id),
   ]);
   const contact = profile ? await getContact(profile.customer.contact_id ?? "") : null;
   if (!profile) notFound();
-  if (!locationScopeMatches(location.scope, profile.customer.dealership_location_id)) notFound();
+  if (!locationScopeMatches(recordScope, profile.customer.dealership_location_id)) notFound();
   const { customer, vehicles, deals, titleRecords, transfers, expenses, documents, activities } = profile;
   const cityStateZip = [customer.city, customer.state, customer.zip].filter(Boolean).join(", ");
   const totalExpenses = expenses.reduce((sum, expense) => sum + Number(expense.amount || 0), 0);
@@ -295,9 +299,13 @@ export default async function CustomerProfilePage({ params }: { params: Params }
                     <div>
                       <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Title status</dt>
                       <dd className="mt-0.5">
-                        <Badge tone={TITLE_STATUSES.tone(vehicle.title_status)}>
-                          {TITLE_STATUSES.label(vehicle.title_status)}
-                        </Badge>
+                        {vehicle.title_status ? (
+                          <Badge tone={TITLE_STATUSES.tone(vehicle.title_status)}>
+                            {TITLE_STATUSES.label(vehicle.title_status)}
+                          </Badge>
+                        ) : (
+                          <Badge tone="slate">No title record</Badge>
+                        )}
                       </dd>
                     </div>
                   </dl>
@@ -335,9 +343,13 @@ export default async function CustomerProfilePage({ params }: { params: Params }
                       <Badge tone={VEHICLE_STATUSES.tone(vehicle.status)}>{VEHICLE_STATUSES.label(vehicle.status)}</Badge>
                     </td>
                     <td className="px-4 py-3">
-                      <Badge tone={TITLE_STATUSES.tone(vehicle.title_status)}>
-                        {TITLE_STATUSES.label(vehicle.title_status)}
-                      </Badge>
+                      {vehicle.title_status ? (
+                        <Badge tone={TITLE_STATUSES.tone(vehicle.title_status)}>
+                          {TITLE_STATUSES.label(vehicle.title_status)}
+                        </Badge>
+                      ) : (
+                        <Badge tone="slate">No title record</Badge>
+                      )}
                     </td>
                   </tr>
                 ))}

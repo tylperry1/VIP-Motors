@@ -4,17 +4,29 @@ import { query } from "./db";
 export class ApiError extends Error {
   status: number;
   fields?: Record<string, string>;
+  details?: Record<string, unknown>;
 
-  constructor(status: number, message: string, fields?: Record<string, string>) {
+  constructor(
+    status: number,
+    message: string,
+    fields?: Record<string, string>,
+    details?: Record<string, unknown>,
+  ) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.fields = fields;
+    this.details = details;
   }
 }
 
-export function jsonError(status: number, message: string, fields?: Record<string, string>) {
-  return NextResponse.json({ error: message, fields }, { status });
+export function jsonError(
+  status: number,
+  message: string,
+  fields?: Record<string, string>,
+  details?: Record<string, unknown>,
+) {
+  return NextResponse.json({ ...(details ?? {}), error: message, fields }, { status });
 }
 
 /** Wraps a route handler so validation and unexpected failures return safe JSON. */
@@ -23,7 +35,7 @@ export async function apiHandler(fn: () => Promise<Response>): Promise<Response>
     return await fn();
   } catch (error) {
     if (error instanceof ApiError) {
-      return jsonError(error.status, error.message, error.fields);
+      return jsonError(error.status, error.message, error.fields, error.details);
     }
     console.error("[api] unhandled error", error);
     return jsonError(500, "Something went wrong. Please try again.");

@@ -344,9 +344,13 @@ export default async function VehiclesPage({ searchParams }: { searchParams: Sea
                       {TITLE_PROCESSING_STATUSES.label(vehicle.processing_status)}
                     </Badge>
                   ) : null}
-                  <Badge tone={TITLE_STATUSES.tone(vehicle.title_status)}>
-                    {TITLE_STATUSES.label(vehicle.title_status)}
-                  </Badge>
+                  {vehicle.title_status ? (
+                    <Badge tone={TITLE_STATUSES.tone(vehicle.title_status)}>
+                      {TITLE_STATUSES.label(vehicle.title_status)}
+                    </Badge>
+                  ) : (
+                    <Badge tone="slate">No title record</Badge>
+                  )}
                 </div>
               </div>
 
@@ -460,9 +464,13 @@ export default async function VehiclesPage({ searchParams }: { searchParams: Sea
                     <td className="px-4 py-3 text-slate-600">{vehicle.title_holder || "—"}</td>
                     <td className="px-4 py-3 text-slate-600">{vehicle.title_location || "—"}</td>
                     <td className="px-4 py-3">
-                      <Badge tone={TITLE_STATUSES.tone(vehicle.title_status)}>
-                        {TITLE_STATUSES.label(vehicle.title_status)}
-                      </Badge>
+                      {vehicle.title_status ? (
+                        <Badge tone={TITLE_STATUSES.tone(vehicle.title_status)}>
+                          {TITLE_STATUSES.label(vehicle.title_status)}
+                        </Badge>
+                      ) : (
+                        <Badge tone="slate">No title record</Badge>
+                      )}
                     </td>
                     <td className="px-4 py-3 text-slate-600">{formatDate(vehicle.created_at)}</td>
                   </tr>

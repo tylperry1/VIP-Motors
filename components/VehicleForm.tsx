@@ -1,15 +1,16 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AlertIcon, CheckCircleIcon } from "./Icons";
 import { CustomerPicker } from "./CustomerPicker";
 import { DealPicker } from "./DealPicker";
 import { LocationSelect, type LocationOption } from "./LocationSelect";
 import type { Deal } from "@/lib/deals";
-import { VEHICLE_STATUSES } from "@/lib/constants";
+import { TITLE_STATUSES, VEHICLE_STATUSES } from "@/lib/constants";
 import { normalizeVin, validateVin } from "@/lib/validation";
-import type { Vehicle } from "@/lib/vehicles";
+import type { ExistingVehicleMatch, Vehicle } from "@/lib/vehicles";
 
 type DecodeResult = {
   vin: string;
@@ -65,6 +66,7 @@ export function VehicleForm({
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [saved, setSaved] = useState(false);
+  const [existingVehicle, setExistingVehicle] = useState<ExistingVehicleMatch | null>(null);
 
   const lastRequestedVin = useRef("");
   const prevDecoded = useRef({ year: "", make: "", model: "", trim: "", body_style: "" });
@@ -130,6 +132,7 @@ export function VehicleForm({
     setError(null);
     setFieldErrors({});
     setSaved(false);
+    setExistingVehicle(null);
 
     const vinProblem = validateVin(vin, nonstandardVin);
     if (vinProblem) {
@@ -166,12 +169,14 @@ export function VehicleForm({
       });
       const data = (await response.json().catch(() => ({}))) as {
         vehicle?: { id: string };
+        existingVehicle?: ExistingVehicleMatch;
         error?: string;
         fields?: Record<string, string>;
       };
       if (!response.ok) {
         setError(data.error ?? "Unable to save the vehicle.");
         setFieldErrors(data.fields ?? {});
+        setExistingVehicle(data.existingVehicle ?? null);
         return;
       }
       if (mode === "create" && data.vehicle?.id) {
@@ -195,6 +200,67 @@ export function VehicleForm({
           <span>{error}</span>
         </div>
       ) : null}
+      {existingVehicle ? (
+        <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2.5 text-sm text-amber-900">
+          <p className="font-semibold">This VIN already exists on file.</p>
+          <p className="mt-1 text-xs">
+            Open the existing vehicle instead of creating a duplicate. A separate title transaction can be recorded from
+            that vehicle.
+          </p>
+          <dl className="mt-2 grid grid-cols-1 gap-x-4 gap-y-1 text-xs min-[380px]:grid-cols-2">
+            <div>
+              <dt className="text-amber-700">Vehicle</dt>
+              <dd className="font-medium">
+                {existingVehicle.year} {existingVehicle.make} {existingVehicle.model}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-amber-700">VIN</dt>
+              <dd className="break-all font-mono">{existingVehicle.vin}</dd>
+            </div>
+            <div>
+              <dt className="text-amber-700">Dealership</dt>
+              <dd>{existingVehicle.dealership_location || "Unassigned"}</dd>
+            </div>
+            <div>
+              <dt className="text-amber-700">Vehicle status</dt>
+              <dd>{VEHICLE_STATUSES.label(existingVehicle.status)}</dd>
+            </div>
+            <div>
+              <dt className="text-amber-700">Title status</dt>
+              <dd>{existingVehicle.title_status ? TITLE_STATUSES.label(existingVehicle.title_status) : "No title record"}</dd>
+            </div>
+            <div>
+              <dt className="text-amber-700">Title transactions</dt>
+              <dd>
+                {existingVehicle.active_title_transactions} active
+                {existingVehicle.latest_title_transaction_date
+                  ? ` · latest ${existingVehicle.latest_title_transaction_date}`
+                  : ""}
+              </dd>
+            </div>
+          </dl>
+          <div className="mt-3 flex flex-col gap-2 min-[420px]:flex-row">
+            {existingVehicle.deleted_at ? (
+              <Link href="/settings/recently-deleted" className="btn-secondary w-full min-[420px]:w-auto">
+                Open Recently Deleted
+              </Link>
+            ) : (
+              <>
+                <Link href={`/vehicles/${existingVehicle.id}`} className="btn-primary w-full min-[420px]:w-auto">
+                  Open existing vehicle
+                </Link>
+                <Link
+                  href={`/vehicles/${existingVehicle.id}#title-management`}
+                  className="btn-secondary w-full min-[420px]:w-auto"
+                >
+                  Add a title transaction
+                </Link>
+              </>
+            )}
+          </div>
+        </div>
+      ) : null}
       {saved ? (
         <div role="status" className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-sm text-emerald-800">
           <CheckCircleIcon className="h-4 w-4" /> Vehicle saved.
@@ -209,7 +275,10 @@ export function VehicleForm({
           id="vin"
           className={`input font-mono uppercase ${fieldErrors.vin ? "input-error" : ""}`}
           value={vin}
-          onChange={(event) => setVin(event.target.value.toUpperCase().replace(/[^A-Z0-9\s-]/g, ""))}
+          onChange={(event) => {
+            setVin(event.target.value.toUpperCase().replace(/[^A-Z0-9\s-]/g, ""));
+            setExistingVehicle(null);
+          }}
           placeholder="Enter the VIN"
           maxLength={30}
           autoCapitalize="characters"
