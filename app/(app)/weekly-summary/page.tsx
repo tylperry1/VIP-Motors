@@ -224,7 +224,7 @@ export default async function WeeklySummaryPage({ searchParams }: { searchParams
         >
           <p className="font-bold">Submitted report flagged for review</p>
           <p className="mt-0.5 text-xs text-amber-900">
-            A compensation rate or title completion affecting this week was corrected after the report was submitted.
+            A compensation rate or BMV submission affecting this week was corrected after the report was submitted.
             The stored snapshot was not changed. Review the updated figures and use the correction/resubmission flow
             below to resolve {reviewFlags.length === 1 ? "this flag" : "these flags"}.
           </p>
@@ -257,7 +257,7 @@ export default async function WeeklySummaryPage({ searchParams }: { searchParams
         <div className="mt-4 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2.5 text-sm text-blue-900 no-print">
           <p className="font-semibold">Title activities are filtered to {bmvOffice.name}.</p>
           <p className="mt-0.5">
-            Only title activities linked to this BMV office are shown. Hours, expenses, earnings, completed title counts
+            Only title activities linked to this BMV office are shown. Hours, expenses, earnings, BMV submission counts
             and submitted reports are not changed by this BMV office filter. Choose All BMV offices to submit or correct
             the complete weekly report.
           </p>

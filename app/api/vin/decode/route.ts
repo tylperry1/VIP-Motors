@@ -44,7 +44,7 @@ const DETAIL_FIELDS: { key: string; label: string }[] = [
 export async function POST(request: Request) {
   return apiHandler(async () => {
     await requireUser();
-    checkRateLimit(clientKey(request, "vin-decode"), 60, 60 * 1000);
+    await checkRateLimit(clientKey(request, "vin-decode"), 60, 60 * 1000);
 
     const body = await readJson(request);
     const vin = normalizeVin(typeof body.vin === "string" ? body.vin : "");

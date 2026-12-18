@@ -207,7 +207,7 @@ async function main() {
   must("Active BMV locations exist for Indiana and Ohio", Boolean(inBmv && ohBmv));
 
   const suffix = Date.now().toString(36).toUpperCase();
-  const today = new Date().toISOString().slice(0, 10);
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date());
 
   // ---------------------------------------------------------------- seed existing vehicle/customer/deal
   const customer = await one(
@@ -852,8 +852,20 @@ async function main() {
 
   // ---------------------------------------------------------------- document library
   const libraryName = `Indiana Repossession Affidavit Blank QA-${suffix}`;
-  const libCreate = await uploadLibraryForm(
+  const staffLibDenied = await uploadLibraryForm(
     staffCookie,
+    {
+      name: `Forbidden ${libraryName}`,
+      state_code: "IN",
+      document_type: "Affidavit",
+      workflow_type: "Repossession Title",
+      active: true,
+    },
+    pdfFile("forbidden.pdf", suffix),
+  );
+  check("Staff cannot create shared BMV library forms (admin only)", staffLibDenied.status === 403, `status ${staffLibDenied.status}`);
+  const libCreate = await uploadLibraryForm(
+    adminCookie,
     {
       name: libraryName,
       state_code: "IN",
@@ -866,7 +878,7 @@ async function main() {
     },
     pdfFile("blank-affidavit.pdf", suffix),
   );
-  must("Staff uploads a blank form to the Document Library", libCreate.status === 201 && libCreate.data?.form?.id, JSON.stringify(libCreate.data).slice(0, 400));
+  must("Admin uploads a blank form to the Document Library", libCreate.status === 201 && libCreate.data?.form?.id, JSON.stringify(libCreate.data).slice(0, 400));
   const libraryForm = libCreate.data.form;
   seeded.libraryFormIds.push(libraryForm.id);
   check(
@@ -884,7 +896,7 @@ async function main() {
   check("Library file is stored as a separate bmv_library_form attachment", libAttachmentRow?.entity_type === "bmv_library_form" && libAttachmentRow?.entity_id === libraryForm.id, JSON.stringify(libAttachmentRow));
   const libFileRes = await fetch(`${BASE_URL}/api/attachments/${libraryForm.current_attachment_id}/file`, { headers: { Cookie: staffCookie } });
   check("Library blank form can be viewed/downloaded", libFileRes.status === 200, `status ${libFileRes.status}`);
-  const libReplace = await uploadFile(staffCookie, `/api/bmv/library/${libraryForm.id}/replace`, pdfFile("blank-affidavit-v2.pdf", suffix));
+  const libReplace = await uploadFile(adminCookie, `/api/bmv/library/${libraryForm.id}/replace`, pdfFile("blank-affidavit-v2.pdf", suffix));
   check(
     "Library form file can be replaced with version history",
     libReplace.status === 201 &&
@@ -895,7 +907,7 @@ async function main() {
   );
   const oldLibAttachment = await one("SELECT id FROM attachments WHERE id = $1", [libraryForm.current_attachment_id]);
   check("Previous library form version remains in attachment history", Boolean(oldLibAttachment?.id));
-  const libUpdate = await request(staffCookie, "PATCH", `/api/bmv/library/${libraryForm.id}`, {
+  const libUpdate = await request(adminCookie, "PATCH", `/api/bmv/library/${libraryForm.id}`, {
     name: libraryName,
     state_code: "IN",
     document_type: "Affidavit",
@@ -919,8 +931,10 @@ async function main() {
   check("Library state filter excludes forms from other states", libOtherState.status === 200 && !libOtherState.data.forms.some((form) => form.id === libraryForm.id));
   const libraryPage = await getPage(staffCookie, `/bmv-documents/library?state=IN&documentType=Affidavit`);
   check("Document Library page renders matching blank forms and upload controls", libraryPage.status === 200 && libraryPage.html.includes(libraryName) && libraryPage.html.includes("Upload Blank Form") && libraryPage.html.includes("blank-affidavit-v2.pdf"), `status ${libraryPage.status}`);
-  const libArchive = await request(staffCookie, "DELETE", `/api/bmv/library/${libraryForm.id}`);
-  check("Library form can be archived", libArchive.status === 200, `status ${libArchive.status}`);
+  const staffLibArchive = await request(staffCookie, "DELETE", `/api/bmv/library/${libraryForm.id}`);
+  check("Staff cannot archive shared BMV library forms (admin only)", staffLibArchive.status === 403, `status ${staffLibArchive.status}`);
+  const libArchive = await request(adminCookie, "DELETE", `/api/bmv/library/${libraryForm.id}`);
+  check("Admin can archive a library form", libArchive.status === 200, `status ${libArchive.status}`);
   const libAfterArchive = await getJson(staffCookie, "/api/bmv/library?state=IN");
   const libArchivedList = await getJson(staffCookie, "/api/bmv/library?state=IN&includeArchived=1");
   check(

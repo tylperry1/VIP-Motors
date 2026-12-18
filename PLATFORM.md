@@ -324,3 +324,25 @@ See `VIP_MOTORS_COMPLETION_ROADMAP.md` for task IDs, dependencies, acceptance cr
 - Dropdowns use the shared tokens/classes in `app/globals.css` (`--dropdown-*`) and the primitives in `components/Dropdown.tsx` (`DropdownTrigger`, `DropdownMenu`, `useDropdownKeyboard`). Native selects get the same 44px height, arrow, focus, error and disabled rules globally. Floating menus stay inside the viewport; multi-select form filters keep selection in component state with hidden inputs so closing the menu does not drop values. Use `.label` (8px bottom margin) and `gap-4` field grids.
 - Before finishing a change: run `npm run typecheck`, relevant QA suite(s), and `npm run build` for route/schema/UI changes. Do not claim work is verified without executing it.
 - Legacy `legacy` schema must not be dropped without owner approval.
+
+## Platform Completion Addendum (2026-12-17)
+
+**Branch:** `feature/platform-completion`. **Migrations added:** `038_bmv_submission_restore.sql`, `039_rate_limit_counters.sql`, `040_time_entry_breaks.sql`, `041_self_service_permissions.sql`. Full requirement matrix, QA counts, migration/backup/rollback plan and production verdict are in `VIP_MOTORS_COMPLETION_REPORT.md`.
+
+Implemented/verified in this pass:
+
+- **Access control (`AUD-004`, `AUD-005`):** `user_locations` assignment and `all_locations` explicit permission; every API/page/export/attachment/dashboard query uses server-side location scope. User management supports create/edit names/email/role, location assignment, activate/deactivate/reactivate, password reset links, MFA reset and session-version revocation with audit records. Last-active Master Admin and escalation safeguards enforced server-side.
+- **Attachments (`AUD-006`):** uploads inherit parent location; list/download require access to the parent record; delete requires uploader/`canSupervise`/admin + permission; payment proofs remain protected and are not directly deletable.
+- **Earnings and timekeeping:** per-title earnings are created only by a saved qualifying BMV submission; a second new submission for the same vehicle is rejected (409) so resubmits do not duplicate pay; edits reuse the same submission. Reverse/restore require admin + reason, write `title_earnings_audits` (`reversed`/`restored`) and flag submitted weeks without rewriting snapshots. Rate corrections preserve superseded rates for historical per-title earnings while recalculating live hourly pay and flagging submitted weeks. Break tracking adds `time_entries.break_started_at`, `break_start`/`break_end` clock actions and break deductions in weekly totals. Self-service permissions migration `041` restores baseline employee timesheet/earnings/expense/weekly-summary access.
+- **Exports:** weekly summary Excel + PDF; employee timesheet Excel + PDF; expense Excel + PDF; earnings/payment history Excel + PDF (`/api/earnings/export?format=xlsx|pdf`). Exports enforce the same permission and location scope as their pages.
+- **Security (`AUD-007`–`AUD-010`):** durable PostgreSQL rate limiter fails closed (503) on errors; reset/invite links use canonical `APP_URL`/Vercel URL and ignore spoofed forwarded host; recovery codes use `crypto.timingSafeEqual` with length-safe handling; CSRF middleware validates Origin/`Sec-Fetch-Site` for state-changing `/api/*` requests.
+- **UX:** shared `RefreshButton` calls `router.refresh()` while preserving route, query string, location cookie, filters and unsaved client state; wired to desktop header, sidebar and mobile More. Mobile bottom nav remains Dashboard, Vehicles, Customers, Time Clock, More with 44px targets.
+- **BMV library:** shared template/form create/edit/archive requires `bmv:manage` (admin/master); viewers keep read access.
+
+### Final automated verification
+
+`tsc --noEmit` passed; `npm run build` passed. 966 QA checks passed, 0 failed across 11 suites: security 94, date-audit 20, contacts/timeclock 50, BMV documents 116, BMV location/directory 75, title deadlines 80, location filter 85, bulk actions 118, RBAC/earnings 136, platform completion 101, earnings 91. Legacy pre-BMV-trigger `qa-earnings.mjs` was replaced with a current-model suite and archived at `scripts/legacy/qa-earnings-legacy.mjs.bak`.
+
+### Production readiness verdict: CONDITIONALLY READY
+
+Local QA production build, database migrations `038`–`041`, API/DB workflows, local private storage and HTML/mobile markup checks passed. Remaining conditions before production: run migrations on a staging/production-like Neon clone after a verified backup; set `APP_URL` and verify private `BLOB_READ_WRITE_TOKEN` storage in a nonproduction environment; perform an interactive browser/device visual sweep; obtain explicit deploy/merge authorization. Do not run production migrations or deploy without that authorization.

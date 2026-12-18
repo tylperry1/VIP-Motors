@@ -35,7 +35,7 @@ export async function POST(request: Request) {
     if (!isUuid(challengeId)) throw new ApiError(400, "This sign-in attempt has expired. Start again.");
     if (!code && !recoveryCode) throw new ApiError(400, "Enter your authenticator code.");
 
-    checkRateLimit(clientKey(request, `mfa:${challengeId}`), 10, 15 * 60 * 1000);
+    await checkRateLimit(clientKey(request, `mfa:${challengeId}`), 10, 15 * 60 * 1000);
 
     const rows = await query<ChallengeRow>(
       `SELECT c.id, c.user_id, c.used_at, c.expires_at, u.email, u.role, u.is_active,

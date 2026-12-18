@@ -44,3 +44,16 @@ Status values: **DONE**, **OPEN**, **BLOCKED / NEEDS DECISION**, **VERIFY**.
 | P3-01 | Add self-service profile editing for permitted fields (name/contact details) if the owner wants it, coordinated with P0-02. | P3 | Account settings | P0-02 | Users can update allowed profile fields with validation and audit; restricted fields remain admin-managed. | BLOCKED / NEEDS DECISION |
 | P3-02 | Visual cleanup and minor consistency refinements in labels, spacing, badges and empty states after browser sweep. | P3 | General UI | P2-03 | No functional regressions; UI change verified in browser; build/typecheck pass. | OPEN |
 | P3-03 | Keep `PLATFORM.md`, audit report and README aligned after each completed task; update status labels and test evidence. | P3 | Documentation | Completed tasks | Docs match verified state; no planned feature is marked verified without executed tests. | OPEN |
+
+---
+
+## Platform Completion Status (updated 2026-12-17)
+
+All P0–P2 implementation items in this roadmap are complete on branch `feature/platform-completion`, except external verification items:
+
+- **DONE:** `AUD-004` location assignments/isolation; `AUD-005` user lifecycle; `AUD-006` attachment authorization; `AUD-007` durable rate limiting; `AUD-008` canonical reset-link origin; `AUD-009` timing-safe recovery-code compare; `AUD-010` CSRF/origin checks; BMV shared library admin-only editing; break tracking; expense/receipt workflow and exports; Excel + PDF reporting; global refresh; mobile navigation; earnings BMV trigger/duplicate prevention/rate history; role permission safeguards.
+- **DONE (migrations):** `038` BMV restore audit action, `039` rate limit counters, `040` time entry breaks, `041` self-service permissions. See backup/rollback plan in `VIP_MOTORS_COMPLETION_REPORT.md`.
+- **PARTIALLY COMPLETE:** interactive browser/device visual sweep (API/HTML checks pass; no browser runner executed).
+- **BLOCKED / NEEDS CREDENTIALS OR APPROVAL:** production-like Neon migration + backup/restore drill; safe nonproduction Vercel Blob integration test (`BLOB_READ_WRITE_TOKEN`); deployment/merge to `main`.
+
+**Final QA:** 966 checks passed, 0 failed (11 suites), `tsc --noEmit` passed, production build passed. **Production readiness: CONDITIONALLY READY.** Do not deploy or run production migrations without explicit authorization.

@@ -12,6 +12,7 @@ export type QuickClockEntry = {
   clock_in: string;
   clock_out: string | null;
   break_minutes?: number;
+  break_started_at?: string | null;
   total_hours?: number | null;
   notes?: string | null;
   location_id?: string | null;
@@ -75,6 +76,7 @@ export function QuickClock({
     return Number.isNaN(parsed.getTime()) ? new Date() : parsed;
   });
   const [busy, setBusy] = useState(false);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
   const busyRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -116,7 +118,7 @@ export function QuickClock({
     if (data) setActive(data.activeEntry);
   }
 
-  async function clock(action: "in" | "out") {
+  async function clock(action: "in" | "out" | "break_start" | "break_end") {
     if (busy) return;
     if (action === "in" && !clockLocationId) {
       setError("Select a dealership location before clocking in.");
@@ -124,6 +126,7 @@ export function QuickClock({
     }
     busyRef.current = true;
     setBusy(true);
+    setBusyAction(action);
     setError(null);
     setNotice(null);
     try {
@@ -134,11 +137,13 @@ export function QuickClock({
               notes: notes.trim() || undefined,
               location_id: clockLocationId,
             }
-          : {
-              action,
-              break_minutes: Number(breakMinutes || 0),
-              notes: notes.trim() || undefined,
-            };
+          : action === "out"
+            ? {
+                action,
+                break_minutes: Number(breakMinutes || 0),
+                notes: notes.trim() || undefined,
+              }
+            : { action };
       const response = await fetch("/api/timesheet/clock", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -160,7 +165,7 @@ export function QuickClock({
         setNotice(
           `Clocked in at ${formatTime(entry.clock_in)} at ${entry.location_name ?? selectedLocation?.name ?? "selected location"}. Your shift is now running.`,
         );
-      } else {
+      } else if (action === "out") {
         setActive(null);
         const duration =
           entry.total_hours ??
@@ -173,10 +178,18 @@ export function QuickClock({
         setNotice(
           `Clocked out at ${formatTime(entry.clock_out)}. Shift recorded at ${entry.location_name ?? "selected location"}: ${formatHours(duration)} hours.`,
         );
+      } else if (action === "break_start") {
+        setActive(entry);
+        setNotice(`Break started at ${formatTime(entry.break_started_at ?? new Date().toISOString())}. End the break when you return to work.`);
+      } else {
+        setActive(entry);
+        setNotice(`Break ended. ${Number(entry.break_minutes ?? 0)} break minutes recorded for this shift.`);
       }
-      setNotes("");
-      setBreakMinutes("0");
-      setDetailsOpen(false);
+      if (action === "in" || action === "out") {
+        setNotes("");
+        setBreakMinutes("0");
+        setDetailsOpen(false);
+      }
       onChanged?.();
       router.refresh();
     } catch {
@@ -184,6 +197,7 @@ export function QuickClock({
     } finally {
       busyRef.current = false;
       setBusy(false);
+      setBusyAction(null);
     }
   }
 
@@ -210,7 +224,7 @@ export function QuickClock({
                 isWorking ? "text-emerald-700" : "text-slate-700"
               } ${isWidget ? "text-base" : "text-lg sm:text-xl"}`}
             >
-              {isWorking ? "Currently Working" : "Not Clocked In"}
+              {isWorking ? (active?.break_started_at ? "On Break" : "Currently Working") : "Not Clocked In"}
             </p>
           </div>
           <span
@@ -222,7 +236,7 @@ export function QuickClock({
               className={`h-2 w-2 rounded-full ${isWorking ? "animate-pulse bg-emerald-500" : "bg-slate-400"}`}
               aria-hidden="true"
             />
-            {isWorking ? "On the clock" : "Off the clock"}
+            {isWorking ? (active?.break_started_at ? "On break" : "On the clock") : "Off the clock"}
           </span>
         </div>
 
@@ -267,6 +281,11 @@ export function QuickClock({
             <p className="mt-2 text-xs font-medium text-slate-600">
               Location: <span className="text-slate-900">{active.location_name ?? "Unassigned"}</span>
             </p>
+            {active.break_started_at ? (
+              <p className="mt-1 text-xs font-semibold text-amber-700">
+                On break since {formatTime(active.break_started_at)} · {Number(active.break_minutes ?? 0)} break minutes already recorded
+              </p>
+            ) : null}
           </div>
         ) : (
           <p className="mt-3 text-sm text-slate-600">
@@ -302,18 +321,46 @@ export function QuickClock({
           </div>
         ) : null}
 
+        {isWorking ? (
+          <button
+            type="button"
+            onClick={() => void clock(active?.break_started_at ? "break_end" : "break_start")}
+            disabled={busy}
+            aria-busy={busy && (busyAction === "break_start" || busyAction === "break_end")}
+            className={`${isWidget ? "mt-2" : "mt-3"} flex min-h-[52px] w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-base font-extrabold uppercase tracking-wide text-white shadow-sm transition-colors focus:outline-none focus-visible:ring-4 disabled:cursor-not-allowed disabled:opacity-70 ${
+              active?.break_started_at
+                ? "bg-amber-600 hover:bg-amber-700 focus-visible:ring-amber-200"
+                : "bg-amber-500 hover:bg-amber-600 focus-visible:ring-amber-200"
+            }`}
+          >
+            {busyAction === "break_start"
+              ? "Starting break…"
+              : busyAction === "break_end"
+                ? "Ending break…"
+                : active?.break_started_at
+                  ? "END BREAK"
+                  : "START BREAK"}
+          </button>
+        ) : null}
+
         <button
           type="button"
           onClick={() => void clock(isWorking ? "out" : "in")}
           disabled={busy || !canClockIn}
-          aria-busy={busy}
-          className={`${isWidget ? "mt-3" : "mt-4"} flex min-h-[64px] w-full items-center justify-center gap-2 rounded-xl px-5 py-4 text-lg font-extrabold uppercase tracking-wide text-white shadow-md transition-colors focus:outline-none focus-visible:ring-4 disabled:cursor-not-allowed disabled:opacity-70 ${
+          aria-busy={busy && (busyAction === "in" || busyAction === "out")}
+          className={`${isWorking ? (isWidget ? "mt-2" : "mt-3") : isWidget ? "mt-3" : "mt-4"} flex min-h-[64px] w-full items-center justify-center gap-2 rounded-xl px-5 py-4 text-lg font-extrabold uppercase tracking-wide text-white shadow-md transition-colors focus:outline-none focus-visible:ring-4 disabled:cursor-not-allowed disabled:opacity-70 ${
             isWorking
               ? "bg-red-600 hover:bg-red-700 focus-visible:ring-red-200"
               : "bg-emerald-600 hover:bg-emerald-700 focus-visible:ring-emerald-200"
           }`}
         >
-          {busy ? (isWorking ? "Clocking out…" : "Clocking in…") : isWorking ? "CLOCK OUT" : "CLOCK IN"}
+          {busyAction === "in"
+            ? "Clocking in…"
+            : busyAction === "out"
+              ? "Clocking out…"
+              : isWorking
+                ? "CLOCK OUT"
+                : "CLOCK IN"}
         </button>
 
         {allowDetails ? (

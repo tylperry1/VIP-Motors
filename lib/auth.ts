@@ -118,7 +118,7 @@ export async function requireUser(): Promise<SessionUser> {
 
 export async function requireAdmin(): Promise<SessionUser> {
   const user = await requireUser();
-  if (isMasterAdminRole(user.role)) return user;
+  if (isAdminRole(user.role)) return user;
   const access = await loadAccessContext(user);
   if (!accessHas(access, "administration:manage") && !accessHas(access, "users:manage")) {
     throw new ApiError(403, "Administrator access is required.");
@@ -156,7 +156,7 @@ export async function requirePageUser(): Promise<SessionUser> {
 
 export async function requirePageAdmin(): Promise<SessionUser> {
   const user = await requirePageUser();
-  if (isMasterAdminRole(user.role)) return user;
+  if (isAdminRole(user.role)) return user;
   const access = await loadAccessContext(user);
   if (!accessHas(access, "administration:manage") && !accessHas(access, "users:manage")) redirect("/dashboard");
   return user;

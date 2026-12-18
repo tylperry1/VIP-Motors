@@ -138,3 +138,16 @@ Receipt upload and retrieval needs `BLOB_READ_WRITE_TOKEN`. Without the token th
 - Timesheets are kept per user. Managers and administrators can view and correct any user's entries. Corrections never change `original_clock_in` / `original_clock_out`, and every change is stored in `time_entry_audits` with previous and new values and a reason.
 - Active shifts are never closed automatically.
 - The dashboard uses simple counts and lists; there are no charts or heavy animations.
+
+## Platform completion (2026-12-17)
+
+The platform-completion work is documented in `VIP_MOTORS_COMPLETION_REPORT.md` and in the addenda in `PLATFORM.md`, `VIP_MOTORS_QA_SECURITY_AUDIT.md` and `VIP_MOTORS_COMPLETION_ROADMAP.md`. Key additions:
+
+- Per-user dealership assignments and server-side location isolation across pages, APIs, exports, attachments, dashboard and reports.
+- Complete employee administration: create/edit, role changes, location assignment, activate/deactivate/reactivate, password reset links, MFA reset, session revocation and audit trail.
+- Attachment authorization by parent record/location; private file downloads; payment-proof protections; audited deletions.
+- Per-title earnings trigger on saved BMV submissions; duplicate submission rejection; audited reverse/restore; fixed historical earnings across rate changes.
+- Durable rate limiting (`rate_limit_counters`), canonical reset-link origin (`APP_URL`), timing-safe recovery-code comparison, CSRF/origin validation on state-changing APIs.
+- Break tracking on the time clock, expense receipt security, Excel + PDF exports for timesheets, expenses, weekly summaries and earnings.
+- Shared global refresh control (desktop header, sidebar, mobile More) using Next.js router refresh without discarding page state.
+- Additive migrations `038`–`041`; QA evidence: 966 checks passed across 11 suites, passing `tsc --noEmit` and production build. Production migration, Vercel Blob and interactive browser checks remain conditional on credentials/authorization (see completion report).

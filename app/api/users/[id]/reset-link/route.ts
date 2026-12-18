@@ -5,17 +5,11 @@ import { clientIp, recordAuditEvent } from "@/lib/audit";
 import { query } from "@/lib/db";
 import { canManageRole, type UserRole } from "@/lib/roles";
 import { isUuid } from "@/lib/validation";
+import { appOrigin } from "@/lib/app-origin";
 
 type Params = { params: Promise<{ id: string }> };
 
 export const runtime = "nodejs";
-
-function originFor(request: Request): string {
-  const url = new URL(request.url);
-  const host = request.headers.get("x-forwarded-host") ?? url.host;
-  const proto = request.headers.get("x-forwarded-proto") ?? url.protocol.replace(":", "");
-  return `${proto}://${host}`;
-}
 
 export async function POST(request: Request, { params }: Params) {
   return apiHandler(async () => {
@@ -57,6 +51,6 @@ export async function POST(request: Request, { params }: Params) {
       details: { expiresAt: expiresAt.toISOString() },
     });
 
-    return Response.json({ url: `${originFor(request)}/reset-password?token=${token}`, expiresAt: expiresAt.toISOString() });
+    return Response.json({ url: `${appOrigin(request)}/reset-password?token=${token}`, expiresAt: expiresAt.toISOString() });
   });
 }

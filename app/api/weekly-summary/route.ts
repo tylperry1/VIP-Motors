@@ -30,17 +30,14 @@ export async function GET(request: Request) {
       throw new ApiError(400, "Invalid BMV location filter.");
     }
     const bmvLocationId = requestedBmvLocationId || null;
-    // A user's own weekly summary is always their complete personal summary.
-    // Location filters only narrow other employees' records the user reviews.
-    const effectiveScope = userId === user.id ? ({ mode: "all" } as const) : scope;
-    const filteredView = userId !== user.id && (!isAllLocationScope(effectiveScope) || Boolean(bmvLocationId));
+    const filteredView = !isAllLocationScope(scope) || Boolean(bmvLocationId);
     const [data, rawLatestRevision] = await Promise.all([
-      buildWeeklyReport({ userId, weekStart, locationScope: effectiveScope, bmvLocationId }),
+      buildWeeklyReport({ userId, weekStart, locationScope: scope, bmvLocationId }),
       getLatestRevision(userId, weekStart),
     ]);
     let latestRevision = rawLatestRevision;
-    if (latestRevision && !isAllLocationScope(effectiveScope)) {
-      latestRevision = filterWeeklyRevisionForLocation(latestRevision, effectiveScope);
+    if (latestRevision && !isAllLocationScope(scope)) {
+      latestRevision = filterWeeklyRevisionForLocation(latestRevision, scope);
     }
     if (latestRevision && bmvLocationId) {
       latestRevision = filterWeeklyRevisionForBmvLocation(latestRevision, bmvLocationId);

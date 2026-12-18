@@ -84,7 +84,7 @@ export default async function EarningsSettingsPage({ searchParams }: { searchPar
                 <h2 className="text-base font-semibold text-slate-900">Current Compensation · {selected.name}</h2>
                 <p className="mt-0.5 text-xs text-slate-500">
                   {currentToday
-                    ? `Rate effective on ${formatDate(today)}: ${formatMoney(currentToday.hourly_wage)}/hr and ${formatMoney(currentToday.pay_per_title)} per completed title.`
+                    ? `Rate effective on ${formatDate(today)}: ${formatMoney(currentToday.hourly_wage)}/hr and ${formatMoney(currentToday.pay_per_title)} per BMV submission.`
                     : "No compensation rate is effective on today's date."}
                 </p>
               </div>
@@ -104,7 +104,7 @@ export default async function EarningsSettingsPage({ searchParams }: { searchPar
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div>
                         <p className="text-lg font-extrabold text-slate-900">{formatMoney(rate.hourly_wage)}/hr</p>
-                        <p className="text-sm font-semibold text-slate-700">{formatMoney(rate.pay_per_title)} per completed title</p>
+                        <p className="text-sm font-semibold text-slate-700">{formatMoney(rate.pay_per_title)} per BMV submission</p>
                       </div>
                       <div className="flex flex-wrap gap-1.5">
                         <Badge tone={rate.active ? "green" : "slate"}>{rate.active ? "Active" : "Inactive"}</Badge>
@@ -152,10 +152,10 @@ export default async function EarningsSettingsPage({ searchParams }: { searchPar
             <h2 className="text-sm font-semibold text-slate-900">Corrections &amp; historical protection</h2>
             <ul className="mt-2 list-disc space-y-1.5 pl-5">
               <li>Every rate change closes the previous effective period and inserts a new record. Old rates stay in the database permanently.</li>
-              <li>Weekly earnings always use the hourly or per-title rate effective on each work or completion date.</li>
+              <li>Weekly earnings always use the hourly or per-title rate effective on each work or BMV submission date.</li>
               <li>Submitted weekly reports keep their stored snapshot and rates. A rate correction flags affected submitted reports for review instead of silently changing them.</li>
               <li>Unsubmitted weekly summaries recalculate automatically after a rate correction.</li>
-              <li>Title completion exclusions and restores are handled by managers and administrators in the Earnings section of the Weekly Summary.</li>
+              <li>Per-title earning exclusions and restores are handled by authorized administrators in the Earnings section of the Weekly Summary.</li>
             </ul>
           </section>
         </>

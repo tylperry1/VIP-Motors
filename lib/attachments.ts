@@ -19,6 +19,7 @@ import {
   type AttachmentEntityType,
 } from "./document-paths";
 import { isUuid } from "./validation";
+import { accessHas, type AccessContext } from "./access";
 
 export type Attachment = {
   id: string;
@@ -144,6 +145,71 @@ export async function getAttachment(id: string): Promise<Attachment | null> {
   if (!isUuid(id)) return null;
   const rows = await query<Attachment>("SELECT * FROM attachments WHERE id = $1 AND deleted_at IS NULL LIMIT 1", [id]);
   return rows[0] ?? null;
+}
+
+/**
+ * Parent-record location for an attachment. Files inherit the dealership
+ * location of the record they belong to, so a user cannot download or change
+ * a file for a record outside their assigned dealership locations.
+ */
+const ATTACHMENT_PARENT_SQL: Record<string, string> = {
+  vehicle:
+    "SELECT dealership_location_id AS location_id FROM vehicles WHERE id = $1 AND deleted_at IS NULL LIMIT 1",
+  title_record:
+    "SELECT v.dealership_location_id AS location_id FROM title_records t JOIN vehicles v ON v.id = t.vehicle_id WHERE t.id = $1 AND t.deleted_at IS NULL AND v.deleted_at IS NULL LIMIT 1",
+  title_transaction:
+    "SELECT COALESCE(t.dealership_location_id, v.dealership_location_id) AS location_id FROM title_transactions t LEFT JOIN vehicles v ON v.id = t.vehicle_id WHERE t.id = $1 AND t.deleted_at IS NULL LIMIT 1",
+  customer_transfer:
+    "SELECT COALESCE(ct.dealership_location_id, v.dealership_location_id) AS location_id FROM customer_transfers ct LEFT JOIN vehicles v ON v.id = ct.vehicle_id WHERE ct.id = $1 AND ct.deleted_at IS NULL LIMIT 1",
+  expense:
+    "SELECT COALESCE(e.dealership_location_id, v.dealership_location_id, c.dealership_location_id) AS location_id FROM expenses e LEFT JOIN vehicles v ON v.id = e.vehicle_id LEFT JOIN customers c ON c.id = e.customer_id WHERE e.id = $1 AND e.deleted_at IS NULL LIMIT 1",
+  customer:
+    "SELECT dealership_location_id AS location_id FROM customers WHERE id = $1 LIMIT 1",
+  dealer: "SELECT dealership_location_id AS location_id FROM dealers WHERE id = $1 LIMIT 1",
+};
+
+export async function attachmentParentLocation(
+  entityType: AttachmentEntityType,
+  entityId: string,
+): Promise<{ exists: boolean; locationId: string | null }> {
+  if (entityType === "payment") return { exists: true, locationId: null };
+  const sql = ATTACHMENT_PARENT_SQL[entityType];
+  if (!sql) throw new ApiError(400, "Invalid attachment owner.");
+  if (!isUuid(entityId)) return { exists: false, locationId: null };
+  const rows = await query<{ location_id: string | null }>(sql, [entityId]);
+  if (!rows[0]) return { exists: false, locationId: null };
+  return { exists: true, locationId: rows[0].location_id ?? null };
+}
+
+/** Throws unless the attachment's parent record is inside the actor's assigned locations. */
+export async function assertAttachmentParentAccess(
+  entityType: AttachmentEntityType,
+  entityId: string,
+  access: AccessContext,
+): Promise<{ locationId: string | null }> {
+  if (entityType === "bmv_requirement" || entityType === "bmv_library_form") {
+    throw new ApiError(400, "BMV documents are managed from the BMV Document Center.");
+  }
+  if (entityType === "payment") return { locationId: null };
+  const parent = await attachmentParentLocation(entityType, entityId);
+  if (!parent.exists) throw new ApiError(404, "The selected record was not found.");
+  if (access.allLocations || accessHas(access, "administration:manage")) return { locationId: parent.locationId };
+  // Unassigned records are visible only to users with all-locations access.
+  if (!parent.locationId || !access.locationIds.includes(parent.locationId)) {
+    throw new ApiError(403, "You do not have access to this record.");
+  }
+  return { locationId: parent.locationId };
+}
+
+/** Uploader, managers and administrators may delete an attachment. */
+export function canDeleteAttachment(
+  attachment: { uploaded_by: string | null },
+  actor: { id: string; role: string },
+  access?: AccessContext,
+): boolean {
+  if (attachment.uploaded_by && attachment.uploaded_by === actor.id) return true;
+  if (canSupervise(actor.role)) return true;
+  return Boolean(access && (access.master || accessHas(access, "administration:manage")));
 }
 
 const EXTENSION_MIME: Record<string, string> = {

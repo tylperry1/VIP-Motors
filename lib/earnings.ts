@@ -13,8 +13,8 @@ import { addDays, currentWeekStart, mondayOf, weekEndFor } from "./weeks";
 /*
  * Employee earnings and pay tracking.
  * Rates are effective-dated and append-only. Weekly earnings are calculated
- * from counted time entries and unique qualifying title completions using the
- * rate that applied on each work/completion date. Payments are permanent rows
+ * from counted time entries and unique qualifying BMV submissions using the
+ * rate that applied on each work/submission date. Payments are permanent rows
  * with one allocation per payment (payment_allocations.payment_id is UNIQUE).
  */
 
@@ -157,6 +157,7 @@ export type WeeklyEarningsExcludedTitle = {
   vin: string;
   vehicle_label: string;
   submission_date: string;
+  submitted_by_name: string | null;
   completed_at: string;
   completion_date: string;
   source: string;
@@ -957,6 +958,7 @@ async function loadExcludedTitles(
     vin: string;
     vehicle_label: string;
     submission_date: string;
+    submitted_by_name: string | null;
     source: string;
     excluded_at: unknown;
     excluded_by_name: string | null;
@@ -964,11 +966,14 @@ async function loadExcludedTitles(
   }>(
     `SELECT e.id, s.id AS submission_id, s.vehicle_id, COALESCE(s.vin, v.vin) AS vin,
             COALESCE(s.vehicle_label, concat_ws(' ', v.year, v.make, v.model)) AS vehicle_label,
-            e.submission_date::text AS submission_date, s.source, e.reversed_at AS excluded_at,
+            e.submission_date::text AS submission_date,
+            COALESCE(s.submitted_by_name, su.name) AS submitted_by_name,
+            s.source, e.reversed_at AS excluded_at,
             ru.name AS excluded_by_name, e.reversal_reason AS exclusion_reason
        FROM employee_title_earnings e
        JOIN title_bmv_submissions s ON s.id = e.submission_id
        JOIN vehicles v ON v.id = e.vehicle_id AND v.deleted_at IS NULL
+       LEFT JOIN users su ON su.id = s.submitted_by
        LEFT JOIN users ru ON ru.id = e.reversed_by
       WHERE e.user_id = $1
         AND e.status = 'reversed'
@@ -984,6 +989,7 @@ async function loadExcludedTitles(
     vin: row.vin,
     vehicle_label: row.vehicle_label,
     submission_date: row.submission_date,
+    submitted_by_name: row.submitted_by_name ?? null,
     completed_at: row.submission_date,
     completion_date: row.submission_date,
     source: row.source,
@@ -1802,7 +1808,10 @@ export async function computeWeeklyEarnings(params: {
     });
   }
   const [rates, payments] = await Promise.all([
-    loadApplicableRates(params.userId),
+    // Include superseded originals so historical per-title earnings keep
+    // matching the rate that produced them; corrected rates still win hourly
+    // lookup because they share the effective date and are newer.
+    listCompensationRates({ userId: params.userId, includeSuperseded: true }),
     listPayments({ userId: params.userId, weekStart }),
   ]);
   const [entries, titles, excludedTitles] = await Promise.all([
@@ -1878,7 +1887,7 @@ async function loadUserBundle(
   const startDate = mondayOf(startWeek);
   const endDate = weekEndFor(mondayOf(endWeek));
   const [rates, payments] = await Promise.all([
-    loadApplicableRates(userId),
+    listCompensationRates({ userId, includeSuperseded: true }),
     listPayments({ userId, weekFrom: startDate, weekTo: endDate, limit: 2000 }),
   ]);
   const [entries, titles] = await Promise.all([
@@ -2517,6 +2526,102 @@ export async function reverseSubmissionEarnings(
 
   await recordAuditEvent({
     event_type: "earnings.bmv_submission_reversed",
+    actorId: actor.id,
+    actorEmail: actor.email,
+    targetUserId: result.row.earnings_user ?? result.row.submitted_by,
+    details: {
+      submissionId,
+      vehicleId: result.row.vehicle_id,
+      submissionDate: result.row.submission_date,
+      reason,
+      flaggedReports: result.flagged,
+    },
+  });
+  return { flaggedReports: result.flagged };
+}
+
+/** Restores a reversed BMV submission and its earnings record. Authorized review only. */
+export async function restoreSubmissionEarnings(
+  actor: EarningsActor,
+  submissionId: string,
+  input: Record<string, unknown>,
+): Promise<{ flaggedReports: number }> {
+  if (!isAdminRole(actor.role)) {
+    throw new ApiError(403, "Only administrators can restore a BMV submission.");
+  }
+  if (!isUuid(submissionId)) throw new ApiError(404, "BMV submission not found.");
+  const errors: Record<string, string> = {};
+  const reason = validateRequiredNote(input.reason, "reason", errors);
+  if (Object.keys(errors).length > 0) throw new ApiError(400, "Enter a reason to restore this submission.", errors);
+
+  const result = await withTransaction(async (client) => {
+    const rows = await client.query<{
+      id: string;
+      vehicle_id: string;
+      submission_date: string;
+      submitted_by: string | null;
+      status: string;
+      earnings_id: string | null;
+      earnings_user: string | null;
+      earnings_amount: number | string | null;
+    }>(
+      `SELECT s.id, s.vehicle_id, s.submission_date::text AS submission_date, s.submitted_by, s.status,
+              e.id AS earnings_id, e.user_id AS earnings_user, e.amount AS earnings_amount
+         FROM title_bmv_submissions s
+         LEFT JOIN employee_title_earnings e ON e.submission_id = s.id
+        WHERE s.id = $1
+        FOR UPDATE OF s`,
+      [submissionId],
+    );
+    const row = rows.rows[0];
+    if (!row) throw new ApiError(404, "BMV submission not found.");
+    if (row.status !== "reversed") throw new ApiError(409, "This BMV submission is not reversed.");
+    await client.query(
+      `UPDATE title_bmv_submissions
+          SET status = 'qualifying', reversed_at = NULL, reversed_by = NULL, reversal_reason = NULL,
+              updated_by = $2, updated_by_name = $3
+        WHERE id = $1`,
+      [submissionId, actor.id, actor.name],
+    );
+    if (row.earnings_id) {
+      await client.query(
+        `UPDATE employee_title_earnings
+            SET status = 'active', reversed_at = NULL, reversed_by = NULL, reversal_reason = NULL
+          WHERE id = $1`,
+        [row.earnings_id],
+      );
+      await client.query(
+        `INSERT INTO title_earnings_audits
+           (submission_id, earnings_id, action, reason, changed_by, changed_by_name, previous_values, new_values)
+         VALUES ($1,$2,'restored',$3,$4,$5,$6::jsonb,$7::jsonb)`,
+        [
+          submissionId,
+          row.earnings_id,
+          reason,
+          actor.id,
+          actor.name,
+          JSON.stringify({ status: "reversed", user_id: row.earnings_user, amount: round2(Number(row.earnings_amount) || 0) }),
+          JSON.stringify({ status: "active" }),
+        ],
+      );
+    }
+    let flagged = 0;
+    if (row.earnings_user) {
+      const weekStart = mondayOf(row.submission_date);
+      flagged = await flagSubmittedWeeks(client, {
+        userId: row.earnings_user,
+        rangeStart: weekStart,
+        rangeEnd: weekEndFor(weekStart),
+        submissionId,
+        reason: `BMV submission on ${row.submission_date} was restored after the weekly report was submitted: ${reason}`,
+        actor,
+      });
+    }
+    return { row, flagged };
+  });
+
+  await recordAuditEvent({
+    event_type: "earnings.bmv_submission_restored",
     actorId: actor.id,
     actorEmail: actor.email,
     targetUserId: result.row.earnings_user ?? result.row.submitted_by,

@@ -457,6 +457,11 @@ async function main() {
   );
 
   // 5 & 6. Weekly summary by location and hourly earnings by location.
+  // Hourly earnings count approved time entries only.
+  for (const entryId of cleanup.timeEntryIds) {
+    if (!entryId) continue;
+    await request(admin, "PATCH", `/api/timesheet/entries/${entryId}`, { action: "approve" });
+  }
   const weekly = await request(staff, "GET", `/api/weekly-summary?week=${monday}&userId=${staffUser.id}`);
   const report = weekly.data?.report;
   const breakdown = report?.timesheet?.by_location ?? [];

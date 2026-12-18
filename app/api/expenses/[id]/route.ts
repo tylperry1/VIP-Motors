@@ -9,9 +9,11 @@ type Params = { params: Promise<{ id: string }> };
 
 export async function GET(_request: Request, { params }: Params) {
   return apiHandler(async () => {
-    await requireAccess("expenses:view");
+    const { user } = await requireAccess("expenses:view");
     await requireUser();
     const { id } = await params;
+    const { assertRecordLocation } = await import("@/lib/record-scope");
+    await assertRecordLocation(id, "expense", user);
     const expense = await getExpense(id);
     if (!expense) throw new ApiError(404, "Expense not found.");
     return Response.json({ expense });

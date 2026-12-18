@@ -1,9 +1,7 @@
 import { ApiError, apiHandler } from "@/lib/api";
-import { listAttachments, createAttachment } from "@/lib/attachments";
-import { getAccess, requireUser } from "@/lib/auth";
+import { assertAttachmentParentAccess, listAttachments, createAttachment } from "@/lib/attachments";
 import { query } from "@/lib/db";
 import { isAttachmentEntityType } from "@/lib/document-paths";
-import { canSupervise } from "@/lib/roles";
 import { isUuid } from "@/lib/validation";
 import { requireAccess } from "@/lib/access";
 
@@ -12,8 +10,7 @@ export const runtime = "nodejs";
 
 export async function GET(request: Request) {
   return apiHandler(async () => {
-    await requireAccess("documents:view");
-    const user = await requireUser();
+    const { user, access } = await requireAccess("documents:view");
     const url = new URL(request.url);
     const entityType = url.searchParams.get("entityType");
     const entityId = url.searchParams.get("entityId") ?? "";
@@ -25,10 +22,11 @@ export async function GET(request: Request) {
         [entityId],
       );
       if (!rows[0]) throw new ApiError(404, "Payment record not found.");
-      const { access } = await getAccess();
       if (rows[0].user_id !== user.id && !access.master && !access.permissions.has("payments:view_all") && !access.permissions.has("payments:manage")) {
         throw new ApiError(403, "You cannot view this payment proof.");
       }
+    } else {
+      await assertAttachmentParentAccess(entityType, entityId, access);
     }
     const attachments = await listAttachments(entityType, entityId);
     return Response.json({ attachments });
@@ -37,8 +35,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   return apiHandler(async () => {
-    await requireAccess("documents:create");
-    const user = await requireUser();
+    const { user, access } = await requireAccess("documents:create");
     let form: FormData;
     try {
       form = await request.formData();
@@ -47,8 +44,12 @@ export async function POST(request: Request) {
     }
 
     const entityType = form.get("entityType");
+    const entityId = form.get("entityId");
     if (entityType === "payment") {
       await requireAccess("payments:create", "Only authorized staff can upload payment proof.");
+    } else if (isAttachmentEntityType(entityType)) {
+      if (typeof entityId !== "string") throw new ApiError(400, "Select a record before uploading.");
+      await assertAttachmentParentAccess(entityType, entityId, access);
     }
 
     const file = form.get("file");
@@ -60,7 +61,7 @@ export async function POST(request: Request) {
     const data = Buffer.from(arrayBuffer);
     const attachment = await createAttachment({
       entityType,
-      entityId: form.get("entityId"),
+      entityId,
       category: form.get("category"),
       filename: file.name,
       mimeType: file.type,

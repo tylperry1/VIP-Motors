@@ -66,8 +66,8 @@ export function EarningsPanel({
             Monday–Sunday · {formatLongDate(earnings.week_start)} – {formatLongDate(earnings.week_end)}
           </p>
           <p className="mt-1 text-xs text-slate-500">
-            Counted completed shifts and unique qualifying completed titles, using the compensation rate effective on
-            each work or completion date.
+            Counted completed shifts and unique qualifying BMV submissions, using the compensation rate effective on
+            each work or submission date.
           </p>
         </div>
         {paymentContext?.canManagePayments ? (
@@ -101,13 +101,13 @@ export function EarningsPanel({
           hint={hasMultipleRates ? "Weighted average; see rates used" : "Rate effective for this week's work"}
         />
         <StatCard label="Hourly earnings" value={formatMoney(earnings.hourly_earnings)} hint="Approved hours × hourly wage" />
-        <StatCard label="Completed titles" value={String(earnings.completed_titles)} hint="Unique qualifying vehicles" />
+        <StatCard label="BMV submissions" value={String(earnings.completed_titles)} hint="Unique qualifying submissions" />
         <StatCard
           label="Pay per title"
           value={hasMultipleRates ? "Multiple rates" : `${formatMoney(earnings.pay_per_title)}/title`}
-          hint={hasMultipleRates ? "Weighted average; see rates used" : "Rate effective for completions"}
+          hint={hasMultipleRates ? "Weighted average; see rates used" : "Rate effective for submissions"}
         />
-        <StatCard label="Title processing earnings" value={formatMoney(earnings.title_earnings)} hint="Completed titles × per-title rate" />
+        <StatCard label="Title processing earnings" value={formatMoney(earnings.title_earnings)} hint="BMV submissions × per-title rate" />
         <StatCard label="Total expected earnings" value={formatMoney(earnings.total_expected)} hint="Hourly + title earnings" />
         <StatCard label="Payments received" value={formatMoney(earnings.payments_received)} hint={`${activePayments.length} active payment${activePayments.length === 1 ? "" : "s"}`} />
         <StatCard
@@ -260,9 +260,10 @@ export function EarningsPanel({
       <div className="mt-5 rounded-xl border border-slate-200 bg-white p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h3 className="text-sm font-semibold text-slate-900">Qualifying Completed Titles</h3>
+            <h3 className="text-sm font-semibold text-slate-900">Qualifying BMV Submissions</h3>
             <p className="mt-0.5 text-xs text-slate-500">
-              Each qualifying vehicle counts once. Completion credits the employee who marked the title complete.
+              Each qualifying submission counts once. The submitting employee receives the per-title pay on the
+              submission date.
             </p>
           </div>
           <span className="text-xs font-semibold text-slate-500">
@@ -271,7 +272,7 @@ export function EarningsPanel({
         </div>
         {earnings.titles.length === 0 ? (
           <p className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-500">
-            No qualifying completed titles are attributed to this employee for these dates.
+            No qualifying BMV submissions are attributed to this employee for these dates.
           </p>
         ) : (
           <div className="mt-3 space-y-2">
@@ -282,18 +283,19 @@ export function EarningsPanel({
                     <p className="text-sm font-semibold text-slate-900">{title.vehicle_label || "Vehicle"}</p>
                     <p className="mt-0.5 break-all font-mono text-xs text-slate-600">{title.vin}</p>
                     <p className="mt-1 text-xs text-slate-500">
-                      Completed {formatDateTime(title.completed_at)} ({title.completion_date})
+                      Submitted {formatDateTime(title.submission_date)} ({title.submission_date})
+                      {title.submitted_by_name ? ` by ${title.submitted_by_name}` : ""}
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     <div className="text-right">
                       <p className="text-sm font-bold text-slate-900">{formatMoney(title.earnings)}</p>
                       <p className="text-[11px] text-slate-500">
-                        {title.pay_per_title === null ? "No rate configured" : `${formatMoney(title.pay_per_title)} per title`}
+                        {title.pay_per_title === null ? "No rate configured" : `${formatMoney(title.pay_per_title)} per submission`}
                       </p>
                     </div>
                     {paymentContext?.canCorrectTitles ? (
-                      <TitleCompletionActions completionId={title.id} action="exclude" label="Exclude" />
+                      <TitleCompletionActions submissionId={title.submission_id} action="exclude" label="Exclude" />
                     ) : null}
                   </div>
                 </div>
@@ -304,7 +306,7 @@ export function EarningsPanel({
 
         {earnings.excluded_titles.length > 0 ? (
           <div className="mt-4 border-t border-slate-100 pt-3">
-            <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Excluded title completions</h4>
+            <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Excluded BMV submissions</h4>
             <div className="mt-2 space-y-2">
               {earnings.excluded_titles.map((title) => (
                 <article key={title.id} className="rounded-lg border border-slate-200 bg-slate-50 p-3">
@@ -313,13 +315,14 @@ export function EarningsPanel({
                       <p className="text-sm font-semibold text-slate-800">{title.vehicle_label || "Vehicle"}</p>
                       <p className="mt-0.5 break-all font-mono text-xs text-slate-600">{title.vin}</p>
                       <p className="mt-1 text-xs text-slate-600">
-                        Completed {formatDateTime(title.completed_at)} · Excluded{" "}
+                        Submitted {formatDateTime(title.submission_date)} ({title.submission_date})
+                        {title.submitted_by_name ? ` by ${title.submitted_by_name}` : ""} · Excluded{" "}
                         {title.excluded_by_name ? `by ${title.excluded_by_name}` : ""}
                       </p>
                       <p className="mt-1 break-words text-xs text-red-700">Reason: {title.exclusion_reason || "—"}</p>
                     </div>
                     {paymentContext?.canCorrectTitles ? (
-                      <TitleCompletionActions completionId={title.id} action="restore" label="Restore" />
+                      <TitleCompletionActions submissionId={title.submission_id} action="restore" label="Restore" />
                     ) : null}
                   </div>
                 </article>

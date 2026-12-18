@@ -57,7 +57,10 @@ export class PdfDoc {
   readonly margin = MARGIN;
   private pageNumber = 0;
 
-  constructor(private readonly headerTitle = "WEEKLY WORK SUMMARY") {
+  constructor(
+    private readonly headerTitle = "WEEKLY WORK SUMMARY",
+    private readonly footerLabel = "weekly report",
+  ) {
     this.newPage(false);
   }
 
@@ -184,7 +187,7 @@ export class PdfDoc {
       page.push(
         `${LINE[0]} ${LINE[1]} ${LINE[2]} RG 0.5 w ${MARGIN} ${(PAGE_HEIGHT - 736).toFixed(2)} m ${PAGE_WIDTH - MARGIN} ${(PAGE_HEIGHT - 736).toFixed(2)} l S`,
       );
-      const footer = `VIP Motors - Confidential weekly report - Page ${index + 1} of ${total}`;
+      const footer = `VIP Motors - Confidential ${this.footerLabel} - Page ${index + 1} of ${total}`;
       page.push(
         `BT /F1 7.5 Tf ${MUTED[0]} ${MUTED[1]} ${MUTED[2]} rg 1 0 0 1 ${MARGIN} ${(PAGE_HEIGHT - 750).toFixed(2)} Tm (${pdfText(footer)}) Tj ET`,
       );

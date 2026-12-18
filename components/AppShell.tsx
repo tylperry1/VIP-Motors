@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { GlobalLocationProvider, GlobalLocationSelector } from "./GlobalLocation";
 import { InstallApp } from "./InstallApp";
+import { RefreshButton } from "./RefreshButton";
 import { Logo } from "./Logo";
 import {
   CalendarIcon,
@@ -228,6 +229,9 @@ export function AppShell({
         </Link>
       </div>
       <GlobalLocationSelector variant="nav" />
+      <div className="px-3 pt-2">
+        <RefreshButton variant="nav" />
+      </div>
 
       <nav className="flex-1 overflow-y-auto px-3 py-4">
         <p className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-widest text-slate-400/70">Main</p>
@@ -339,6 +343,10 @@ export function AppShell({
             </div>
             <div className="min-w-0 lg:hidden">
               <GlobalLocationSelector variant="header" />
+            </div>
+
+            <div className="ml-auto flex shrink-0 items-center gap-2">
+              <RefreshButton />
             </div>
 
             <div className="relative shrink-0">

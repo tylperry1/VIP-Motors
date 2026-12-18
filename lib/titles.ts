@@ -699,6 +699,21 @@ export async function createTitleTransaction(
     // Only a successfully saved BMV submission creates the single qualifying
     // earnings record. Other title activities never trigger per-title earnings.
     if (values.transaction_type === "bmv_submission") {
+      if (!editingSubmissionId) {
+        // One BMV submission per vehicle prevents duplicate per-title earnings
+        // when the form is resubmitted. Corrections go through the existing
+        // submission (edit) or the audited reverse/restore workflow.
+        const existingSubmission = await client.query<{ id: string }>(
+          "SELECT id FROM title_bmv_submissions WHERE vehicle_id = $1 ORDER BY created_at ASC LIMIT 1",
+          [vehicleId],
+        );
+        if (existingSubmission.rows[0]) {
+          throw new ApiError(
+            409,
+            "A BMV submission already exists for this vehicle. Edit the existing submission instead of resubmitting it.",
+          );
+        }
+      }
       if (editingSubmissionId) {
         await updateBmvSubmission(client, {
           submissionId: editingSubmissionId,

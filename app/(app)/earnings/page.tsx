@@ -71,6 +71,11 @@ export default async function EarningsPage({ searchParams }: { searchParams: Sea
     : null;
   const periodLabel = selectedEmployee ? selectedEmployee.name : supervise ? "All Employees" : user.name;
   const filterResetHref = "/earnings";
+  const exportParams = new URLSearchParams();
+  exportParams.set("from", dashboard.scope.from);
+  exportParams.set("to", dashboard.scope.to);
+  if (dashboard.scope.userId) exportParams.set("userId", dashboard.scope.userId);
+  const exportBase = `/api/earnings/export?${exportParams.toString()}`;
   const filterHrefForWeek = (weekStart: string, userId: string) =>
     `/weekly-summary?week=${weekStart}&userId=${userId}`;
 
@@ -86,8 +91,16 @@ export default async function EarningsPage({ searchParams }: { searchParams: Sea
               and outstanding balances. Monday–Sunday work weeks.
             </p>
           </div>
-          {supervise && canRecordPayments ? (
-            <div className="w-full sm:w-auto">
+          <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
+            <div className="grid grid-cols-2 gap-2">
+              <a href={`${exportBase}&format=xlsx`} className="btn-secondary min-h-[44px] justify-center">
+                Export Excel
+              </a>
+              <a href={`${exportBase}&format=pdf`} className="btn-secondary min-h-[44px] justify-center">
+                Export PDF
+              </a>
+            </div>
+            {supervise && canRecordPayments ? (
               <RecordPaymentButton
                 employees={dashboard.scope.users}
                 defaultUserId={dashboard.scope.userId ?? undefined}
@@ -95,8 +108,8 @@ export default async function EarningsPage({ searchParams }: { searchParams: Sea
                 today={today}
                 className="min-h-[52px] w-full text-base sm:w-auto"
               />
-            </div>
-          ) : null}
+            ) : null}
+          </div>
         </div>
         <EarningsSubnav canAdmin={canOpenRateSettings || supervise} />
       </div>
@@ -234,12 +247,12 @@ export default async function EarningsPage({ searchParams }: { searchParams: Sea
         <div>
           <h2 className="text-base font-semibold text-slate-900">Weekly Breakdown</h2>
           <p className="mt-0.5 text-xs text-slate-500">
-            Weeks with recorded hours, completed titles, expected earnings or payments in the selected date range.
+            Weeks with recorded hours, BMV submissions, expected earnings or payments in the selected date range.
           </p>
         </div>
         {dashboard.weekly.length === 0 ? (
           <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-4 text-center text-sm text-slate-500">
-            No weekly earnings, hours, completed titles or payments are recorded for this date range.
+            No weekly earnings, hours, BMV submissions or payments are recorded for this date range.
           </div>
         ) : (
           <div className="mt-4 space-y-3">

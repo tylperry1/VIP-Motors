@@ -1,6 +1,6 @@
 import { ApiError, apiHandler, readJson } from "@/lib/api";
 import { requireAccess } from "@/lib/access";
-import { correctSubmissionAttribution, listSubmissionEarnings, reverseSubmissionEarnings, reconcileHistoricalSubmissions } from "@/lib/earnings";
+import { correctSubmissionAttribution, listSubmissionEarnings, restoreSubmissionEarnings, reverseSubmissionEarnings, reconcileHistoricalSubmissions } from "@/lib/earnings";
 import { isUuid, text } from "@/lib/validation";
 
 export const dynamic = "force-dynamic";
@@ -24,6 +24,7 @@ export async function GET(request: Request) {
 /**
  * POST body:
  *  - { action: "reverse", submissionId, reason }  -> reverse a submission's earnings (authorized review)
+ *  - { action: "restore", submissionId, reason }  -> restore a reversed submission's earnings (authorized review)
  *  - { action: "reattribute", submissionId, user_id, reason } -> correct attribution with audit
  *  - { action: "reconcile", apply?: boolean, reason?, from?, to? } -> historical reconciliation
  */
@@ -35,6 +36,12 @@ export async function POST(request: Request) {
       const { user } = await requireAccess("earnings:manage", "Only administrators can reverse a BMV submission.");
       const submissionId = text(body.submissionId ?? body.submission_id);
       const result = await reverseSubmissionEarnings(user, submissionId, body);
+      return Response.json({ ok: true, ...result });
+    }
+    if (action === "restore") {
+      const { user } = await requireAccess("earnings:manage", "Only administrators can restore a BMV submission.");
+      const submissionId = text(body.submissionId ?? body.submission_id);
+      const result = await restoreSubmissionEarnings(user, submissionId, body);
       return Response.json({ ok: true, ...result });
     }
     if (action === "reattribute") {

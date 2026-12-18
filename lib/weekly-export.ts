@@ -142,7 +142,7 @@ export function buildWeeklyReportPdf(data: WeeklyReportData, submission: ExportS
     );
     doc.top += 4;
     doc.top = doc.wrapText(
-      `Total hours: ${earnings.total_hours.toFixed(2)}   ·   Completed titles: ${earnings.completed_titles}   ·   Hourly wage: ${
+      `Total hours: ${earnings.total_hours.toFixed(2)}   ·   BMV submissions: ${earnings.completed_titles}   ·   Hourly wage: ${
         earnings.has_multiple_rates ? "Multiple rates" : formatMoney(earnings.hourly_wage)
       }   ·   Pay per title: ${
         earnings.has_multiple_rates ? "Multiple rates" : formatMoney(earnings.pay_per_title)
@@ -475,7 +475,7 @@ export async function buildWeeklyReportExcel(
     summary.addRow({ field: "Total Hours", value: data.earnings.total_hours });
     summary.addRow({ field: "Hourly Wage", value: data.earnings.has_multiple_rates ? "Multiple rates" : data.earnings.hourly_wage });
     summary.addRow({ field: "Hourly Earnings", value: data.earnings.hourly_earnings });
-    summary.addRow({ field: "Completed Titles", value: data.earnings.completed_titles });
+    summary.addRow({ field: "BMV Submissions", value: data.earnings.completed_titles });
     summary.addRow({ field: "Pay Per Title", value: data.earnings.has_multiple_rates ? "Multiple rates" : data.earnings.pay_per_title });
     summary.addRow({ field: "Title Earnings", value: data.earnings.title_earnings });
     summary.addRow({ field: "Total Expected", value: data.earnings.total_expected });
@@ -693,7 +693,7 @@ export async function buildWeeklyReportExcel(
       { header: "Pay Per Title", key: "pay_per_title", width: 12 },
       { header: "Hours", key: "hours", width: 10 },
       { header: "Hourly Earnings", key: "hourly_earnings", width: 14 },
-      { header: "Completed Titles", key: "completed_titles", width: 14 },
+      { header: "BMV Submissions", key: "completed_titles", width: 14 },
       { header: "Title Earnings", key: "title_earnings", width: 13 },
       { header: "Total Earnings", key: "total_earnings", width: 13 },
     ];

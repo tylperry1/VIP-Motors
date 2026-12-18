@@ -1,6 +1,6 @@
 import { ApiError, apiHandler, readJson } from "@/lib/api";
 import { requireAccess } from "@/lib/access";
-import { clockIn, clockOut, getActiveEntry } from "@/lib/timesheet";
+import { clockIn, clockOut, endBreak, getActiveEntry, startBreak } from "@/lib/timesheet";
 import { query } from "@/lib/db";
 import { optionalText } from "@/lib/validation";
 
@@ -43,6 +43,14 @@ export async function POST(request: Request) {
       const entry = await clockOut(user.id, { break_minutes: body.break_minutes, notes: body.notes });
       return Response.json({ entry });
     }
-    throw new ApiError(400, "Choose clock in or clock out.");
+    if (action === "break_start") {
+      const entry = await startBreak(user.id);
+      return Response.json({ entry });
+    }
+    if (action === "break_end") {
+      const entry = await endBreak(user.id);
+      return Response.json({ entry });
+    }
+    throw new ApiError(400, "Choose clock in, clock out, start break or end break.");
   });
 }

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { query } from "./db";
 
 export class ApiError extends Error {
   status: number;
@@ -42,24 +43,38 @@ export async function readJson(request: Request): Promise<Record<string, unknown
   }
 }
 
-/** Simple in-memory throttle; complements, but does not replace, password hashing. */
-const attempts = new Map<string, { count: number; resetAt: number }>();
-
-export function checkRateLimit(key: string, limit = 10, windowMs = 15 * 60 * 1000): void {
-  const now = Date.now();
-  const entry = attempts.get(key);
-  if (!entry || entry.resetAt < now) {
-    attempts.set(key, { count: 1, resetAt: now + windowMs });
-    return;
-  }
-  entry.count += 1;
-  if (entry.count > limit) {
-    throw new ApiError(429, "Too many attempts. Please wait a few minutes and try again.");
+/**
+ * Durable shared rate limiter. Counts live in PostgreSQL so limits survive
+ * restarts and apply across every serverless instance. Each key is counted in
+ * fixed windows of windowMs.
+ */
+export async function checkRateLimit(key: string, limit = 10, windowMs = 15 * 60 * 1000): Promise<void> {
+  const windowStart = new Date(Math.floor(Date.now() / windowMs) * windowMs).toISOString();
+  try {
+    const rows = await query<{ count: number }>(
+      `INSERT INTO rate_limit_counters (key, window_start, count)
+       VALUES ($1, $2::timestamptz, 1)
+       ON CONFLICT (key, window_start)
+       DO UPDATE SET count = rate_limit_counters.count + 1
+       RETURNING count`,
+      [key, windowStart],
+    );
+    // Housekeeping: remove expired windows for this key (best effort).
+    await query("DELETE FROM rate_limit_counters WHERE key = $1 AND window_start < now() - interval '1 day'", [key]).catch(() => undefined);
+    if ((rows[0]?.count ?? 0) > limit) {
+      throw new ApiError(429, "Too many attempts. Please wait a few minutes and try again.");
+    }
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
+    // A database outage must not open the endpoint without any limit; fail closed
+    // for protected operations with a clear error.
+    console.error("[rate-limit] store unavailable", error);
+    throw new ApiError(503, "Security checks are unavailable right now. Try again in a moment.");
   }
 }
 
-export function resetRateLimit(key: string): void {
-  attempts.delete(key);
+export async function resetRateLimit(key: string): Promise<void> {
+  await query("DELETE FROM rate_limit_counters WHERE key = $1", [key]).catch(() => undefined);
 }
 
 export function clientKey(request: Request, suffix: string): string {
