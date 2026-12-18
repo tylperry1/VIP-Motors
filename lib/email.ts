@@ -18,23 +18,56 @@ import { isUuid, text } from "./validation";
  * committed so an email failure never rolls back a vehicle, title, user or payment.
  */
 
-export type EmailProviderName = "resend" | "console" | "none";
+export type EmailProviderName = "brevo" | "resend" | "console" | "none";
 
 export type EmailConfig = {
   provider: EmailProviderName;
   providerConfigured: boolean;
   fromAddress: string;
+  fromEmail: string;
+  fromName: string;
   replyTo: string | null;
   appUrl: string | null;
   webhookConfigured: boolean;
   usingConsoleProvider: boolean;
 };
 
+function parseAddress(value: string): { name: string; email: string } | null {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const match = trimmed.match(/^(.*)<([^<>@\s]+@[^<>@\s]+)>$/);
+  if (match) {
+    const name = match[1].trim().replace(/^"|"$/g, "") || "VIP Motors";
+    return { name, email: match[2].trim().toLowerCase() };
+  }
+  if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) return { name: "VIP Motors", email: trimmed.toLowerCase() };
+  return null;
+}
+
 export function emailConfig(): EmailConfig {
   const raw = (process.env.EMAIL_PROVIDER ?? "").trim().toLowerCase();
+  const brevoKey = (process.env.BREVO_API_KEY ?? "").trim();
   const resendKey = (process.env.RESEND_API_KEY ?? "").trim();
-  const provider: EmailProviderName =
-    raw === "console" ? "console" : raw === "resend" || resendKey ? "resend" : raw === "none" || raw === "disabled" ? "none" : "none";
+  let provider: EmailProviderName;
+  if (raw === "console") provider = "console";
+  else if (raw === "brevo") provider = "brevo";
+  else if (raw === "resend") provider = "resend";
+  else if (raw === "none" || raw === "disabled") provider = "none";
+  else if (brevoKey) provider = "brevo";
+  else if (resendKey) provider = "resend";
+  else provider = "none";
+
+  const brevoEmail = (process.env.BREVO_FROM_EMAIL ?? "").trim().toLowerCase();
+  const brevoName = (process.env.BREVO_FROM_NAME ?? "VIP Motors").trim() || "VIP Motors";
+  const legacyFrom = parseAddress(process.env.EMAIL_FROM ?? "");
+  const fallbackFrom = { name: "VIP Motors", email: "notifications@vipmotors.example.com" };
+  const fromEmail = provider === "brevo"
+    ? (brevoEmail || legacyFrom?.email || fallbackFrom.email)
+    : (legacyFrom?.email || fallbackFrom.email);
+  const fromName = provider === "brevo"
+    ? (brevoName || legacyFrom?.name || fallbackFrom.name)
+    : (legacyFrom?.name || fallbackFrom.name);
+  const fromAddress = `${fromName} <${fromEmail}>`;
   const appUrlRaw = (process.env.APP_URL ?? "").trim();
   let appUrl: string | null = null;
   try {
@@ -42,13 +75,24 @@ export function emailConfig(): EmailConfig {
   } catch {
     appUrl = null;
   }
+  const webhookSecret = (process.env.BREVO_WEBHOOK_SECRET ?? process.env.EMAIL_WEBHOOK_SECRET ?? "").trim();
+  const providerConfigured =
+    provider === "console"
+      ? true
+      : provider === "brevo"
+        ? Boolean(brevoKey && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(fromEmail))
+        : provider === "resend"
+          ? Boolean(resendKey)
+          : false;
   return {
     provider,
-    providerConfigured: provider === "console" || (provider === "resend" && Boolean(resendKey)),
-    fromAddress: (process.env.EMAIL_FROM ?? "VIP Motors <notifications@vipmotors.example.com>").trim(),
+    providerConfigured,
+    fromAddress,
+    fromEmail,
+    fromName,
     replyTo: (process.env.EMAIL_REPLY_TO ?? "").trim() || null,
     appUrl,
-    webhookConfigured: Boolean((process.env.EMAIL_WEBHOOK_SECRET ?? "").trim()),
+    webhookConfigured: Boolean(webhookSecret),
     usingConsoleProvider: provider === "console",
   };
 }
@@ -63,6 +107,7 @@ export function appOriginFallback(): string {
 }
 
 export function emailProviderLabel(provider: string | null | undefined): string {
+  if (provider === "brevo") return "Brevo Transactional Email";
   if (provider === "resend") return "Resend";
   if (provider === "console") return "Local console (test mode)";
   return "Not configured";
@@ -292,6 +337,56 @@ export async function queueNotification(input: Omit<QueueEmailInput, "critical">
 
 type ProviderResult = { ok: boolean; providerMessageId?: string; error?: string };
 
+/** Brevo rejects or misroutes a reply-to equal to the verified sender. */
+export function resolveBrevoReplyTo(replyTo: string | null | undefined, fromEmail: string): string | null {
+  const candidate = parseAddress(replyTo || "");
+  if (!candidate) return null;
+  return candidate.email === fromEmail.trim().toLowerCase() ? null : candidate.email;
+}
+
+async function sendViaBrevo(message: {
+  to: string;
+  toName?: string | null;
+  subject: string;
+  html: string;
+  text: string;
+  replyTo: string | null;
+}): Promise<ProviderResult> {
+  const apiKey = (process.env.BREVO_API_KEY ?? "").trim();
+  if (!apiKey) return { ok: false, error: "BREVO_API_KEY is not configured." };
+  const config = emailConfig();
+  if (!config.providerConfigured) return { ok: false, error: "Brevo sender configuration is incomplete." };
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10_000);
+  try {
+    const payload: Record<string, unknown> = {
+      sender: { name: config.fromName, email: config.fromEmail },
+      to: [{ email: message.to, ...(message.toName ? { name: message.toName } : {}) }],
+      subject: message.subject,
+      htmlContent: message.html,
+      textContent: message.text,
+    };
+    const replyTo = resolveBrevoReplyTo(message.replyTo || config.replyTo || "", config.fromEmail);
+    if (replyTo) payload.replyTo = { email: replyTo };
+    const response = await fetch("https://api.brevo.com/v3/smtp/email", {
+      method: "POST",
+      headers: { "api-key": apiKey, "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    });
+    const body = (await response.json().catch(() => ({}))) as { messageId?: string; message?: string; code?: string; error?: string };
+    if (!response.ok) {
+      const detail = text(body.message || body.error || body.code || "Email provider error").slice(0, 240);
+      return { ok: false, error: `Brevo rejected the message (${response.status}): ${detail}` };
+    }
+    return { ok: true, providerMessageId: body.messageId ?? undefined };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? `Provider request failed: ${error.message.slice(0, 200)}` : "Provider request failed." };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function sendViaResend(message: {
   to: string;
   subject: string;
@@ -375,7 +470,11 @@ export async function deliverEmail(deliveryId: string, options: { force?: boolea
   }
 
   if (!config.providerConfigured) {
-    const reason = config.provider === "resend" ? "Email provider is not configured (missing API key)." : "Email provider is not configured.";
+    const reason = config.provider === "brevo"
+      ? "Brevo provider is not configured (missing API key or sender)."
+      : config.provider === "resend"
+        ? "Email provider is not configured (missing API key)."
+        : "Email provider is not configured.";
     await query("UPDATE email_deliveries SET status = 'queued', failure_reason = $2 WHERE id = $1", [row.id, reason]);
     return { status: "queued", error: reason };
   }
@@ -384,7 +483,9 @@ export async function deliverEmail(deliveryId: string, options: { force?: boolea
   const result =
     config.provider === "console"
       ? await sendViaConsole({ to: row.to_email, subject: rendered.subject, text: rendered.text })
-      : await sendViaResend({ to: row.to_email, subject: rendered.subject, html: rendered.html, text: rendered.text, replyTo });
+      : config.provider === "brevo"
+        ? await sendViaBrevo({ to: row.to_email, toName: row.to_name, subject: rendered.subject, html: rendered.html, text: rendered.text, replyTo })
+        : await sendViaResend({ to: row.to_email, subject: rendered.subject, html: rendered.html, text: rendered.text, replyTo });
 
   if (result.ok) {
     await query(
@@ -503,8 +604,22 @@ export async function listEmailDeliveries(filters: {
   );
 }
 
+function providerStatusFrom(
+  config: EmailConfig,
+  healthRow?: { status: string; details?: Record<string, unknown> | null },
+): { code: string; label: string } {
+  if (config.provider === "console") return { code: "test_mode", label: "Test Mode (Console)" };
+  if (!config.providerConfigured) return { code: "configuration_missing", label: "Configuration Missing" };
+  if (!healthRow) return { code: "unknown", label: "Not Checked" };
+  if (healthRow.status === "healthy") return { code: "connected", label: "Connected" };
+  if (healthRow.status === "not_configured") return { code: "configuration_missing", label: "Configuration Missing" };
+  const httpStatus = Number((healthRow.details as Record<string, unknown> | null)?.http_status ?? 0);
+  if (httpStatus === 401 || httpStatus === 403) return { code: "authentication_failed", label: "Authentication Failed" };
+  return { code: "provider_unavailable", label: "Provider Unavailable" };
+}
+
 export async function getEmailOverview() {
-  const [counts, lastSent, lastDelivered, lastWebhook, recentFailed] = await Promise.all([
+  const [counts, lastSent, lastDelivered, lastWebhook, recentFailed, healthRows] = await Promise.all([
     query<Record<string, number>>(
       `SELECT
          COUNT(*) FILTER (WHERE status = 'queued')::int AS queued,
@@ -523,10 +638,15 @@ export async function getEmailOverview() {
     query<{ id: string; email_type: string; to_email: string; failure_reason: string | null; retry_count: number; created_at: string }>(
       "SELECT id, email_type, to_email, failure_reason, retry_count, created_at FROM email_deliveries WHERE status = 'failed' ORDER BY created_at DESC LIMIT 8",
     ),
+    query<{ status: string; details: Record<string, unknown> | null }>(
+      "SELECT status, details FROM system_health_checks WHERE service = 'email' ORDER BY checked_at DESC LIMIT 1",
+    ).catch(() => []),
   ]);
   const row = counts[0] ?? {};
+  const config = emailConfig();
   return {
-    config: emailConfig(),
+    config,
+    providerStatus: providerStatusFrom(config, healthRows[0]),
     counts: {
       queued: Number(row.queued ?? 0),
       sending: Number(row.sending ?? 0),
@@ -547,7 +667,7 @@ export async function getEmailOverview() {
 export async function sendTestEmail(input: { to: string; actorName: string }): Promise<QueueEmailResult> {
   const to = cleanRecipient(input.to);
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) throw new ApiError(400, "Enter a valid recipient email address.");
-  const base = emailConfig().appUrl ?? "https://vipmotors.example.com";
+  const base = appOriginFallback();
   return queueEmail({
     type: "administrative_announcement",
     to,
@@ -571,7 +691,7 @@ export async function sendAdministrativeAnnouncement(input: { subject: string; m
     "SELECT id, name, email FROM users WHERE is_active = true ORDER BY name LIMIT 500",
   );
   let queued = 0;
-  const base = emailConfig().appUrl ?? "https://vipmotors.example.com";
+  const base = appOriginFallback();
   for (const user of recipients) {
     const result = await queueNotification({
       type: "administrative_announcement",
@@ -599,6 +719,12 @@ function safeEqualBase64(a: string, b: string): boolean {
   }
 }
 
+function safeEqualText(a: string, b: string): boolean {
+  const left = Buffer.from(a, "utf8");
+  const right = Buffer.from(b, "utf8");
+  return left.length === right.length && timingSafeEqual(left, right);
+}
+
 /** Verifies Svix/Resend webhook signatures. Returns false when no secret is configured. */
 export function verifyResendWebhook(headers: Headers, rawBody: string): boolean {
   const secretRaw = (process.env.EMAIL_WEBHOOK_SECRET ?? "").trim();
@@ -619,59 +745,166 @@ export function verifyResendWebhook(headers: Headers, rawBody: string): boolean 
     .some(([version, signature]) => version === "v1" && signature && safeEqualBase64(signature, expected));
 }
 
-export async function processEmailWebhook(rawBody: string, headers: Headers): Promise<{ ok: boolean; duplicate?: boolean; error?: string }> {
-  if (!verifyResendWebhook(headers, rawBody)) return { ok: false, error: "Invalid webhook signature." };
-  let event: { type?: string; data?: { email_id?: string; to?: string[] } };
+/**
+ * Brevo does not sign webhook payloads. Authenticity is verified with a shared
+ * secret supplied as ?token=, x-brevo-webhook-token, or a Bearer token. An
+ * optional x-brevo-signature HMAC-SHA256 header is also accepted. Unsigned or
+ * mismatched requests are always rejected.
+ */
+export function verifyBrevoWebhook(headers: Headers, rawBody: string, url?: URL): boolean {
+  const secret = (process.env.BREVO_WEBHOOK_SECRET ?? process.env.EMAIL_WEBHOOK_SECRET ?? "").trim();
+  if (!secret) return false;
+  const token =
+    url?.searchParams.get("token") ??
+    headers.get("x-brevo-webhook-token") ??
+    headers.get("authorization")?.replace(/^Bearer\s+/i, "") ??
+    "";
+  if (token && safeEqualText(token.trim(), secret)) return true;
+  const signature = headers.get("x-brevo-signature");
+  if (signature) {
+    const expected = createHmac("sha256", secret).update(rawBody).digest("hex");
+    const provided = signature.replace(/^sha256=/i, "").trim();
+    return safeEqualText(provided.toLowerCase(), expected.toLowerCase());
+  }
+  return false;
+}
+
+function mapBrevoEvent(eventType: string): { status: "sent" | "delivered" | "bounced" | "failed"; reason: string | null } | null {
+  switch (eventType) {
+    case "sent":
+      return { status: "sent", reason: null };
+    case "delivered":
+      return { status: "delivered", reason: null };
+    case "hard_bounce":
+      return { status: "bounced", reason: "Hard bounce reported by Brevo" };
+    case "soft_bounce":
+      return { status: "failed", reason: "Soft bounce reported by Brevo" };
+    case "blocked":
+      return { status: "bounced", reason: "Blocked by Brevo" };
+    case "invalid_email":
+      return { status: "bounced", reason: "Invalid email address reported by Brevo" };
+    case "deferred":
+      return { status: "failed", reason: "Deferred by Brevo" };
+    case "error":
+      return { status: "failed", reason: "Error reported by Brevo" };
+    default:
+      return null;
+  }
+}
+
+async function applyDeliveryEvent(
+  messageId: string,
+  status: "sent" | "delivered" | "bounced" | "failed",
+  reason: string | null,
+): Promise<void> {
+  if (status === "delivered") {
+    await query(
+      "UPDATE email_deliveries SET status = 'delivered', delivered_at = COALESCE(delivered_at, now()), last_event_at = now(), failure_reason = NULL WHERE provider_message_id = $1",
+      [messageId],
+    );
+  } else if (status === "bounced") {
+    await query(
+      "UPDATE email_deliveries SET status = 'bounced', last_event_at = now(), failure_reason = COALESCE($2, 'Bounced at provider') WHERE provider_message_id = $1 AND status NOT IN ('delivered')",
+      [messageId, reason],
+    );
+  } else if (status === "failed") {
+    await query(
+      "UPDATE email_deliveries SET status = 'failed', last_event_at = now(), failure_reason = COALESCE($2, 'Provider reported delivery failure') WHERE provider_message_id = $1 AND status NOT IN ('delivered', 'bounced')",
+      [messageId, reason],
+    );
+  } else {
+    await query(
+      "UPDATE email_deliveries SET status = CASE WHEN status IN ('queued','sending') THEN 'sent' ELSE status END, sent_at = COALESCE(sent_at, now()), last_event_at = now() WHERE provider_message_id = $1",
+      [messageId],
+    );
+  }
+}
+
+export async function processEmailWebhook(
+  rawBody: string,
+  headers: Headers,
+  url?: URL,
+): Promise<{ ok: boolean; duplicate?: boolean; error?: string }> {
+  const isResend = headers.has("svix-id") || headers.has("svix-signature");
+  if (isResend) {
+    if (!verifyResendWebhook(headers, rawBody)) return { ok: false, error: "Invalid webhook signature." };
+    let event: { type?: string; data?: { email_id?: string; to?: string[] } };
+    try {
+      event = JSON.parse(rawBody) as typeof event;
+    } catch {
+      return { ok: false, error: "Invalid webhook body." };
+    }
+    const eventType = String(event.type ?? "unknown").slice(0, 120);
+    const emailId = typeof event.data?.email_id === "string" ? event.data.email_id.slice(0, 200) : null;
+    const eventId =
+      headers.get("svix-id") ??
+      `${eventType}:${emailId ?? "unknown"}:${createHmac("sha256", "vip").update(rawBody).digest("hex").slice(0, 24)}`;
+    const inserted = await query<{ id: string }>(
+      `INSERT INTO email_webhook_events (provider, provider_event_id, event_type, status, provider_message_id)
+       VALUES ('resend', $1, $2, $3, $4)
+       ON CONFLICT (provider, provider_event_id) DO NOTHING
+       RETURNING id`,
+      [eventId, eventType, eventType, emailId],
+    );
+    if (!inserted[0]) return { ok: true, duplicate: true };
+
+    let mapped: { status: "sent" | "delivered" | "bounced" | "failed"; reason: string | null } | null = null;
+    if (eventType === "email.delivered") mapped = { status: "delivered", reason: null };
+    else if (eventType === "email.bounced" || eventType === "email.complained") mapped = { status: "bounced", reason: "Bounced or complained at provider" };
+    else if (eventType === "email.failed") mapped = { status: "failed", reason: "Provider reported delivery failure" };
+    else if (eventType === "email.sent") mapped = { status: "sent", reason: null };
+    if (mapped && emailId) await applyDeliveryEvent(emailId, mapped.status, mapped.reason);
+    await query("UPDATE email_webhook_events SET processed_at = now(), status = $2 WHERE id = $1", [inserted[0].id, mapped?.status ?? eventType]);
+    return { ok: true };
+  }
+
+  if (!verifyBrevoWebhook(headers, rawBody, url)) return { ok: false, error: "Invalid webhook signature." };
+  let parsed: unknown;
   try {
-    event = JSON.parse(rawBody) as typeof event;
+    parsed = JSON.parse(rawBody);
   } catch {
     return { ok: false, error: "Invalid webhook body." };
   }
-  const eventType = String(event.type ?? "unknown").slice(0, 120);
-  const emailId = typeof event.data?.email_id === "string" ? event.data.email_id.slice(0, 200) : null;
-  const eventId =
-    headers.get("svix-id") ??
-    `${eventType}:${emailId ?? "unknown"}:${createHmac("sha256", "vip").update(rawBody).digest("hex").slice(0, 24)}`;
-  const inserted = await query<{ id: string }>(
-    `INSERT INTO email_webhook_events (provider, provider_event_id, event_type, status, provider_message_id)
-     VALUES ('resend', $1, $2, $3, $4)
-     ON CONFLICT (provider, provider_event_id) DO NOTHING
-     RETURNING id`,
-    [eventId, eventType, eventType, emailId],
-  );
-  if (!inserted[0]) return { ok: true, duplicate: true };
-
-  let deliveryStatus: string | null = null;
-  if (eventType === "email.delivered") deliveryStatus = "delivered";
-  else if (eventType === "email.bounced" || eventType === "email.complained") deliveryStatus = "bounced";
-  else if (eventType === "email.failed") deliveryStatus = "failed";
-  else if (eventType === "email.sent") deliveryStatus = "sent";
-
-  if (deliveryStatus && emailId) {
-    if (deliveryStatus === "delivered") {
-      await query(
-        "UPDATE email_deliveries SET status = 'delivered', delivered_at = now(), last_event_at = now(), failure_reason = NULL WHERE provider_message_id = $1",
-        [emailId],
-      );
-    } else if (deliveryStatus === "bounced") {
-      await query(
-        "UPDATE email_deliveries SET status = 'bounced', last_event_at = now(), failure_reason = 'Bounced or complained at provider' WHERE provider_message_id = $1 AND status NOT IN ('delivered')",
-        [emailId],
-      );
-    } else if (deliveryStatus === "failed") {
-      await query(
-        "UPDATE email_deliveries SET status = 'failed', last_event_at = now(), failure_reason = 'Provider reported delivery failure' WHERE provider_message_id = $1 AND status NOT IN ('delivered', 'bounced')",
-        [emailId],
-      );
-    } else {
-      await query(
-        "UPDATE email_deliveries SET last_event_at = now() WHERE provider_message_id = $1 AND status = 'sent'",
-        [emailId],
-      );
+  const events = Array.isArray(parsed)
+    ? parsed
+    : parsed && typeof parsed === "object" && Array.isArray((parsed as { events?: unknown }).events)
+      ? ((parsed as { events: unknown[] }).events)
+      : [parsed];
+  let processed = 0;
+  let duplicates = 0;
+  for (const rawEvent of events) {
+    if (!rawEvent || typeof rawEvent !== "object") continue;
+    const event = rawEvent as Record<string, unknown>;
+    const eventType = String(event.event ?? event.type ?? "unknown").toLowerCase().slice(0, 120);
+    const messageId =
+      typeof event["message-id"] === "string"
+        ? event["message-id"]
+        : typeof event.messageId === "string"
+          ? event.messageId
+          : typeof event.message_id === "string"
+            ? event.message_id
+            : null;
+    const email = typeof event.email === "string" ? event.email.toLowerCase() : null;
+    const ts = event.ts ?? event.date ?? null;
+    const fallbackHash = createHmac("sha256", "vip").update(JSON.stringify(event)).digest("hex").slice(0, 24);
+    const eventId = `${eventType}:${messageId ?? email ?? "unknown"}:${ts ?? fallbackHash}`.slice(0, 240);
+    const inserted = await query<{ id: string }>(
+      `INSERT INTO email_webhook_events (provider, provider_event_id, event_type, status, provider_message_id)
+       VALUES ('brevo', $1, $2, $3, $4)
+       ON CONFLICT (provider, provider_event_id) DO NOTHING
+       RETURNING id`,
+      [eventId, eventType, eventType, messageId],
+    );
+    if (!inserted[0]) {
+      duplicates += 1;
+      continue;
     }
+    const mapped = mapBrevoEvent(eventType);
+    if (mapped && messageId) await applyDeliveryEvent(messageId, mapped.status, mapped.reason);
+    await query("UPDATE email_webhook_events SET processed_at = now(), status = $2 WHERE id = $1", [inserted[0].id, mapped?.status ?? eventType]);
+    processed += 1;
   }
-  await query("UPDATE email_webhook_events SET processed_at = now(), status = $2 WHERE id = $1", [inserted[0].id, deliveryStatus ?? eventType]);
-  return { ok: true };
+  return { ok: true, duplicate: processed === 0 && duplicates > 0 };
 }
 
 export function emailTemplateTypes() {

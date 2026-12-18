@@ -93,7 +93,7 @@ export const EMAIL_TEMPLATES: EmailTemplateDefinition[] = [
     sampleVariables: { name: "Sample Employee", vehicle: "2022 Honda Civic", vin: "••••1234", status: "Title Received", next_action: "Review documents", action_url: "https://vipmotors.example.com/vehicles" },
   },
   {
-    type: "title_assignment_changed", label: "Title Assignment Changed", group: "Title Operations", critical: false, preference: "title_assignments",
+    type: "title_assignment_changed", label: "Title Reassigned", group: "Title Operations", critical: false, preference: "title_assignments",
     defaultSubject: "Title assignment changed: {{vehicle}}",
     defaultHeading: "Title assignment changed",
     defaultBody: "Hello {{name}},\n\n{{vehicle}} (VIN {{vin}}) has a new assigned employee: {{assigned_employee}}.\nCurrent status: {{status}}\n\nOpen: {{action_url}}",
@@ -115,6 +115,22 @@ export const EMAIL_TEMPLATES: EmailTemplateDefinition[] = [
     defaultBody: "Hello {{name}},\n\nThe BMV rejected the submission for {{vehicle}} (VIN {{vin}}).\nReason: {{reason}}\n\nOpen: {{action_url}}",
     requiredVariables: ["name", "vehicle", "vin", "reason", "action_url"],
     sampleVariables: { name: "Sample Employee", vehicle: "2022 Honda Civic", vin: "••••1234", reason: "Missing signature", action_url: "https://vipmotors.example.com/vehicles" },
+  },
+  {
+    type: "bmv_submission_recorded", label: "BMV Submission Recorded", group: "Title Operations", critical: false, preference: "title_assignments",
+    defaultSubject: "BMV submission recorded: {{vehicle}}",
+    defaultHeading: "BMV submission recorded",
+    defaultBody: "Hello {{name}},\n\nA BMV submission was recorded for {{vehicle}} (VIN {{vin}}).\nBMV location: {{bmv_location}}\nSubmission date: {{submission_date}}\n\nOpen: {{action_url}}",
+    requiredVariables: ["name", "vehicle", "vin", "bmv_location", "submission_date", "action_url"],
+    sampleVariables: { name: "Sample Employee", vehicle: "2022 Honda Civic", vin: "••••1234", bmv_location: "Indiana BMV", submission_date: "01/15/2026", action_url: "https://vipmotors.example.com/vehicles" },
+  },
+  {
+    type: "missing_document", label: "Missing Document", group: "Title Operations", critical: false, preference: "title_assignments",
+    defaultSubject: "Missing document: {{vehicle}}",
+    defaultHeading: "Document needed",
+    defaultBody: "Hello {{name}},\n\nA document is needed for {{vehicle}} (VIN {{vin}}).\nDocument: {{document}}\nDetails: {{description}}\n\nOpen: {{action_url}}",
+    requiredVariables: ["name", "vehicle", "vin", "document", "description", "action_url"],
+    sampleVariables: { name: "Sample Employee", vehicle: "2022 Honda Civic", vin: "••••1234", document: "Original title", description: "Customer has not provided the original title.", action_url: "https://vipmotors.example.com/vehicles" },
   },
   {
     type: "title_deadline_reminder", label: "Title Deadline Reminder", group: "Title Operations", critical: false, preference: "deadline_reminders",

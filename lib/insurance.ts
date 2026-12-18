@@ -380,6 +380,8 @@ export async function updateInsuranceDetail(
 
   const field = <T>(key: string, current: T): T =>
     Object.prototype.hasOwnProperty.call(input, key) ? (input[key] as T) : current;
+  const textField = (key: string, current: string | null): string | null =>
+    Object.prototype.hasOwnProperty.call(input, key) ? optionalText(input[key]) : current;
 
   const settlementStatus = selectEnum(field("settlement_status", existing.settlement_status), INSURANCE_SETTLEMENT_STATUSES.values, "settlement_status", "settlement status") ?? existing.settlement_status;
   const disposition = selectEnum(field("vehicle_disposition", existing.vehicle_disposition), INSURANCE_VEHICLE_DISPOSITIONS.values, "vehicle_disposition", "vehicle disposition");
@@ -428,10 +430,10 @@ export async function updateInsuranceDetail(
   const next = {
     insurance_company: insuranceCompany,
     claim_number: claimNumber,
-    policyholder_name: field("policyholder_name", existing.policyholder_name) as string | null,
-    policyholder_phone: field("policyholder_phone", existing.policyholder_phone) as string | null,
+    policyholder_name: textField("policyholder_name", existing.policyholder_name),
+    policyholder_phone: textField("policyholder_phone", existing.policyholder_phone),
     policyholder_email: policyholderEmail,
-    policyholder_address: field("policyholder_address", existing.policyholder_address) as string | null,
+    policyholder_address: textField("policyholder_address", existing.policyholder_address),
     date_of_loss: Object.prototype.hasOwnProperty.call(input, "date_of_loss") ? dateValue(input.date_of_loss, "date_of_loss", "Date of loss") : existing.date_of_loss,
     date_declared_total_loss: Object.prototype.hasOwnProperty.call(input, "date_declared_total_loss") ? dateValue(input.date_declared_total_loss, "date_declared_total_loss", "Date declared total loss") : existing.date_declared_total_loss,
     settlement_status: settlementStatus,
@@ -440,14 +442,14 @@ export async function updateInsuranceDetail(
     vehicle_disposition: disposition,
     owner_retains_vehicle: booleans.owner_retains_vehicle,
     insurer_acquires_vehicle: booleans.insurer_acquires_vehicle,
-    original_title_status: field("original_title_status", existing.original_title_status) as string | null,
-    current_title_holder: field("current_title_holder", existing.current_title_holder) as string | null,
+    original_title_status: textField("original_title_status", existing.original_title_status),
+    current_title_holder: textField("current_title_holder", existing.current_title_holder),
     assigned_employee_id: assignedEmployeeId,
-    physical_vehicle_location: field("physical_vehicle_location", existing.physical_vehicle_location) as string | null,
-    physical_title_location: field("physical_title_location", existing.physical_title_location) as string | null,
-    next_required_action: field("next_required_action", existing.next_required_action) as string | null,
+    physical_vehicle_location: textField("physical_vehicle_location", existing.physical_vehicle_location),
+    physical_title_location: textField("physical_title_location", existing.physical_title_location),
+    next_required_action: textField("next_required_action", existing.next_required_action),
     follow_up_date: Object.prototype.hasOwnProperty.call(input, "follow_up_date") ? dateValue(input.follow_up_date, "follow_up_date", "Follow-up date") : existing.follow_up_date,
-    notes: field("notes", existing.notes) as string | null,
+    notes: textField("notes", existing.notes),
     stage: nextStage,
   };
 
@@ -612,9 +614,10 @@ export type InsuranceFilters = {
 
 function insuranceWhere(filters: InsuranceFilters) {
   const scope = filters.scope ?? { mode: "all" as const };
-  const params: unknown[] = [filters.view && VIEW_CONDITIONS[filters.view] ? VIEW_CONDITIONS[filters.view] : "true"];
-  const scoped = locationScopeClause("v.dealership_location_id", scope, params.length + 1);
-  const clauses: string[] = ["v.deleted_at IS NULL", scoped.sql];
+  const viewCondition = filters.view && VIEW_CONDITIONS[filters.view] ? VIEW_CONDITIONS[filters.view] : "true";
+  const params: unknown[] = [];
+  const scoped = locationScopeClause("v.dealership_location_id", scope, 1);
+  const clauses: string[] = ["v.deleted_at IS NULL", `(${viewCondition})`, scoped.sql];
   params.push(...scoped.params);
   const search = (filters.search ?? "").trim().slice(0, 120);
   params.push(search ? `%${search}%` : "");

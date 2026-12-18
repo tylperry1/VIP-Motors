@@ -4,6 +4,7 @@ import { createTitleTransaction, getTitleRecord } from "@/lib/titles";
 import { query } from "@/lib/db";
 import { isUuid } from "@/lib/validation";
 import { assertLocationAllowed, requireVehicleInScope } from "@/lib/record-scope";
+import { notifyBmvSubmissionRecorded } from "@/lib/email-notifications";
 
 export const dynamic = "force-dynamic";
 
@@ -120,11 +121,22 @@ export async function POST(request: Request, { params }: Params) {
          FROM title_bmv_submissions s
          LEFT JOIN employee_title_earnings e ON e.submission_id = s.id
          LEFT JOIN users u ON u.id = s.submitted_by
-        WHERE s.title_transaction_id = $1
-           OR s.id = (SELECT title_transaction_id FROM title_bmv_submissions WHERE id = $2::uuid LIMIT 1)
+        WHERE s.title_transaction_id = $1::uuid
+           OR s.id = $2::uuid
+           OR s.title_transaction_id = (SELECT title_transaction_id FROM title_bmv_submissions WHERE id = $2::uuid LIMIT 1)
         LIMIT 1`,
-      [transaction ? (transaction as { id: string }).id : "", editingSubmissionId],
+      [transaction ? (transaction as { id: string }).id : null, editingSubmissionId],
     );
+    if (!replay && transaction && typeof (transaction as { id?: string }).id === "string") {
+      const sub = submission[0] as { bmv_location_name?: string | null; submission_date?: string | null } | undefined;
+      await notifyBmvSubmissionRecorded({
+        vehicleId: id,
+        transactionId: (transaction as { id: string }).id,
+        bmvLocation: sub?.bmv_location_name ?? null,
+        submissionDate: sub?.submission_date ?? null,
+        actorId: user.id,
+      }).catch(() => undefined);
+    }
     return Response.json(
       {
         transaction,

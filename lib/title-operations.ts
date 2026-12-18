@@ -15,6 +15,12 @@ import { isAdminRole, type UserRole } from "./roles";
 import { isUuid, optionalText, text, validDateString } from "./validation";
 import { createTitleTransaction } from "./titles";
 import { businessDateIso } from "./timezone";
+import {
+  notifyMissingDocument,
+  notifyOutstandingException,
+  notifyTitleAssigned,
+  notifyTitleReturned,
+} from "./email-notifications";
 
 export type TitleOpsActor = {
   id: string;
@@ -739,6 +745,16 @@ export async function updateTitleOperations(
       );
     }
   });
+  if (assignedId !== undefined && assignedId && assignedId !== current.assigned_employee_id) {
+    await notifyTitleAssigned({
+      vehicleId,
+      employeeId: assignedId,
+      actorId: actor.id,
+      reassigned: Boolean(current.assigned_employee_id),
+      status: stage || current.processing_status,
+      nextAction: nextAction ?? null,
+    }).catch(() => undefined);
+  }
   return getTitleOperationsBundle(vehicleId, scope);
 }
 
@@ -968,12 +984,19 @@ export async function recordTitleReturn(
   input: Record<string, unknown>,
   scope: LocationScope = { mode: "all" },
 ): Promise<TitleOperationsBundle> {
-  return completeTitleStageAction(vehicleId, actor, input, scope, {
+  const bundle = await completeTitleStageAction(vehicleId, actor, input, scope, {
     stage: "returned_to_dealership",
     legacyStatus: "in_house",
     dateColumn: "date_returned",
     reason: "Title returned from BMV",
   });
+  await notifyTitleReturned({
+    vehicleId,
+    actorId: actor.id,
+    status: "Returned to Dealership",
+    nextAction: "File title",
+  }).catch(() => undefined);
+  return bundle;
 }
 
 export async function fileTitle(
@@ -1068,6 +1091,27 @@ export async function createTitleException(
   const bundle = await getTitleOperationsBundle(vehicleId, scope);
   const found = bundle.exceptions.find((exception) => exception.id === id);
   if (!found) throw new ApiError(500, "Exception could not be loaded.");
+  const targetEmployee = assigned?.id ?? actor.id;
+  const missingDocument = type === "missing_documentation" || type === "missing_customer_documentation" || type === "missing_original_title";
+  if (missingDocument) {
+    await notifyMissingDocument({
+      vehicleId,
+      exceptionId: id,
+      employeeId: targetEmployee,
+      actorId: actor.id,
+      document: type === "missing_original_title" ? "Original title" : "Required documentation",
+      description,
+    }).catch(() => undefined);
+  } else {
+    await notifyOutstandingException({
+      vehicleId,
+      exceptionId: id,
+      employeeId: targetEmployee,
+      actorId: actor.id,
+      description,
+      priority,
+    }).catch(() => undefined);
+  }
   return found;
 }
 

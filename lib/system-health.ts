@@ -190,38 +190,51 @@ async function checkEmailProvider(): Promise<HealthResult> {
     return {
       service: "email",
       status: "not_configured",
-      summary: "No email provider is configured. Reset and invitation emails will stay queued.",
+      summary: config.provider === "brevo"
+        ? "Brevo is selected but BREVO_API_KEY or the sender address is missing. Reset and invitation emails will stay queued."
+        : "No email provider is configured. Reset and invitation emails will stay queued.",
       error_category: "email_not_configured",
       duration_ms: ms(start),
-      details: { provider: config.provider, api_key_configured: false },
+      details: { provider: config.provider, api_key_configured: false, from_configured: Boolean(config.fromEmail) },
     };
   }
+  const provider = config.provider;
+  const endpoint = provider === "brevo" ? "https://api.brevo.com/v3/account" : "https://api.resend.com/domains";
+  const headers: Record<string, string> = provider === "brevo"
+    ? { "api-key": (process.env.BREVO_API_KEY ?? "").trim(), accept: "application/json" }
+    : { Authorization: `Bearer ${(process.env.RESEND_API_KEY ?? "").trim()}` };
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 8000);
     try {
       // Safe read-only connectivity call; does not send mail or change account data.
-      const response = await fetch("https://api.resend.com/domains", {
-        headers: { Authorization: `Bearer ${(process.env.RESEND_API_KEY ?? "").trim()}` },
-        signal: controller.signal,
-      });
+      const response = await fetch(endpoint, { headers, signal: controller.signal });
       if (!response.ok) {
+        const authFailure = response.status === 401 || response.status === 403;
         return {
           service: "email",
           status: "unavailable",
-          summary: `Email provider rejected the connectivity check (${response.status}).`,
-          error_category: "email_provider_auth_or_connectivity",
+          summary: authFailure
+            ? `${provider === "brevo" ? "Brevo" : "Resend"} rejected the API credentials (${response.status}).`
+            : `Email provider rejected the connectivity check (${response.status}).`,
+          error_category: authFailure ? "email_provider_auth" : "email_provider_auth_or_connectivity",
           duration_ms: ms(start),
-          details: { provider: "resend", http_status: response.status },
+          details: { provider, http_status: response.status, auth_failure: authFailure },
         };
       }
       return {
         service: "email",
         status: "healthy",
-        summary: "Resend provider is reachable and credentials are accepted. Provider acceptance still requires webhook confirmation for delivery.",
+        summary: `${provider === "brevo" ? "Brevo" : "Resend"} provider is reachable and credentials are accepted. Provider acceptance still requires webhook confirmation for delivery.`,
         error_category: null,
         duration_ms: ms(start),
-        details: { provider: "resend", http_status: response.status, from_configured: true, webhook_configured: config.webhookConfigured },
+        details: {
+          provider,
+          http_status: response.status,
+          from_configured: true,
+          from_address: config.fromAddress,
+          webhook_configured: config.webhookConfigured,
+        },
       };
     } finally {
       clearTimeout(timer);
@@ -233,7 +246,7 @@ async function checkEmailProvider(): Promise<HealthResult> {
       summary: "Email provider connectivity check failed.",
       error_category: "email_provider_unreachable",
       duration_ms: ms(start),
-      details: { provider: "resend", error: error instanceof Error ? error.message.slice(0, 160) : "Provider error" },
+      details: { provider, error: error instanceof Error ? error.message.slice(0, 160) : "Provider error" },
     };
   }
 }
@@ -259,12 +272,12 @@ async function checkEmailQueue(): Promise<HealthResult> {
     const stale = Number(stats.stale ?? 0);
     const queued = Number(stats.queued ?? 0);
     const config = emailConfig();
-    const degraded = failed > 0 || stale > 0 || (queued > 0 && config.provider !== "resend");
+    const degraded = failed > 0 || stale > 0 || (queued > 0 && !config.providerConfigured);
     return {
       service: "email_queue",
       status: degraded ? "degraded" : "healthy",
       summary: `${queued} queued, ${failed} failed, ${stale} stale, ${Number(stats.sent ?? 0)} accepted by provider, ${Number(stats.delivered ?? 0)} confirmed delivered.`,
-      error_category: failed > 0 ? "email_failures" : stale > 0 ? "email_queue_stale" : queued > 0 && config.provider !== "resend" ? "email_provider_missing" : null,
+      error_category: failed > 0 ? "email_failures" : stale > 0 ? "email_queue_stale" : queued > 0 && !config.providerConfigured ? "email_provider_missing" : null,
       duration_ms: ms(start),
       details: {
         queued, sending: Number(stats.sending ?? 0), failed, bounced: Number(stats.bounced ?? 0),
@@ -780,8 +793,8 @@ export async function getAlertSettings() {
 
 export async function saveAlertSettings(input: Record<string, unknown>, actor: { id: string; name: string }) {
   const service = optionalText(input.service);
-  if (!service || !HEALTH_SERVICES.some((item) => item.key === service)) throw new Error("Choose a valid service.");
   const { ApiError } = await import("./api");
+  if (!service || !HEALTH_SERVICES.some((item) => item.key === service)) throw new ApiError(400, "Choose a valid service.");
   const enabled = input.enabled === undefined ? true : input.enabled === true || input.enabled === "true";
   const severity = ["info", "warning", "critical"].includes(String(input.severity)) ? String(input.severity) : "warning";
   const notifyEmail = optionalText(input.notify_email)?.toLowerCase() ?? null;

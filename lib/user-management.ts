@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { ApiError } from "./api";
 import { query, withTransaction } from "./db";
 import { queueEmail } from "./email";
+import { notifyAccountStatus } from "./email-notifications";
 import { completePasswordReset } from "./password-reset";
 import { hashPassword } from "./password";
 import { isMasterAdminRole, roleLabel } from "./roles";
@@ -142,14 +143,6 @@ export async function revokeInvitation(actor: UsersActor, userId: string, ip?: s
     ip,
   });
   return { revoked };
-}
-
-/** Re-enables the invitation state after a fresh invitation is issued. */
-async function markInvitationIssued(userId: string, actorId: string): Promise<void> {
-  await query(
-    "UPDATE users SET invitation_sent_at = now(), invited_by = $2, must_accept_invite = true, invitation_revoked_at = NULL WHERE id = $1",
-    [userId, actorId],
-  );
 }
 
 async function canActorManageTarget(actor: UsersActor, target: { id: string; role: string; is_active?: boolean }): Promise<boolean> {
@@ -687,6 +680,10 @@ export async function updateManagedUser(
     });
   }
 
+  if (nextActive !== target.is_active) {
+    await notifyAccountStatus({ userId, active: nextActive, actorId: actor.id }).catch(() => undefined);
+  }
+
   const { users } = await listManagedUsers();
   return users.find((item) => item.id === userId) as ManagedUser;
 }
@@ -784,9 +781,12 @@ export async function resendInvitation(
 
   const invitation = await withTransaction(async (client) => {
     const issued = await issueInvitation(client, userId, actor.id);
+    await client.query(
+      "UPDATE users SET invitation_sent_at = now(), invited_by = $2, must_accept_invite = true, invitation_revoked_at = NULL WHERE id = $1",
+      [userId, actor.id],
+    );
     return issued;
   });
-  await markInvitationIssued(userId, actor.id);
   const emailStatus = await queueAccountLinkEmail({
     userId,
     name: target.name,

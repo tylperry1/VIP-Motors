@@ -9,6 +9,7 @@ import { canSupervise, isAdminRole } from "./roles";
 import { BUSINESS_TIMEZONE, businessDateIso } from "./timezone";
 import { isUuid, optionalText, text, validDateString } from "./validation";
 import { addDays, currentWeekStart, mondayOf, weekEndFor } from "./weeks";
+import { notifyBmvRejection, notifyPaymentRecorded } from "./email-notifications";
 
 /*
  * Employee earnings and pay tracking.
@@ -1543,6 +1544,14 @@ export async function recordPayment(
       referenceNumber: fields.referenceNumber,
     },
   });
+
+  await notifyPaymentRecorded({
+    userId,
+    paymentId: result.paymentId,
+    amount: fields.amount,
+    paymentDate: fields.dateReceived,
+    reference: result.paymentNumber,
+  }).catch(() => undefined);
 
   return (await getPaymentById(result.paymentId)) as PaymentItem;
 }
@@ -3086,6 +3095,15 @@ export async function updateSubmissionBmvStatus(
     targetUserId: result.row.earnings_user ?? result.row.submitted_by,
     details: { submissionId, vehicleId: result.row.vehicle_id, bmvStatus, reason, reviewFlagged: result.reviewFlagged, flaggedReports: result.flaggedReports },
   });
+  if (bmvStatus === "rejected") {
+    await notifyBmvRejection({
+      vehicleId: result.row.vehicle_id,
+      submissionId,
+      reason,
+      employeeId: result.row.earnings_user ?? result.row.submitted_by,
+      actorId: actor.id,
+    }).catch(() => undefined);
+  }
   return { bmvStatus, reviewFlagged: result.reviewFlagged, flaggedReports: result.flaggedReports };
 }
 

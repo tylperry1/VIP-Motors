@@ -60,6 +60,7 @@ export function EmailAdminConsole({
   const [logSearch, setLogSearch] = useState("");
 
   const config = (overview.config as Row | undefined) ?? {};
+  const providerStatus = (overview.providerStatus as { code?: string; label?: string } | undefined) ?? null;
   const counts = (overview.counts as Record<string, number> | undefined) ?? {};
   const selected = templates.find((template) => template.type === selectedType) ?? templates[0];
   const override = (selected?.override as Row | null) ?? null;
@@ -206,6 +207,23 @@ export function EmailAdminConsole({
     }
   }
 
+  async function runQueueAction(action: string, label: string) {
+    setError(null);
+    setNotice(null);
+    setBusy(true);
+    try {
+      const response = await fetch(`/api/admin/email?action=${encodeURIComponent(action)}`, { cache: "no-store" });
+      const payload = (await response.json().catch(() => ({}))) as { queued?: number; processed?: number; error?: string };
+      if (!response.ok) throw new Error(payload.error ?? `Could not ${label}.`);
+      setNotice(`${label}: ${payload.queued ?? payload.processed ?? 0} email(s) queued or processed.`);
+      await reload();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : `Could not ${label}.`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function sendAnnouncement(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
@@ -269,6 +287,7 @@ export function EmailAdminConsole({
               <h2 className="text-sm font-semibold text-slate-900">Provider Configuration Status</h2>
               <dl className="mt-3 space-y-2 text-xs">
                 <div className="flex justify-between gap-3"><dt className="text-slate-500">Provider</dt><dd className="font-semibold text-slate-900">{providerLabel}</dd></div>
+                <div className="flex justify-between gap-3"><dt className="text-slate-500">Connection status</dt><dd><Badge tone={providerStatus?.code === "connected" ? "green" : providerStatus?.code === "test_mode" ? "blue" : providerStatus?.code === "authentication_failed" || providerStatus?.code === "provider_unavailable" ? "red" : "yellow"}>{providerStatus?.label ?? (config.providerConfigured ? "Not Checked" : "Configuration Missing")}</Badge></dd></div>
                 <div className="flex justify-between gap-3"><dt className="text-slate-500">Provider configured</dt><dd><Badge tone={config.providerConfigured ? "green" : "yellow"}>{config.providerConfigured ? "Configured" : "Not Configured"}</Badge></dd></div>
                 <div className="flex justify-between gap-3"><dt className="text-slate-500">From address</dt><dd className="text-right font-medium text-slate-800">{s(config.fromAddress)}</dd></div>
                 <div className="flex justify-between gap-3"><dt className="text-slate-500">Canonical APP_URL</dt><dd className="text-right font-medium text-slate-800">{s(config.appUrl) || "Not configured"}</dd></div>
@@ -295,7 +314,11 @@ export function EmailAdminConsole({
                     </div>
                     <button type="submit" className="btn-secondary" disabled={busy}>Send Test Email</button>
                   </form>
-                  <button type="button" className="btn-secondary" onClick={processQueue} disabled={busy}>Process Due Queue</button>
+                  <div className="flex flex-wrap gap-2">
+                    <button type="button" className="btn-secondary" onClick={processQueue} disabled={busy}>Process Due Queue</button>
+                    <button type="button" className="btn-secondary" onClick={() => void runQueueAction("deadline-reminders", "Deadline reminders")} disabled={busy}>Send Deadline Reminders</button>
+                    <button type="button" className="btn-secondary" onClick={() => void runQueueAction("weekly-summaries", "Weekly summaries")} disabled={busy}>Send Weekly Summaries</button>
+                  </div>
                 </div>
               ) : <p className="mt-3 text-xs text-slate-500">Test sending and queue processing require explicit email administration permission.</p>}
             </div>
