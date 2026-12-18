@@ -3,12 +3,16 @@ import Link from "next/link";
 import { EmailAdminConsole } from "@/components/admin/EmailAdminConsole";
 import { accessHas, loadAccessContext } from "@/lib/access";
 import { requirePageUser } from "@/lib/auth";
+import { getEmailProviderAdminData } from "@/lib/email-provider";
 import { getEmailAdminData } from "@/lib/system-health";
 
 export const dynamic = "force-dynamic";
-export const metadata: Metadata = { title: "Email & Notifications" };
+export const metadata: Metadata = { title: "Email & Communications" };
 
-export default async function EmailAdminPage() {
+type SearchParams = Promise<Record<string, string | string[] | undefined>>;
+type EmailTab = "overview" | "templates" | "logs" | "settings";
+
+export default async function EmailAdminPage({ searchParams }: { searchParams: SearchParams }) {
   const user = await requirePageUser();
   const access = await loadAccessContext(user);
   if (!accessHas(access, "administration:view")) {
@@ -18,7 +22,15 @@ export default async function EmailAdminPage() {
       </div>
     );
   }
-  const data = await getEmailAdminData();
+  const params = await searchParams;
+  const requestedTab = typeof params.tab === "string" ? params.tab : "overview";
+  const initialTab: EmailTab = ["overview", "templates", "logs", "settings"].includes(requestedTab)
+    ? (requestedTab as EmailTab)
+    : "overview";
+  const [data, provider] = await Promise.all([
+    getEmailAdminData(),
+    access.master ? getEmailProviderAdminData() : Promise.resolve(null),
+  ]);
   const canManage = access.master || accessHas(access, "administration:manage");
 
   return (
@@ -26,9 +38,9 @@ export default async function EmailAdminPage() {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-brand-600">Administration</p>
-          <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900">Email &amp; Notifications</h1>
+          <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900">Email &amp; Communications</h1>
           <p className="mt-1 text-sm text-slate-500">
-            Provider status, templates, delivery logs and notification settings. Provider credentials are never displayed.
+            Manage Brevo provider settings, email templates, delivery logs and notification settings. API keys are encrypted and never displayed.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -44,6 +56,9 @@ export default async function EmailAdminPage() {
           providerLabel={data.providerLabel}
           canManage={canManage}
           actorEmail={user.email}
+          initialProvider={provider}
+          isMaster={access.master}
+          initialTab={initialTab}
         />
       </div>
     </div>

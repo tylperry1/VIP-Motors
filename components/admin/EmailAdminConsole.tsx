@@ -18,8 +18,42 @@ type TemplateItem = {
   override: Row | null;
 };
 
+type ProviderView = {
+  provider: "brevo";
+  configured: boolean;
+  active: boolean;
+  encryptionConfigured: boolean;
+  apiKeyMasked: string | null;
+  senderName: string;
+  senderEmail: string;
+  replyToEmail: string | null;
+  configurationVersion: number;
+  updatedAt: string | null;
+  updatedByName: string | null;
+  lastConnectionStatus: string | null;
+  lastConnectionCheckedAt: string | null;
+  lastSuccessfulConnectionAt: string | null;
+  lastSuccessfulTestEmailAt: string | null;
+  lastSuccessfulEmailAt: string | null;
+  disconnectedAt: string | null;
+  status: { code: string; label: string; message: string };
+};
+
+type ConsoleTab = "overview" | "templates" | "logs" | "settings";
+
 function s(value: unknown): string {
   return value === null || value === undefined ? "" : String(value);
+}
+
+function dateTime(value: unknown): string {
+  return value ? new Date(String(value)).toLocaleString() : "—";
+}
+
+function providerTone(code: string): "green" | "yellow" | "red" | "blue" | "slate" {
+  if (code === "connected") return "green";
+  if (code === "test_mode") return "blue";
+  if (["invalid_api_key", "authentication_failed", "provider_unavailable", "connection_failed", "sender_configuration_issue"].includes(code)) return "red";
+  return "yellow";
 }
 
 function statusTone(status: string): "green" | "yellow" | "red" | "blue" | "slate" {
@@ -37,6 +71,9 @@ export function EmailAdminConsole({
   providerLabel,
   canManage,
   actorEmail,
+  initialProvider = null,
+  isMaster = false,
+  initialTab = "overview",
 }: {
   initialOverview: Row;
   initialTemplates: TemplateItem[];
@@ -44,8 +81,11 @@ export function EmailAdminConsole({
   providerLabel: string;
   canManage: boolean;
   actorEmail: string;
+  initialProvider?: ProviderView | null;
+  isMaster?: boolean;
+  initialTab?: ConsoleTab;
 }) {
-  const [tab, setTab] = useState<"overview" | "templates" | "logs" | "settings">("overview");
+  const [tab, setTab] = useState<ConsoleTab>(initialTab);
   const [overview, setOverview] = useState(initialOverview);
   const [templates, setTemplates] = useState(initialTemplates);
   const [deliveries, setDeliveries] = useState(initialDeliveries);
@@ -58,6 +98,13 @@ export function EmailAdminConsole({
   const [logStatus, setLogStatus] = useState("");
   const [logType, setLogType] = useState("");
   const [logSearch, setLogSearch] = useState("");
+  const [provider, setProvider] = useState<ProviderView | null>(initialProvider);
+  const [senderName, setSenderName] = useState(initialProvider?.senderName ?? "VIP Motors");
+  const [senderEmail, setSenderEmail] = useState(initialProvider?.senderEmail ?? "tysales26@gmail.com");
+  const [replyToEmail, setReplyToEmail] = useState(initialProvider?.replyToEmail ?? "tysales26@gmail.com");
+  const [apiKeyInput, setApiKeyInput] = useState("");
+  const [testRecipient, setTestRecipient] = useState(actorEmail);
+  const [providerBusy, setProviderBusy] = useState(false);
 
   const config = (overview.config as Row | undefined) ?? {};
   const providerStatus = (overview.providerStatus as { code?: string; label?: string } | undefined) ?? null;
@@ -249,7 +296,123 @@ export function EmailAdminConsole({
     }
   }
 
-  const tabs: Array<[typeof tab, string]> = [
+  function applyProvider(next: ProviderView | null | undefined) {
+    if (!next) return;
+    setProvider(next);
+    setSenderName(next.senderName);
+    setSenderEmail(next.senderEmail);
+    setReplyToEmail(next.replyToEmail ?? next.senderEmail);
+  }
+
+  async function runProviderAction(
+    body: Record<string, unknown>,
+    onSuccess?: (payload: { provider?: ProviderView; result?: { label?: string; message?: string; code?: string; status?: string } }) => void,
+  ) {
+    setError(null);
+    setNotice(null);
+    setProviderBusy(true);
+    try {
+      let response: Response;
+      try {
+        response = await fetch("/api/admin/email/provider", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+          cache: "no-store",
+        });
+      } catch {
+        throw new Error("Could not reach the server. Try again.");
+      }
+      const payload = (await response.json().catch(() => ({}))) as {
+        provider?: ProviderView;
+        result?: { label?: string; message?: string; code?: string; status?: string };
+        error?: string;
+      };
+      if (!response.ok) throw new Error(payload.error ?? "Could not complete the request. Try again.");
+      if (payload.provider) applyProvider(payload.provider);
+      onSuccess?.(payload);
+      await reload().catch(() => undefined);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not complete the request. Try again.");
+    } finally {
+      setProviderBusy(false);
+    }
+  }
+
+  async function saveProviderConfiguration(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (providerBusy) return;
+    const apiKey = apiKeyInput.trim();
+    await runProviderAction(
+      {
+        action: "save",
+        provider: "brevo",
+        sender_name: senderName,
+        sender_email: senderEmail,
+        reply_to_email: replyToEmail,
+        ...(apiKey ? { api_key: apiKey } : {}),
+      },
+      (payload) => {
+        setApiKeyInput("");
+        setNotice(payload.provider?.configured ? "Configuration saved. The API key is encrypted and will not be shown again." : "Configuration saved.");
+      },
+    );
+  }
+
+  async function updateProviderApiKey() {
+    if (providerBusy) return;
+    const apiKey = apiKeyInput.trim();
+    if (!apiKey) {
+      setError("Enter a new Brevo API key before choosing Update API Key.");
+      setNotice(null);
+      return;
+    }
+    await runProviderAction(
+      {
+        action: "update_key",
+        provider: "brevo",
+        sender_name: senderName,
+        sender_email: senderEmail,
+        reply_to_email: replyToEmail,
+        api_key: apiKey,
+      },
+      () => {
+        setApiKeyInput("");
+        setNotice("API key validated and updated. The new key is encrypted and will not be shown again.");
+      },
+    );
+  }
+
+  async function testProviderConnection() {
+    if (providerBusy) return;
+    await runProviderAction({ action: "test_connection" }, (payload) => {
+      const result = payload.result;
+      setNotice(`Connection result: ${result?.label ?? "Checked"}. ${result?.message ?? "Connection check finished."}`);
+    });
+  }
+
+  async function sendProviderTestEmailAction() {
+    if (providerBusy) return;
+    const to = testRecipient.trim();
+    if (!to) {
+      setError("Enter a test recipient email address.");
+      setNotice(null);
+      return;
+    }
+    await runProviderAction({ action: "test_email", to }, () => {
+      setNotice("Brevo accepted the test email. Check the recipient inbox. Provider acceptance is not confirmed delivery.");
+    });
+  }
+
+  async function disconnectProvider() {
+    if (providerBusy) return;
+    if (!window.confirm("Disconnect Brevo? New email delivery will pause until you reconnect.")) return;
+    await runProviderAction({ action: "disconnect" }, () => {
+      setNotice("Brevo disconnected. New email delivery is paused. Templates, delivery history and queued emails are preserved.");
+    });
+  }
+
+  const tabs: Array<[ConsoleTab, string]> = [
     ["overview", "Email Overview"],
     ["templates", "Templates"],
     ["logs", "Delivery Logs"],
@@ -271,6 +434,96 @@ export function EmailAdminConsole({
 
       {tab === "overview" ? (
         <>
+          {isMaster && provider ? (
+            <div className="space-y-4">
+              {!provider.encryptionConfigured ? (
+                <div role="alert" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                  Secure credential storage is not configured on the server. Contact the system owner before saving an API key.
+                </div>
+              ) : null}
+              {provider.configured && !provider.active ? (
+                <div role="alert" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                  Brevo is disconnected. New email delivery is paused and queued emails will wait until you reconnect. Templates and delivery history are preserved.
+                </div>
+              ) : null}
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
+                <div className="card p-4">
+                  <h2 className="text-sm font-semibold text-slate-900">BREVO API CONFIGURATION</h2>
+                  <p className="mt-1 text-xs leading-relaxed text-slate-500">
+                    Manage the Brevo integration here. The API key is encrypted before storage and is never shown again. Only Master Admin can change these settings.
+                  </p>
+                  <form onSubmit={saveProviderConfiguration} className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <label htmlFor="brevo-provider" className="label">Provider</label>
+                      <input id="brevo-provider" className="input" value="Brevo" readOnly disabled />
+                    </div>
+                    <div>
+                      <label htmlFor="brevo-api-key" className="label">API Key</label>
+                      <input
+                        id="brevo-api-key"
+                        type="password"
+                        className="input"
+                        value={apiKeyInput}
+                        onChange={(event) => setApiKeyInput(event.target.value)}
+                        placeholder={provider.apiKeyMasked ? `Saved key: ${provider.apiKeyMasked}. Enter a new key to replace it.` : "Enter Brevo API key"}
+                        autoComplete="new-password"
+                        spellCheck={false}
+                        disabled={providerBusy}
+                      />
+                      <p className="mt-1 text-[11px] text-slate-500">
+                        {provider.apiKeyMasked ? `Saved API key: ${provider.apiKeyMasked}. It is never shown again.` : "No API key saved yet."}
+                      </p>
+                    </div>
+                    <div>
+                      <label htmlFor="brevo-sender-name" className="label">Sender Name</label>
+                      <input id="brevo-sender-name" className="input" value={senderName} onChange={(event) => setSenderName(event.target.value)} maxLength={120} disabled={providerBusy} />
+                    </div>
+                    <div>
+                      <label htmlFor="brevo-sender-email" className="label">Sender Email</label>
+                      <input id="brevo-sender-email" type="email" className="input" value={senderEmail} onChange={(event) => setSenderEmail(event.target.value)} maxLength={320} disabled={providerBusy} />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label htmlFor="brevo-reply-to" className="label">Reply-To Email</label>
+                      <input id="brevo-reply-to" type="email" className="input" value={replyToEmail} onChange={(event) => setReplyToEmail(event.target.value)} maxLength={320} disabled={providerBusy} />
+                      <p className="mt-1 text-[11px] text-slate-500">If Reply-To matches the sender, Brevo automatically omits Reply-To to protect deliverability.</p>
+                    </div>
+                    <div className="sm:col-span-2 flex flex-wrap gap-2">
+                      <button type="submit" className="btn-primary" disabled={providerBusy}>{providerBusy ? "Working…" : "Save Configuration"}</button>
+                      <button type="button" className="btn-secondary" onClick={updateProviderApiKey} disabled={providerBusy || !apiKeyInput.trim()}>Update API Key</button>
+                      <button type="button" className="btn-secondary" onClick={testProviderConnection} disabled={providerBusy}>Test Connection</button>
+                      <button type="button" className="btn-secondary" onClick={disconnectProvider} disabled={providerBusy || !provider.configured || !provider.active}>Disconnect Provider</button>
+                    </div>
+                  </form>
+                  <div className="mt-4 flex flex-col gap-2 border-t border-slate-100 pt-4 sm:flex-row sm:items-end">
+                    <div className="min-w-0 flex-1">
+                      <label htmlFor="brevo-test-recipient" className="label">Test recipient email</label>
+                      <input id="brevo-test-recipient" type="email" className="input" value={testRecipient} onChange={(event) => setTestRecipient(event.target.value)} placeholder="recipient@example.com" disabled={providerBusy} />
+                    </div>
+                    <button type="button" className="btn-secondary" onClick={sendProviderTestEmailAction} disabled={providerBusy || !provider.configured || !provider.active}>Send Test Email</button>
+                  </div>
+                </div>
+                <div className="card p-4">
+                  <h2 className="text-sm font-semibold text-slate-900">Email Provider Status</h2>
+                  <dl className="mt-3 space-y-2 text-xs">
+                    <div className="flex justify-between gap-3"><dt className="text-slate-500">Email Provider</dt><dd className="font-semibold text-slate-900">Brevo</dd></div>
+                    <div className="flex justify-between gap-3"><dt className="text-slate-500">Connection</dt><dd><Badge tone={providerTone(provider.status.code)}>{provider.status.label}</Badge></dd></div>
+                    <div className="flex justify-between gap-3"><dt className="text-slate-500">Sender</dt><dd className="text-right font-medium text-slate-800">{provider.senderName} &lt;{provider.senderEmail}&gt;</dd></div>
+                    <div className="flex justify-between gap-3"><dt className="text-slate-500">Last Test</dt><dd className="text-right font-medium text-slate-800">{dateTime(provider.lastSuccessfulTestEmailAt)}</dd></div>
+                    <div className="flex justify-between gap-3"><dt className="text-slate-500">Last Email Sent</dt><dd className="text-right font-medium text-slate-800">{dateTime(provider.lastSuccessfulEmailAt)}</dd></div>
+                    <div className="flex justify-between gap-3"><dt className="text-slate-500">Last Successful Connection</dt><dd className="text-right font-medium text-slate-800">{dateTime(provider.lastSuccessfulConnectionAt)}</dd></div>
+                    <div className="flex justify-between gap-3"><dt className="text-slate-500">Last Configuration Update</dt><dd className="text-right font-medium text-slate-800">{dateTime(provider.updatedAt)}{provider.updatedByName ? ` · ${provider.updatedByName}` : ""}</dd></div>
+                    <div className="flex justify-between gap-3"><dt className="text-slate-500">Saved API Key</dt><dd className="text-right font-mono text-[11px] text-slate-700">{provider.apiKeyMasked ?? "Not saved"}</dd></div>
+                  </dl>
+                  <p className="mt-3 text-[11px] leading-relaxed text-slate-500">{provider.status.message}</p>
+                  <div className="mt-4 flex flex-wrap gap-2">
+                    <Link href="/settings/admin/email?tab=templates" className="btn-secondary">Email Templates</Link>
+                    <Link href="/settings/admin/email?tab=logs" className="btn-secondary">Delivery Logs</Link>
+                    <Link href="/settings/admin/email?tab=settings" className="btn-secondary">Notification Settings</Link>
+                  </div>
+                </div>
+              </div>
+            </div>
+          ) : null}
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-8">
             {[
               ["queued", "Queued"], ["sending", "Sending"], ["sent", "Accepted by provider"], ["delivered", "Confirmed delivered"],
@@ -287,7 +540,7 @@ export function EmailAdminConsole({
               <h2 className="text-sm font-semibold text-slate-900">Provider Configuration Status</h2>
               <dl className="mt-3 space-y-2 text-xs">
                 <div className="flex justify-between gap-3"><dt className="text-slate-500">Provider</dt><dd className="font-semibold text-slate-900">{providerLabel}</dd></div>
-                <div className="flex justify-between gap-3"><dt className="text-slate-500">Connection status</dt><dd><Badge tone={providerStatus?.code === "connected" ? "green" : providerStatus?.code === "test_mode" ? "blue" : providerStatus?.code === "authentication_failed" || providerStatus?.code === "provider_unavailable" ? "red" : "yellow"}>{providerStatus?.label ?? (config.providerConfigured ? "Not Checked" : "Configuration Missing")}</Badge></dd></div>
+                <div className="flex justify-between gap-3"><dt className="text-slate-500">Connection status</dt><dd><Badge tone={providerTone(providerStatus?.code ?? "")}>{providerStatus?.label ?? (config.providerConfigured ? "Not Checked" : "Configuration Missing")}</Badge></dd></div>
                 <div className="flex justify-between gap-3"><dt className="text-slate-500">Provider configured</dt><dd><Badge tone={config.providerConfigured ? "green" : "yellow"}>{config.providerConfigured ? "Configured" : "Not Configured"}</Badge></dd></div>
                 <div className="flex justify-between gap-3"><dt className="text-slate-500">From address</dt><dd className="text-right font-medium text-slate-800">{s(config.fromAddress)}</dd></div>
                 <div className="flex justify-between gap-3"><dt className="text-slate-500">Canonical APP_URL</dt><dd className="text-right font-medium text-slate-800">{s(config.appUrl) || "Not configured"}</dd></div>

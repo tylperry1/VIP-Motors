@@ -9,6 +9,7 @@ import {
   type EmailPreferenceKey,
   type EmailTemplateOverride,
 } from "./email-templates";
+import { brevoSendTransactionalEmail, getBrevoRuntimeCredential, loadActiveBrevoProvider, markProviderTestEmailSent } from "./email-provider";
 import { businessDateIso } from "./timezone";
 import { isUuid, text } from "./validation";
 
@@ -23,6 +24,10 @@ export type EmailProviderName = "brevo" | "resend" | "console" | "none";
 export type EmailConfig = {
   provider: EmailProviderName;
   providerConfigured: boolean;
+  providerSource: "database" | "environment" | "console" | "none";
+  providerActive: boolean;
+  providerDisconnected: boolean;
+  providerStatus: string | null;
   fromAddress: string;
   fromEmail: string;
   fromName: string;
@@ -44,7 +49,16 @@ function parseAddress(value: string): { name: string; email: string } | null {
   return null;
 }
 
-export function emailConfig(): EmailConfig {
+function configuredAppUrl(): string | null {
+  const appUrlRaw = (process.env.APP_URL ?? "").trim();
+  try {
+    return appUrlRaw ? new URL(appUrlRaw).origin : null;
+  } catch {
+    return null;
+  }
+}
+
+function envEmailConfig(): EmailConfig {
   const raw = (process.env.EMAIL_PROVIDER ?? "").trim().toLowerCase();
   const brevoKey = (process.env.BREVO_API_KEY ?? "").trim();
   const resendKey = (process.env.RESEND_API_KEY ?? "").trim();
@@ -68,13 +82,6 @@ export function emailConfig(): EmailConfig {
     ? (brevoName || legacyFrom?.name || fallbackFrom.name)
     : (legacyFrom?.name || fallbackFrom.name);
   const fromAddress = `${fromName} <${fromEmail}>`;
-  const appUrlRaw = (process.env.APP_URL ?? "").trim();
-  let appUrl: string | null = null;
-  try {
-    if (appUrlRaw) appUrl = new URL(appUrlRaw).origin;
-  } catch {
-    appUrl = null;
-  }
   const webhookSecret = (process.env.BREVO_WEBHOOK_SECRET ?? process.env.EMAIL_WEBHOOK_SECRET ?? "").trim();
   const providerConfigured =
     provider === "console"
@@ -87,19 +94,58 @@ export function emailConfig(): EmailConfig {
   return {
     provider,
     providerConfigured,
+    providerSource: provider === "console" ? "console" : provider === "none" ? "none" : "environment",
+    providerActive: provider !== "none",
+    providerDisconnected: false,
+    providerStatus: null,
     fromAddress,
     fromEmail,
     fromName,
     replyTo: (process.env.EMAIL_REPLY_TO ?? "").trim() || null,
-    appUrl,
+    appUrl: configuredAppUrl(),
     webhookConfigured: Boolean(webhookSecret),
     usingConsoleProvider: provider === "console",
   };
 }
 
+/**
+ * Resolve the active email configuration. The console test adapter always wins
+ * when explicitly selected. Otherwise an active dashboard-managed Brevo record
+ * takes priority over legacy environment variables.
+ */
+export async function getEmailConfig(): Promise<EmailConfig> {
+  const raw = (process.env.EMAIL_PROVIDER ?? "").trim().toLowerCase();
+  if (raw === "console") return envEmailConfig();
+  const provider = await loadActiveBrevoProvider();
+  if (provider.exists) {
+    const fromEmail = provider.senderEmail || "notifications@vipmotors.example.com";
+    const fromName = provider.senderName || "VIP Motors";
+    const webhookSecret = (process.env.BREVO_WEBHOOK_SECRET ?? process.env.EMAIL_WEBHOOK_SECRET ?? "").trim();
+    const providerConfigured = Boolean(
+      provider.active && provider.apiKey && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(fromEmail),
+    );
+    return {
+      provider: "brevo",
+      providerConfigured,
+      providerSource: "database",
+      providerActive: provider.active,
+      providerDisconnected: !provider.active,
+      providerStatus: provider.active ? provider.lastConnectionStatus : "disconnected",
+      fromAddress: `${fromName} <${fromEmail}>`,
+      fromEmail,
+      fromName,
+      replyTo: provider.replyToEmail,
+      appUrl: configuredAppUrl(),
+      webhookConfigured: Boolean(webhookSecret),
+      usingConsoleProvider: false,
+    };
+  }
+  return envEmailConfig();
+}
+
 /** Canonical application origin for links (APP_URL, then Vercel URL; never a forwarded host). */
 export function appOriginFallback(): string {
-  const configured = emailConfig().appUrl;
+  const configured = configuredAppUrl();
   if (configured) return configured;
   const vercel = (process.env.VERCEL_URL ?? "").trim().replace(/^https?:\/\//, "").replace(/\/+$/, "");
   if (vercel) return `https://${vercel}`;
@@ -352,39 +398,25 @@ async function sendViaBrevo(message: {
   text: string;
   replyTo: string | null;
 }): Promise<ProviderResult> {
-  const apiKey = (process.env.BREVO_API_KEY ?? "").trim();
-  if (!apiKey) return { ok: false, error: "BREVO_API_KEY is not configured." };
-  const config = emailConfig();
-  if (!config.providerConfigured) return { ok: false, error: "Brevo sender configuration is incomplete." };
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 10_000);
-  try {
-    const payload: Record<string, unknown> = {
-      sender: { name: config.fromName, email: config.fromEmail },
-      to: [{ email: message.to, ...(message.toName ? { name: message.toName } : {}) }],
-      subject: message.subject,
-      htmlContent: message.html,
-      textContent: message.text,
-    };
-    const replyTo = resolveBrevoReplyTo(message.replyTo || config.replyTo || "", config.fromEmail);
-    if (replyTo) payload.replyTo = { email: replyTo };
-    const response = await fetch("https://api.brevo.com/v3/smtp/email", {
-      method: "POST",
-      headers: { "api-key": apiKey, "content-type": "application/json", accept: "application/json" },
-      body: JSON.stringify(payload),
-      signal: controller.signal,
-    });
-    const body = (await response.json().catch(() => ({}))) as { messageId?: string; message?: string; code?: string; error?: string };
-    if (!response.ok) {
-      const detail = text(body.message || body.error || body.code || "Email provider error").slice(0, 240);
-      return { ok: false, error: `Brevo rejected the message (${response.status}): ${detail}` };
+  const credential = await getBrevoRuntimeCredential();
+  if (!credential.apiKey) {
+    if (credential.disconnected) {
+      return { ok: false, error: "Brevo is disconnected. Update the API key in Email & Communications to reconnect." };
     }
-    return { ok: true, providerMessageId: body.messageId ?? undefined };
-  } catch (error) {
-    return { ok: false, error: error instanceof Error ? `Provider request failed: ${error.message.slice(0, 200)}` : "Provider request failed." };
-  } finally {
-    clearTimeout(timer);
+    return { ok: false, error: "Brevo API key is not configured. Add it in Email & Communications." };
   }
+  const config = await getEmailConfig();
+  if (!config.providerConfigured) return { ok: false, error: "Brevo sender configuration is incomplete." };
+  const payload: Record<string, unknown> = {
+    sender: { name: config.fromName, email: config.fromEmail },
+    to: [{ email: message.to, ...(message.toName ? { name: message.toName } : {}) }],
+    subject: message.subject,
+    htmlContent: message.html,
+    textContent: message.text,
+  };
+  const replyTo = resolveBrevoReplyTo(message.replyTo || config.replyTo || "", config.fromEmail);
+  if (replyTo) payload.replyTo = { email: replyTo };
+  return brevoSendTransactionalEmail(credential.apiKey, payload);
 }
 
 async function sendViaResend(message: {
@@ -396,7 +428,7 @@ async function sendViaResend(message: {
 }): Promise<ProviderResult> {
   const apiKey = (process.env.RESEND_API_KEY ?? "").trim();
   if (!apiKey) return { ok: false, error: "RESEND_API_KEY is not configured." };
-  const config = emailConfig();
+  const config = await getEmailConfig();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 10_000);
   try {
@@ -453,7 +485,7 @@ export async function deliverEmail(deliveryId: string, options: { force?: boolea
     return { status: existing[0]?.status ?? "failed" };
   }
 
-  const config = emailConfig();
+  const config = await getEmailConfig();
   const override = await templateOverride(row.email_type);
   let rendered;
   try {
@@ -470,11 +502,13 @@ export async function deliverEmail(deliveryId: string, options: { force?: boolea
   }
 
   if (!config.providerConfigured) {
-    const reason = config.provider === "brevo"
-      ? "Brevo provider is not configured (missing API key or sender)."
-      : config.provider === "resend"
-        ? "Email provider is not configured (missing API key)."
-        : "Email provider is not configured.";
+    const reason = config.providerDisconnected
+      ? "Brevo is disconnected. Email delivery is paused until the provider is reconnected."
+      : config.provider === "brevo"
+        ? "Brevo provider is not configured (missing API key or sender)."
+        : config.provider === "resend"
+          ? "Email provider is not configured (missing API key)."
+          : "Email provider is not configured.";
     await query("UPDATE email_deliveries SET status = 'queued', failure_reason = $2 WHERE id = $1", [row.id, reason]);
     return { status: "queued", error: reason };
   }
@@ -543,15 +577,12 @@ export async function processDueEmails(limit = 20): Promise<{ processed: number 
     [Math.min(Math.max(limit, 1), 100)],
   );
   let processed = 0;
+  const config = await getEmailConfig();
   for (const row of rows) {
     const result = await deliverEmail(row.id);
-    if (result.status !== "queued" || configHasProvider()) processed += 1;
+    if (result.status !== "queued" || config.providerConfigured) processed += 1;
   }
   return { processed };
-}
-
-function configHasProvider(): boolean {
-  return emailConfig().providerConfigured;
 }
 
 export async function listEmailDeliveries(filters: {
@@ -609,7 +640,14 @@ function providerStatusFrom(
   healthRow?: { status: string; details?: Record<string, unknown> | null },
 ): { code: string; label: string } {
   if (config.provider === "console") return { code: "test_mode", label: "Test Mode (Console)" };
+  if (config.providerDisconnected) return { code: "disconnected", label: "Disconnected" };
   if (!config.providerConfigured) return { code: "configuration_missing", label: "Configuration Missing" };
+  if (config.providerStatus === "connected") return { code: "connected", label: "Connected" };
+  if (config.providerStatus === "invalid_api_key") return { code: "invalid_api_key", label: "Invalid API Key" };
+  if (config.providerStatus === "sender_configuration_issue") return { code: "sender_configuration_issue", label: "Sender Configuration Issue" };
+  if (config.providerStatus === "connection_failed") return { code: "connection_failed", label: "Connection Failed" };
+  if (config.providerStatus === "configuration_missing") return { code: "configuration_missing", label: "Configuration Missing" };
+  if (config.providerSource === "database") return { code: "unknown", label: "Not Checked" };
   if (!healthRow) return { code: "unknown", label: "Not Checked" };
   if (healthRow.status === "healthy") return { code: "connected", label: "Connected" };
   if (healthRow.status === "not_configured") return { code: "configuration_missing", label: "Configuration Missing" };
@@ -643,7 +681,7 @@ export async function getEmailOverview() {
     ).catch(() => []),
   ]);
   const row = counts[0] ?? {};
-  const config = emailConfig();
+  const config = await getEmailConfig();
   return {
     config,
     providerStatus: providerStatusFrom(config, healthRows[0]),
@@ -681,6 +719,39 @@ export async function sendTestEmail(input: { to: string; actorName: string }): P
     idempotencyKey: null,
     attemptNow: true,
   });
+}
+
+/** Sends a branded provider test through the centralized email service. */
+export async function sendProviderTestEmail(
+  input: { to: string; actorName: string },
+  actor: { id: string; name: string; email?: string | null },
+  ip?: string | null,
+): Promise<{ status: string; deliveryId: string | null }> {
+  const to = cleanRecipient(input.to);
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) throw new ApiError(400, "Enter a valid recipient email address.");
+  const config = await getEmailConfig();
+  if (config.provider !== "brevo" || !config.providerConfigured || config.providerDisconnected) {
+    throw new ApiError(409, "Brevo is disconnected or not configured. Save a valid API key before sending a test email.");
+  }
+  const base = appOriginFallback();
+  const result = await queueEmail({
+    type: "provider_test_email",
+    to,
+    toName: "Email test recipient",
+    variables: {
+      name: "Email test recipient",
+      tested_at: new Date().toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short", timeZone: "America/Indiana/Indianapolis" }),
+      requested_by: input.actorName,
+      action_url: base,
+    },
+    idempotencyKey: null,
+    attemptNow: true,
+  });
+  if (result.status !== "sent" || !result.id) {
+    throw new ApiError(502, "Brevo did not accept the test email. Check the API key and sender configuration.");
+  }
+  await markProviderTestEmailSent(actor, result.id, ip);
+  return { status: "sent", deliveryId: result.id };
 }
 
 export async function sendAdministrativeAnnouncement(input: { subject: string; message: string; audience?: string }, actor: { id: string; name: string }): Promise<{ queued: number }> {

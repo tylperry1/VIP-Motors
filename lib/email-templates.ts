@@ -180,6 +180,14 @@ export const EMAIL_TEMPLATES: EmailTemplateDefinition[] = [
     requiredVariables: ["name", "title", "message", "action_url"],
     sampleVariables: { name: "Sample Employee", title: "Office schedule update", message: "Office opens at 9:00 AM tomorrow.", action_url: "https://vipmotors.example.com/dashboard" },
   },
+  {
+    type: "provider_test_email", label: "Provider Test Email", group: "Employee Operations", critical: false, preference: null,
+    defaultSubject: "VIP Motors email configuration test",
+    defaultHeading: "Email configuration test",
+    defaultBody: "Hello {{name}},\n\nThis is a test message from VIP Motors. The email provider accepted this request on {{tested_at}}.\n\nIf you received this message, the Brevo connection and sender configuration are working.\n\nRequested by: {{requested_by}}\n\nOpen VIP Motors: {{action_url}}",
+    requiredVariables: ["name", "tested_at", "requested_by", "action_url"],
+    sampleVariables: { name: "Email test recipient", tested_at: "January 1, 2026 at 9:00 AM", requested_by: "Master Admin", action_url: "https://vipmotors.example.com/dashboard" },
+  },
 ];
 
 const TEMPLATE_MAP = new Map(EMAIL_TEMPLATES.map((template) => [template.type, template]));

@@ -1,7 +1,7 @@
 import { apiHandler, readJson } from "@/lib/api";
 import { requireAccess } from "@/lib/access";
 import { query } from "@/lib/db";
-import { emailConfig, renderPreview, sendTestEmail } from "@/lib/email";
+import { getEmailConfig, renderPreview, sendTestEmail } from "@/lib/email";
 import { emailTemplateDefinition } from "@/lib/email-templates";
 
 export const runtime = "nodejs";
@@ -32,6 +32,7 @@ export async function POST(request: Request) {
       if (!allowed[0]?.allowed) return Response.json({ error: "Test emails can be sent only to an authorized administrator address." }, { status: 403 });
     }
     const result = await sendTestEmail({ to, actorName: user.name });
-    return Response.json({ result, config: { provider: emailConfig().provider, providerConfigured: emailConfig().providerConfigured } }, { status: 201 });
+    const config = await getEmailConfig();
+    return Response.json({ result, config: { provider: config.provider, providerConfigured: config.providerConfigured } }, { status: 201 });
   }, { request, module: "email" });
 }

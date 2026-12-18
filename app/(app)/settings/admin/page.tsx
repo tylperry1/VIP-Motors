@@ -58,10 +58,10 @@ export default async function AdministrationPage() {
       {canViewEmail ? (
         <div className="card mt-5 flex flex-wrap items-center justify-between gap-3 p-4">
           <div>
-            <h2 className="text-sm font-semibold text-slate-900">Email &amp; Notifications</h2>
-            <p className="text-xs text-slate-500">Provider status, templates, delivery logs and notification settings. Secrets are never displayed.</p>
+            <h2 className="text-sm font-semibold text-slate-900">Email &amp; Communications</h2>
+            <p className="text-xs text-slate-500">Brevo provider configuration, templates, delivery logs and notification settings. API keys are never displayed.</p>
           </div>
-          <Link href="/settings/admin/email" className="btn-secondary">Open Email &amp; Notifications</Link>
+          <Link href="/settings/admin/email" className="btn-secondary">Open Email &amp; Communications</Link>
         </div>
       ) : null}
 

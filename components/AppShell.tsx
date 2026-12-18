@@ -188,7 +188,7 @@ export function AppShell({
       label: "ADMINISTRATION",
       items: [
         ...(canSeeUsers ? [{ href: "/settings/admin/users", label: "User Management", icon: UsersIcon }] : []),
-        ...(can(perms, "administration:view") ? [{ href: "/settings/admin/email", label: "Email & Notifications", icon: SendIcon }] : []),
+        ...(can(perms, "administration:view") ? [{ href: "/settings/admin/email", label: "Email & Communications", icon: SendIcon }] : []),
         ...(can(perms, "administration:manage") ? [{ href: "/settings/admin/system-health", label: "System Health", icon: ClockIcon }] : []),
         ...(can(perms, "administration:manage") ? [{ href: "/settings/admin/insurance", label: "Insurance Configuration", icon: CarIcon }] : []),
         { href: "/settings/account", label: "Settings", icon: SettingsIcon, exact: true },

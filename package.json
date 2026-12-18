@@ -11,7 +11,8 @@
     "test:file-headers": "node scripts/test-file-headers.mjs",
     "db:migrate": "node scripts/migrate.mjs",
     "db:backup": "node scripts/backup.mjs",
-    "qa:insurance-email-health": "node scripts/qa-insurance-email-health.mjs"
+    "qa:insurance-email-health": "node scripts/qa-insurance-email-health.mjs",
+    "qa:brevo-provider": "node scripts/qa-brevo-provider.mjs"
   },
   "dependencies": {
     "@vercel/blob": "2.9.0",

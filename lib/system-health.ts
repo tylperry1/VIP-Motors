@@ -3,7 +3,8 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { query, getPool } from "./db";
 import { deleteStoredDocument, putStoredDocument, readStoredDocument } from "./blob";
-import { emailConfig, emailProviderLabel, queueEmail } from "./email";
+import { getEmailConfig, emailProviderLabel, queueEmail } from "./email";
+import { brevoCheckAccount, getBrevoRuntimeCredential } from "./email-provider";
 import { countPasswordResetEvents24h } from "./password-reset";
 import { isUuid, optionalText } from "./validation";
 
@@ -175,7 +176,7 @@ async function checkPasswordResets(): Promise<HealthResult> {
 
 async function checkEmailProvider(): Promise<HealthResult> {
   const start = Date.now();
-  const config = emailConfig();
+  const config = await getEmailConfig();
   if (config.provider === "console") {
     return {
       service: "email",
@@ -190,33 +191,82 @@ async function checkEmailProvider(): Promise<HealthResult> {
     return {
       service: "email",
       status: "not_configured",
-      summary: config.provider === "brevo"
-        ? "Brevo is selected but BREVO_API_KEY or the sender address is missing. Reset and invitation emails will stay queued."
-        : "No email provider is configured. Reset and invitation emails will stay queued.",
+      summary: config.providerDisconnected
+        ? "Brevo is disconnected in Email & Communications. New email delivery is paused and queued emails are preserved."
+        : config.provider === "brevo"
+          ? "Brevo is selected but the API key or sender address is missing. Configure Brevo in Email & Communications."
+          : "No email provider is configured. Reset and invitation emails will stay queued.",
       error_category: "email_not_configured",
       duration_ms: ms(start),
-      details: { provider: config.provider, api_key_configured: false, from_configured: Boolean(config.fromEmail) },
+      details: { provider: config.provider, api_key_configured: false, from_configured: Boolean(config.fromEmail), disconnected: config.providerDisconnected },
+    };
+  }
+  if (config.provider === "brevo") {
+    const credential = await getBrevoRuntimeCredential();
+    if (!credential.apiKey) {
+      return {
+        service: "email",
+        status: "not_configured",
+        summary: "Brevo API key is missing or cannot be read. Update it in Email & Communications.",
+        error_category: "email_not_configured",
+        duration_ms: ms(start),
+        details: { provider: "brevo", api_key_configured: false, from_configured: true },
+      };
+    }
+    const account = await brevoCheckAccount(credential.apiKey);
+    if (account.authFailure) {
+      return {
+        service: "email",
+        status: "unavailable",
+        summary: "Brevo rejected the API key. Update it in Email & Communications.",
+        error_category: "email_provider_auth",
+        duration_ms: ms(start),
+        details: { provider: "brevo", http_status: account.status, auth_failure: true },
+      };
+    }
+    if (!account.ok || account.networkError) {
+      return {
+        service: "email",
+        status: "unavailable",
+        summary: "Brevo connectivity check failed. Try again later.",
+        error_category: "email_provider_unreachable",
+        duration_ms: ms(start),
+        details: { provider: "brevo", http_status: account.status },
+      };
+    }
+    return {
+      service: "email",
+      status: "healthy",
+      summary: "Brevo provider is reachable and the API key is accepted. Provider acceptance still requires webhook confirmation for delivery.",
+      error_category: null,
+      duration_ms: ms(start),
+      details: {
+        provider: "brevo",
+        http_status: account.status,
+        from_configured: true,
+        from_address: config.fromAddress,
+        webhook_configured: config.webhookConfigured,
+        source: credential.source,
+      },
     };
   }
   const provider = config.provider;
-  const endpoint = provider === "brevo" ? "https://api.brevo.com/v3/account" : "https://api.resend.com/domains";
-  const headers: Record<string, string> = provider === "brevo"
-    ? { "api-key": (process.env.BREVO_API_KEY ?? "").trim(), accept: "application/json" }
-    : { Authorization: `Bearer ${(process.env.RESEND_API_KEY ?? "").trim()}` };
+  const resendKey = (process.env.RESEND_API_KEY ?? "").trim();
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 8000);
     try {
       // Safe read-only connectivity call; does not send mail or change account data.
-      const response = await fetch(endpoint, { headers, signal: controller.signal });
+      const response = await fetch("https://api.resend.com/domains", {
+        headers: { Authorization: `Bearer ${resendKey}`, accept: "application/json" },
+        signal: controller.signal,
+      });
       if (!response.ok) {
         const authFailure = response.status === 401 || response.status === 403;
         return {
           service: "email",
           status: "unavailable",
-          summary: authFailure
-            ? `${provider === "brevo" ? "Brevo" : "Resend"} rejected the API credentials (${response.status}).`
-            : `Email provider rejected the connectivity check (${response.status}).`,
+          summary: authFailure ? "Resend rejected the API credentials." : "Email provider rejected the connectivity check.",
           error_category: authFailure ? "email_provider_auth" : "email_provider_auth_or_connectivity",
           duration_ms: ms(start),
           details: { provider, http_status: response.status, auth_failure: authFailure },
@@ -225,7 +275,7 @@ async function checkEmailProvider(): Promise<HealthResult> {
       return {
         service: "email",
         status: "healthy",
-        summary: `${provider === "brevo" ? "Brevo" : "Resend"} provider is reachable and credentials are accepted. Provider acceptance still requires webhook confirmation for delivery.`,
+        summary: "Resend provider is reachable and credentials are accepted. Provider acceptance still requires webhook confirmation for delivery.",
         error_category: null,
         duration_ms: ms(start),
         details: {
@@ -239,14 +289,14 @@ async function checkEmailProvider(): Promise<HealthResult> {
     } finally {
       clearTimeout(timer);
     }
-  } catch (error) {
+  } catch {
     return {
       service: "email",
       status: "unavailable",
       summary: "Email provider connectivity check failed.",
       error_category: "email_provider_unreachable",
       duration_ms: ms(start),
-      details: { provider, error: error instanceof Error ? error.message.slice(0, 160) : "Provider error" },
+      details: { provider, error_category: "email_provider_unreachable" },
     };
   }
 }
@@ -271,7 +321,7 @@ async function checkEmailQueue(): Promise<HealthResult> {
     const failed = Number(stats.failed ?? 0);
     const stale = Number(stats.stale ?? 0);
     const queued = Number(stats.queued ?? 0);
-    const config = emailConfig();
+    const config = await getEmailConfig();
     const degraded = failed > 0 || stale > 0 || (queued > 0 && !config.providerConfigured);
     return {
       service: "email_queue",
