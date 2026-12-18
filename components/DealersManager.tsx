@@ -202,7 +202,7 @@ export function DealersManager({
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex min-w-0 items-start gap-1">
                       <BulkSelectCheckbox id={dealer.id} label={dealer.name} />
-                      <Link href={`/dealers/${dealer.id}`} className="min-w-0 break-words text-base font-bold text-slate-900 hover:text-brand-700">
+                      <Link href={`/dealers/${dealer.id}`} className="inline-flex min-h-[44px] min-w-0 items-center break-words text-base font-bold text-slate-900 hover:text-brand-700">
                         {dealer.name}
                       </Link>
                     </div>

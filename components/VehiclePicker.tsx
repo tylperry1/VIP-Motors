@@ -26,7 +26,7 @@ export function VehiclePicker({
   initialLabel,
   initialSublabel,
   onChange,
-  placeholder = "Search by VIN, year, make or model…",
+  placeholder = "Search vehicles…",
   customerId,
 }: {
   id?: string;
@@ -104,10 +104,8 @@ export function VehiclePicker({
     onClose: () => setOpen(false),
   });
 
-  const display =
-    value && selectedLabel
-      ? `${selectedLabel}${selectedSublabel ? ` · ${selectedSublabel}` : ""}`
-      : placeholder;
+  const display = value && selectedLabel ? selectedLabel : placeholder;
+  const fullDisplay = value && selectedLabel ? `${selectedLabel}${selectedSublabel ? ` · ${selectedSublabel}` : ""}` : undefined;
 
   return (
     <div ref={anchorRef} className="relative min-w-0">
@@ -119,7 +117,7 @@ export function VehiclePicker({
         onToggle={() => setOpen((current) => !current)}
         onClear={clear}
         clearLabel="Clear vehicle"
-        title={value && selectedLabel ? display : undefined}
+        title={fullDisplay}
       />
       <DropdownMenu
         open={open}

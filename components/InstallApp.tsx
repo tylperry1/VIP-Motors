@@ -75,7 +75,7 @@ export function InstallApp() {
             role="dialog"
             aria-modal="true"
             aria-labelledby="install-title"
-            className="relative w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 text-left shadow-xl"
+            className="relative max-h-[calc(100dvh-3rem)] w-full max-w-md overflow-y-auto overscroll-contain rounded-xl border border-slate-200 bg-white p-6 text-left shadow-xl"
           >
             <div className="flex items-start justify-between gap-3">
               <div>

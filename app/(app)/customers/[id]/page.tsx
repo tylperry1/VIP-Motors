@@ -466,7 +466,7 @@ export default async function CustomerProfilePage({ params }: { params: Params }
               <article key={deadline.id} className={`rounded-xl border border-slate-200 border-l-4 p-3 sm:p-4 ${deadline.priorityMeta.borderClassName}`}>
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <Link href={`/transfers/${deadline.id}#deadline`} className="break-words text-sm font-bold text-slate-900 hover:text-brand-700">
+                    <Link href={`/transfers/${deadline.id}#deadline`} className="inline-flex min-h-[44px] items-center break-words text-sm font-bold text-slate-900 hover:text-brand-700">
                       {deadline.vehicle_label}
                     </Link>
                     <p className="mt-0.5 break-all font-mono text-xs text-slate-500">{deadline.vin}</p>
@@ -537,7 +537,7 @@ export default async function CustomerProfilePage({ params }: { params: Params }
               <li key={transfer.id}>
                 <Link href={`/transfers/${transfer.id}`} className="flex items-center justify-between gap-3 px-5 py-3 hover:bg-slate-50">
                   <div className="min-w-0">
-                    <p className="truncate text-sm font-medium text-slate-900">
+                    <p className="break-words text-sm font-medium text-slate-900">
                       {transfer.vehicle_label} · {transfer.vin}
                     </p>
                     <p className="mt-0.5 text-xs text-slate-500">

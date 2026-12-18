@@ -467,7 +467,7 @@ export function TagRulesManager({
                           <div>
                             <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Official source URL</dt>
                             <dd className="mt-0.5 break-all text-sm">
-                              <a href={rule.source_url} target="_blank" rel="noreferrer" className="font-semibold text-brand-700 underline">
+                              <a href={rule.source_url} target="_blank" rel="noreferrer" className="inline-flex min-h-[44px] items-center break-all font-semibold text-brand-700 underline">
                                 {rule.source_url}
                               </a>
                             </dd>

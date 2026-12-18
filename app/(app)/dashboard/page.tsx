@@ -80,7 +80,7 @@ export default async function DashboardPage() {
           </div>
           <Link href="/earnings" className="btn-secondary">Open Earnings &amp; Pay</Link>
         </div>
-        <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <div className="mt-3 grid auto-rows-fr grid-cols-2 gap-2 sm:grid-cols-4">
           <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
             <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">This week hours</p>
             <p className="mt-1 text-lg font-extrabold text-slate-900">{data.hoursThisWeek ?? 0} h</p>
@@ -132,7 +132,7 @@ export default async function DashboardPage() {
             </div>
             <Link href="/vehicles?assignedEmployeeId=${user.id}" className="btn-secondary px-2.5 py-1.5 text-xs">Open my titles</Link>
           </div>
-          <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-5">
+          <div className="mt-3 grid auto-rows-fr grid-cols-2 gap-2 sm:grid-cols-5">
             <Link href="/vehicles?assignedEmployeeId=${user.id}" className="rounded-lg border border-slate-200 bg-slate-50 p-2.5">
               <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Assigned titles</p>
               <p className="mt-0.5 text-xl font-extrabold text-slate-900">{myWork.counts.assigned}</p>
@@ -164,7 +164,7 @@ export default async function DashboardPage() {
                 <ul className="mt-1 divide-y divide-slate-100 text-xs">
                   {myWork.next_actions.slice(0, 6).map((item) => (
                     <li key={String(item.vehicle_id)} className="flex flex-wrap items-center justify-between gap-2 py-1.5">
-                      <Link href={`/vehicles/${item.vehicle_id}#title-operations`} className="font-semibold text-slate-900 hover:text-brand-700">
+                      <Link href={`/vehicles/${item.vehicle_id}#title-operations`} className="inline-flex min-h-[44px] items-center font-semibold text-slate-900 hover:text-brand-700">
                         {String(item.vehicle_label || item.vin)}
                       </Link>
                       <span className="text-slate-500">
@@ -185,13 +185,13 @@ export default async function DashboardPage() {
                 <ul className="mt-1 divide-y divide-slate-100 text-xs">
                   {myWork.overdue_follow_ups.slice(0, 3).map((item) => (
                     <li key={`fu-${String(item.vehicle_id)}`} className="flex items-center justify-between gap-2 py-1.5">
-                      <Link href={`/vehicles/${item.vehicle_id}#title-operations`} className="font-semibold text-red-800 hover:underline">{String(item.vehicle_label || item.vin)}</Link>
+                      <Link href={`/vehicles/${item.vehicle_id}#title-operations`} className="inline-flex min-h-[44px] items-center font-semibold text-red-800 hover:underline">{String(item.vehicle_label || item.vin)}</Link>
                       <span className="text-red-700">Follow-up due {formatDate(String(item.follow_up_date))}</span>
                     </li>
                   ))}
                   {myWork.open_exceptions.slice(0, 3).map((item) => (
                     <li key={`ex-${String(item.id)}`} className="flex items-center justify-between gap-2 py-1.5">
-                      <Link href={`/vehicles/${item.vehicle_id}#title-operations`} className="font-semibold text-slate-900 hover:underline">{String(item.vehicle_label || item.vin)}</Link>
+                      <Link href={`/vehicles/${item.vehicle_id}#title-operations`} className="inline-flex min-h-[44px] items-center font-semibold text-slate-900 hover:underline">{String(item.vehicle_label || item.vin)}</Link>
                       <span className="text-slate-500">{String(item.description).slice(0, 80)}</span>
                     </li>
                   ))}
@@ -216,11 +216,11 @@ export default async function DashboardPage() {
         </Link>
       </div>
 
-      <div className="mt-4 grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 lg:grid-cols-5">
+      <div className="mt-4 grid auto-rows-fr grid-cols-1 gap-3 min-[360px]:grid-cols-2 lg:grid-cols-5">
         {stats.map((stat) => (
-          <Link key={stat.label} href={stat.href} className="card p-4 transition-colors hover:border-brand-300">
-            <p className="text-xs font-medium uppercase tracking-wide text-slate-400">{stat.label}</p>
-            <p className="mt-1 text-2xl font-bold text-slate-900">{stat.value}</p>
+          <Link key={stat.label} href={stat.href} className="card flex min-h-[92px] min-w-0 flex-col justify-between p-4 transition-colors hover:border-brand-300">
+            <p className="break-words text-xs font-medium uppercase leading-snug tracking-wide text-slate-400">{stat.label}</p>
+            <p className="mt-1 text-2xl font-bold leading-none text-slate-900">{stat.value}</p>
           </Link>
         ))}
       </div>
@@ -235,23 +235,23 @@ export default async function DashboardPage() {
               </p>
             </div>
             {titleOps.exceptions_open > 0 ? (
-              <Link href="/vehicles?exception=1" className="rounded-full border border-red-200 bg-red-50 px-2.5 py-1 text-[11px] font-semibold text-red-800">
+              <Link href="/vehicles?exception=1" className="inline-flex min-h-[44px] items-center rounded-full border border-red-200 bg-red-50 px-3 text-[11px] font-semibold text-red-800">
                 {titleOps.exceptions_open} open exception{titleOps.exceptions_open === 1 ? "" : "s"}
               </Link>
             ) : null}
           </div>
-          <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
+          <div className="mt-3 grid auto-rows-fr grid-cols-1 gap-2 min-[360px]:grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
             {titleOps.cards.map((card) => (
               <Link
                 key={card.key}
                 href={card.href}
                 data-title-ops-card={card.key}
-                className={`rounded-lg border p-2.5 transition-colors hover:border-brand-300 hover:bg-brand-50/30 ${
+                className={`flex min-h-[84px] min-w-0 flex-col justify-between rounded-lg border p-3 transition-colors hover:border-brand-300 hover:bg-brand-50/30 ${
                   card.tone === "red" && card.count > 0 ? "border-red-200 bg-red-50/40" : card.tone === "yellow" && card.count > 0 ? "border-amber-200 bg-amber-50/40" : "border-slate-200 bg-slate-50"
                 }`}
               >
-                <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">{card.label}</p>
-                <p className="mt-0.5 text-xl font-extrabold text-slate-900">{card.count}</p>
+                <p className="break-words text-[10px] font-semibold uppercase leading-tight tracking-wide text-slate-500">{card.label}</p>
+                <p className="mt-1 text-2xl font-extrabold leading-none text-slate-900">{card.count}</p>
               </Link>
             ))}
           </div>
@@ -283,7 +283,7 @@ export default async function DashboardPage() {
             </Link>
           </div>
         </div>
-        <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+        <div className="mt-3 grid auto-rows-fr grid-cols-1 gap-2 min-[360px]:grid-cols-2 sm:grid-cols-3 lg:grid-cols-6">
           {[
             { label: "On Track", value: deadlineDashboard.counts.onTrack, href: "/title-deadlines?priority=on_track", accent: "border-l-emerald-500" },
             { label: "Due Soon", value: deadlineDashboard.counts.dueSoon, href: "/title-deadlines?priority=due_soon", accent: "border-l-amber-400" },
@@ -295,16 +295,16 @@ export default async function DashboardPage() {
             <Link
               key={card.label}
               href={card.href}
-              className={`card border-l-4 ${card.accent} p-3 transition-colors hover:border-brand-300`}
+              className={`card flex min-h-[84px] min-w-0 flex-col justify-between border-l-4 ${card.accent} p-3 transition-colors hover:border-brand-300`}
             >
-              <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">{card.label}</p>
-              <p className="mt-1 text-2xl font-bold text-slate-900">{card.value}</p>
+              <p className="break-words text-[10px] font-semibold uppercase leading-tight tracking-wide text-slate-500">{card.label}</p>
+              <p className="mt-1 text-2xl font-bold leading-none text-slate-900">{card.value}</p>
             </Link>
           ))}
         </div>
 
         <div className="card mt-3 overflow-hidden">
-          <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-3 sm:px-5">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-3 sm:px-5">
             <h3 className="text-base font-semibold text-slate-900">Upcoming Customer Title Deadlines</h3>
             <Link href="/title-deadlines" className="btn-tertiary btn-sm">
               View all
@@ -344,7 +344,7 @@ export default async function DashboardPage() {
       </section>
 
       <div className="card mt-4 p-4">
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="text-xs font-medium uppercase tracking-wide text-slate-400">Expenses this month</p>
           <Link href="/expenses" className="btn-tertiary btn-sm">
             Open expenses
@@ -377,7 +377,7 @@ export default async function DashboardPage() {
                         {TITLE_TRANSACTION_TYPES.label(entry.transaction_type)}
                       </Badge>
                     </div>
-                    <p className="mt-0.5 text-xs text-slate-500">
+                    <p className="mt-0.5 break-words text-xs text-slate-500">
                       {entry.transaction_date} · {entry.previous_holder ?? "—"} → {entry.new_holder ?? "—"}
                       {entry.new_location ? ` · ${entry.new_location}` : ""}
                     </p>
@@ -399,9 +399,9 @@ export default async function DashboardPage() {
               {data.activity.map((item) => (
                 <li key={`${item.kind}-${item.id}`}>
                   <Link href={item.href} className="flex items-start justify-between gap-3 px-4 py-3 hover:bg-slate-50 sm:px-5">
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-medium text-slate-900">{item.title}</p>
-                      <p className="truncate text-xs text-slate-500">{item.detail}</p>
+                    <div className="min-w-0 flex-1">
+                      <p className="break-words text-sm font-medium text-slate-900">{item.title}</p>
+                      <p className="break-words text-xs text-slate-500">{item.detail}</p>
                     </div>
                     <div className="shrink-0 text-right">
                       <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">{item.kind}</p>

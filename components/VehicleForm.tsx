@@ -338,7 +338,7 @@ export function VehicleForm({
                   if (deal.dealership_location) setDealershipLocation(deal.dealership_location);
                 }
               }}
-              placeholder={customerId ? "Select existing deal for this customer…" : "Select existing deal…"}
+              placeholder={customerId ? "Select a deal…" : "Select existing deal…"}
             />
           </div>
         </div>

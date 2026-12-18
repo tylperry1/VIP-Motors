@@ -155,7 +155,7 @@ export function GlobalLocationSelector({
       {error ? (
         <span
           role="alert"
-          className="absolute right-0 top-full z-30 mt-1.5 w-56 max-w-[calc(100vw-1.5rem)] rounded-md border border-red-200 bg-red-50 px-2 py-1 text-[11px] text-red-700 shadow"
+          className="mt-1 block rounded-md border border-red-200 bg-red-50 px-2 py-1 text-[11px] text-red-700"
         >
           {error}
         </span>

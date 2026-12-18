@@ -18,13 +18,13 @@ function Modal({
   children: React.ReactNode;
 }) {
   return (
-    <div className="fixed inset-0 z-[60] flex items-start justify-center overflow-y-auto bg-slate-900/50 px-4 py-6">
+    <div className="fixed inset-0 z-[60] flex items-start justify-center overflow-y-auto overscroll-contain bg-slate-900/50 px-4 py-6">
       <button type="button" aria-label="Close" className="fixed inset-0 cursor-default" onClick={onClose} />
       <div
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className="relative my-auto w-full max-w-2xl rounded-xl border border-slate-200 bg-white p-5 shadow-2xl sm:p-6"
+        className="relative my-auto max-h-[calc(100dvh-3rem)] w-full max-w-2xl overflow-y-auto overscroll-contain rounded-xl border border-slate-200 bg-white p-5 shadow-2xl sm:p-6"
       >
         <div className="mb-4 flex items-start justify-between gap-3">
           <h2 className="text-lg font-bold text-slate-900">{title}</h2>

@@ -36,7 +36,7 @@ export function BmvLocationSelect({
   value,
   onChange,
   locations,
-  placeholder = "Search saved BMV locations…",
+  placeholder = "Search BMV offices…",
   emptyLabel = "Not applicable",
   allowClear = true,
   disabled = false,

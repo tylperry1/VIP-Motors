@@ -104,7 +104,7 @@ export function EarningsReconciliationPanel() {
       {!report && !error ? <p className="mt-3 text-sm text-slate-500">Loading reconciliation…</p> : null}
       {report ? (
         <>
-          <div className="mt-3 flex flex-wrap gap-2">
+          <div className="mt-3 grid auto-rows-fr grid-cols-1 gap-2 min-[360px]:grid-cols-2 sm:grid-cols-3 lg:grid-cols-4">
             {SECTIONS.map((section) => {
               const count = report.counts[section.countKey] ?? 0;
               return (
@@ -112,10 +112,10 @@ export function EarningsReconciliationPanel() {
                   key={section.countKey}
                   type="button"
                   onClick={() => setOpenKey(section.countKey)}
-                  className={`rounded-lg border px-2.5 py-1.5 text-left text-xs ${openKey === section.countKey ? "border-brand-400 bg-brand-50" : count > 0 ? "border-amber-200 bg-amber-50/60" : "border-slate-200 bg-slate-50"}`}
+                  className={`flex min-h-[64px] min-w-0 flex-col items-start justify-between gap-1 rounded-lg border p-2.5 text-left text-xs ${openKey === section.countKey ? "border-brand-400 bg-brand-50" : count > 0 ? "border-amber-200 bg-amber-50/60" : "border-slate-200 bg-slate-50"}`}
                 >
-                  <span className="block font-semibold text-slate-700">{section.title}</span>
-                  <span className="text-base font-extrabold text-slate-900">{count}</span>
+                  <span className="break-words font-semibold leading-tight text-slate-700">{section.title}</span>
+                  <span className="text-base font-extrabold leading-none text-slate-900">{count}</span>
                 </button>
               );
             })}

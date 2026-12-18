@@ -338,7 +338,7 @@ export function ExpenseForm({
             value={customerId}
             initialLabel={customerLabel}
             onChange={(customer) => selectCustomer(customer ? { id: customer.id, name: customer.name } : null)}
-            placeholder="Search customers or add a new one…"
+            placeholder="Search customers…"
           />
           {fieldErrors.customer_id ? <p className="field-error">{fieldErrors.customer_id}</p> : null}
           {customerId ? (
@@ -356,9 +356,7 @@ export function ExpenseForm({
             initialSublabel={vehicleVin}
             onChange={selectVehicle}
             customerId={customerId || undefined}
-            placeholder={
-              customerId ? "Search customer vehicles…" : "Search VIN, year/make/model or vehicle ID…"
-            }
+            placeholder={customerId ? "Search customer vehicles…" : "Search vehicles…"}
           />
           {fieldErrors.vehicle_id ? <p className="field-error">{fieldErrors.vehicle_id}</p> : null}
         </div>

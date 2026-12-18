@@ -114,7 +114,7 @@ export default async function TransfersPage({ searchParams }: { searchParams: Se
         </div>
       </form>
 
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-sm text-slate-600">
+      <div className="mt-4 flex flex-col gap-1 text-sm text-slate-600 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-2">
         <span>
           {transfers.length} transfer{transfers.length === 1 ? "" : "s"} match {location.label}
           {outstanding ? " (outstanding)" : ""}
@@ -141,7 +141,7 @@ export default async function TransfersPage({ searchParams }: { searchParams: Se
                   <div className="min-w-0">
                   <Link
                     href={`/transfers/${transfer.id}`}
-                    className="text-base font-bold leading-snug text-slate-900 hover:text-brand-700"
+                    className="inline-flex min-h-[44px] items-center text-base font-bold leading-snug text-slate-900 hover:text-brand-700"
                   >
                     {transfer.customer_name || transfer.linked_customer_name || "—"}
                   </Link>
@@ -160,7 +160,7 @@ export default async function TransfersPage({ searchParams }: { searchParams: Se
                 </div>
               ) : null}
               <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
-                <Link href={`/vehicles/${transfer.vehicle_id}`} className="text-sm font-semibold text-slate-900 hover:text-brand-700">
+                <Link href={`/vehicles/${transfer.vehicle_id}`} className="inline-flex min-h-[44px] items-center text-sm font-semibold text-slate-900 hover:text-brand-700">
                   {transfer.vehicle_label}
                 </Link>
                 <p className="mt-0.5 break-all font-mono text-xs text-slate-500">{transfer.vin}</p>

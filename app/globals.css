@@ -112,7 +112,7 @@
 
   /* Every form control fills its parent and can shrink. This keeps padding,
      borders and internal icons inside the field on narrow screens. */
-  main input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="range"]),
+  main input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="range"]):not([type="file"]),
   main select:not([multiple]),
   main textarea {
     width: 100%;
@@ -1009,21 +1009,13 @@ button.dropdown-control.has-clear {
 }
 
 .global-location-header {
-  width: min(42vw, 220px);
-  min-width: 96px;
+  width: 100%;
+  min-width: 0;
 }
 
 .global-location-header select {
   width: 100%;
   text-overflow: ellipsis;
-}
-
-/* Narrow phones trim the header dropdown padding so its label stays readable. */
-@media (max-width: 379px) {
-  .global-location-header select {
-    padding-left: 0.5rem;
-    padding-right: 1.5rem;
-  }
 }
 
 .global-location-nav select {
@@ -1054,6 +1046,21 @@ button.dropdown-control.has-clear {
     font-size: var(--dropdown-font-size-mobile);
   }
 
+  /* Long selected values and placeholders wrap instead of clipping on phones and tablets. */
+  .dropdown-control {
+    height: auto;
+    padding-top: 9px;
+    padding-bottom: 9px;
+  }
+
+  .dropdown-value {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    overflow-wrap: anywhere;
+    line-height: 1.3;
+  }
+
   select.select-sm:not([multiple]) {
     height: 44px;
     min-height: 44px;
@@ -1080,6 +1087,62 @@ button.dropdown-control.has-clear {
   }
 }
 
+/* --------------------------------------------------------------------------
+   App shell layout: safe-area padding, modal scroll lock and mobile targets.
+   -------------------------------------------------------------------------- */
+.app-header {
+  padding-left: max(0.75rem, env(safe-area-inset-left));
+  padding-right: max(0.75rem, env(safe-area-inset-right));
+}
+
+.app-main {
+  padding-left: max(0.75rem, env(safe-area-inset-left));
+  padding-right: max(0.75rem, env(safe-area-inset-right));
+}
+
+.mobile-bottom-nav {
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+}
+
+.more-sheet {
+  padding-left: max(1rem, env(safe-area-inset-left));
+  padding-right: max(1rem, env(safe-area-inset-right));
+}
+
+@media (min-width: 640px) {
+  .app-header,
+  .app-main {
+    padding-left: max(1.5rem, env(safe-area-inset-left));
+    padding-right: max(1.5rem, env(safe-area-inset-right));
+  }
+}
+
+@media (min-width: 1024px) {
+  .app-header,
+  .app-main {
+    padding-left: max(2rem, env(safe-area-inset-left));
+    padding-right: max(2rem, env(safe-area-inset-right));
+  }
+}
+
+/* Lock the page behind any open modal or sheet so only the dialog scrolls. */
+html:has([aria-modal="true"]),
+body:has([aria-modal="true"]) {
+  overflow: hidden;
+}
+
+[role="dialog"] {
+  overscroll-behavior: contain;
+}
+
+@media (max-width: 1023px), (pointer: coarse) {
+  input[type="checkbox"],
+  input[type="radio"] {
+    width: 1.25rem;
+    height: 1.25rem;
+  }
+}
 
 @media print {
   aside,

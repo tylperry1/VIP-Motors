@@ -560,7 +560,7 @@ export default async function VehicleDetailPage({ params }: { params: Params }) 
                     {showParty ? (
                       <HistoryField label="Dealer / customer / agency">
                         {entry.customer_id && entry.party_type === "customer" ? (
-                          <Link href={`/customers/${entry.customer_id}`} className="font-semibold text-brand-700">
+                          <Link href={`/customers/${entry.customer_id}`} className="inline-flex min-h-[44px] items-center font-semibold text-brand-700">
                             {party}
                           </Link>
                         ) : (
@@ -722,7 +722,7 @@ export default async function VehicleDetailPage({ params }: { params: Params }) 
           <h2 className="text-base font-bold uppercase tracking-wide text-slate-900">Customer Title Transfers</h2>
           <Link
             href={`/transfers/new?vehicleId=${vehicle.id}`}
-            className="text-xs font-semibold text-brand-700 hover:text-brand-600"
+            className="inline-flex min-h-[44px] items-center text-xs font-semibold text-brand-700 hover:text-brand-600"
           >
             New transfer
           </Link>

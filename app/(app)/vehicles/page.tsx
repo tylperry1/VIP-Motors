@@ -139,7 +139,7 @@ export default async function VehiclesPage({ searchParams }: { searchParams: Sea
             originating deal; vehicle and title locations are filtered separately.
           </p>
         </div>
-        <div className="grid w-full shrink-0 grid-cols-1 gap-2 min-[420px]:flex min-[420px]:flex-nowrap min-[420px]:justify-end sm:w-auto">
+        <div className="grid w-full shrink-0 grid-cols-1 gap-2 min-[420px]:flex min-[420px]:flex-wrap min-[420px]:justify-end sm:w-auto">
           <Link href="/title-records" className="btn-secondary w-full min-[420px]:w-auto">
             <FileIcon /> Title Records
           </Link>

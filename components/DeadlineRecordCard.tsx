@@ -37,7 +37,7 @@ export function DeadlineRecordCard({ record }: { record: DeadlineRecord }) {
     <article className={`card overflow-hidden border-l-4 ${meta.borderClassName} p-4 sm:p-5`}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 flex-1">
-          <Link href={`/transfers/${record.id}#deadline`} className="break-words text-lg font-bold leading-snug text-slate-900 hover:text-brand-700">
+          <Link href={`/transfers/${record.id}#deadline`} className="inline-flex min-h-[44px] items-center break-words text-lg font-bold leading-snug text-slate-900 hover:text-brand-700">
             {record.display_customer_name || record.customer_name || "Customer title transfer"}
           </Link>
           <p className="mt-0.5 break-all font-mono text-xs text-slate-500">VIN {record.vin}</p>
@@ -92,7 +92,7 @@ export function DeadlineRecordCard({ record }: { record: DeadlineRecord }) {
       ) : null}
 
       <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
-        <Link href={`/vehicles/${record.vehicle_id}`} className="break-words text-sm font-semibold text-slate-900 hover:text-brand-700">
+        <Link href={`/vehicles/${record.vehicle_id}`} className="inline-flex min-h-[44px] items-center break-words text-sm font-semibold text-slate-900 hover:text-brand-700">
           {record.vehicle_label}
         </Link>
         <p className="mt-0.5 break-all font-mono text-xs text-slate-500">{record.vin}</p>
