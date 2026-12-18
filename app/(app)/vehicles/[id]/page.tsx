@@ -8,24 +8,27 @@ import { BmvWorkflowSummaryList } from "@/components/BmvWorkflowSummaryList";
 import { BulkActionBar, BulkSelectCheckbox, BulkSelectionProvider } from "@/components/BulkSelection";
 import { TitleManagementPanel } from "@/components/TitleManagementPanel";
 import { TitleOperationsPanel } from "@/components/TitleOperationsPanel";
+import { TransactionWorkspaceList } from "@/components/TransactionWorkspaceList";
 import { ReceiptList } from "@/components/ReceiptPreviewList";
 import { VehicleAddExpenseButton } from "@/components/VehicleAddExpenseButton";
-import { VehicleForm } from "@/components/VehicleForm";
-import { VehicleStatusSummary } from "@/components/VehicleStatusSummary";
+import { VehicleEditButton } from "@/components/VehicleEditButton";
+import { VehicleWorkspaceTabs } from "@/components/VehicleWorkspaceTabs";
+import { normalizeVehicleWorkspaceTab, type VehicleWorkspaceTabKey } from "@/lib/vehicle-workspace-tabs";
 import { requirePageUser } from "@/lib/auth";
-import { accessHas, canViewAllEarnings, loadAccessContext } from "@/lib/access";
+import { accessHas, canViewAllEarnings, canViewTitleCompensation, loadAccessContext } from "@/lib/access";
 import { query } from "@/lib/db";
 import { accessLocationScope, locationScopeClause, locationScopeMatches } from "@/lib/location-filter";
 import { canBulkArchive, canBulkPermanentDelete } from "@/lib/bulk-action-types";
 import { isAdminRole } from "@/lib/roles";
 import { listAttachmentsForExpenses, listAttachmentsForVehicle } from "@/lib/attachments";
 import { listBmvWorkflowsForVehicle } from "@/lib/bmv-documents";
+import { listInsuranceDetailsForVehicle } from "@/lib/insurance";
 import { listBmvLocations } from "@/lib/bmv-locations";
 import {
   EXPENSE_CATEGORIES,
   PAYMENT_METHODS,
-  BMV_SUBMISSION_STATUSES,
   stateLabel,
+  TITLE_PROCESSING_STATUSES,
   TITLE_STATUSES,
   TITLE_TRANSACTION_CATEGORIES,
   TITLE_TRANSACTION_TYPES,
@@ -34,7 +37,7 @@ import {
 } from "@/lib/constants";
 import { listExpensesForVehicle } from "@/lib/expenses";
 import { bmvLocationAddressLine, bmvLocationLabel, bmvSnapshotToLocation } from "@/lib/bmv-location-format";
-import { formatDate, formatMoney } from "@/lib/format";
+import { formatDate, formatDateTime, formatMoney } from "@/lib/format";
 import { DEADLINE_PAYMENT_STATUSES } from "@/lib/constants";
 import { expirationTypeLabel, formatDaysRemaining } from "@/lib/title-deadline-calc";
 import { listDeadlinesForVehicle } from "@/lib/title-deadlines";
@@ -43,10 +46,17 @@ import { getTitleOperationsBundle } from "@/lib/title-operations";
 import { getTitleRecord, listTitleTransactions } from "@/lib/titles";
 import { listTransfersForVehicle } from "@/lib/transfers";
 import { getVehicle } from "@/lib/vehicles";
+import { buildVehicleWorkspaceTransactions } from "@/lib/vehicle-workspace";
 
 export const dynamic = "force-dynamic";
 
 type Params = Promise<{ id: string }>;
+type SearchParams = Promise<{
+  tab?: string;
+  titleOps?: string;
+  addTransaction?: string;
+  tx?: string;
+}>;
 
 export async function generateMetadata({ params }: { params: Params }): Promise<Metadata> {
   const { id } = await params;
@@ -54,8 +64,22 @@ export async function generateMetadata({ params }: { params: Params }): Promise<
   return { title: vehicle ? `${vehicle.year} ${vehicle.make} ${vehicle.model}` : "Vehicle" };
 }
 
-function roundMoney(value: number): number {
-  return Math.round((value + Number.EPSILON) * 100) / 100;
+function HeaderField({ label, children, wide = false }: { label: string; children: React.ReactNode; wide?: boolean }) {
+  return (
+    <div className={wide ? "min-w-0 sm:col-span-2" : "min-w-0"}>
+      <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">{label}</dt>
+      <dd className="mt-0.5 break-words text-sm font-medium text-slate-800">{children}</dd>
+    </div>
+  );
+}
+
+function InfoField({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="min-w-0">
+      <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">{label}</dt>
+      <dd className="mt-0.5 break-words text-sm text-slate-800">{children}</dd>
+    </div>
+  );
 }
 
 function HistoryField({ label, children }: { label: string; children: React.ReactNode }) {
@@ -67,9 +91,16 @@ function HistoryField({ label, children }: { label: string; children: React.Reac
   );
 }
 
-export default async function VehicleDetailPage({ params }: { params: Params }) {
+export default async function VehicleDetailPage({
+  params,
+  searchParams,
+}: {
+  params: Params;
+  searchParams: SearchParams;
+}) {
   const user = await requirePageUser();
   const { id } = await params;
+  const pageParams = await searchParams;
   const access = await loadAccessContext(user);
   // Detail pages use the user's assigned locations, not the global view filter.
   // A record must stay openable from a duplicate warning or a direct link.
@@ -79,7 +110,7 @@ export default async function VehicleDetailPage({ params }: { params: Params }) 
   if (!locationScopeMatches(recordScope, vehicle.dealership_location_id)) notFound();
 
   const titleRecord = await getTitleRecord(vehicle.id);
-  const [transactions, transfers, attachments, locations, bmvLocations, bmvWorkflows, titleDeadlines] =
+  const [transactions, transfers, attachments, locations, bmvLocations, bmvWorkflows, titleDeadlines, insuranceDetails] =
     await Promise.all([
       listTitleTransactions(vehicle.id, recordScope),
       listTransfersForVehicle(vehicle.id),
@@ -88,12 +119,18 @@ export default async function VehicleDetailPage({ params }: { params: Params }) 
       listBmvLocations(),
       listBmvWorkflowsForVehicle(vehicle.id, vehicle.vin, recordScope),
       listDeadlinesForVehicle(vehicle.id),
+      listInsuranceDetailsForVehicle(vehicle.id, recordScope),
     ]);
-  const canSeeAllCompensation = canViewAllEarnings(access, "earnings");
+  const canSeeTitleCompensation = canViewTitleCompensation(access);
+  const canSeeAllCompensation = canSeeTitleCompensation && canViewAllEarnings(access, "earnings");
   const titleOpsBundle = titleRecord
-    ? await getTitleOperationsBundle(vehicle.id, recordScope, { maskCompensation: !canSeeAllCompensation })
+    ? await getTitleOperationsBundle(vehicle.id, recordScope, {
+        maskCompensation: !canSeeAllCompensation || !canSeeTitleCompensation,
+        ...(canSeeTitleCompensation ? { viewerId: user.id } : {}),
+      })
     : null;
   const canEditTitleOps = accessHas(access, "titles:edit");
+  const canEditVehicle = accessHas(access, "vehicles:edit");
   const compScope = accessLocationScope(access);
   const compParams: unknown[] = [vehicle.id];
   const compScopeClause = locationScopeClause(
@@ -103,7 +140,9 @@ export default async function VehicleDetailPage({ params }: { params: Params }) 
   );
   compParams.push(...compScopeClause.params);
   let compOwnerClause = "TRUE";
-  if (!canSeeAllCompensation) {
+  if (!canSeeTitleCompensation) {
+    compOwnerClause = "FALSE";
+  } else if (!canSeeAllCompensation) {
     compParams.push(user.id);
     compOwnerClause = `(e.user_id = $${compParams.length} OR (e.id IS NULL AND s.submitted_by = $${compParams.length}))`;
   }
@@ -194,75 +233,182 @@ export default async function VehicleDetailPage({ params }: { params: Params }) 
     detail: entry.notes,
   }));
 
-  return (
-    <BulkSelectionProvider
-      recordType="title_activity"
-      items={transactionItems}
-      canArchive={canArchiveActivities}
-      canDeletePermanent={canDeletePermanent}
-    >
-    <div className="mx-auto max-w-6xl">
-      <Link href="/vehicles" className="inline-flex min-h-[44px] items-center text-sm font-medium text-brand-700 hover:text-brand-600">
-        ← Back to Vehicles &amp; Titles
-      </Link>
+  const initialTab: VehicleWorkspaceTabKey =
+    pageParams.titleOps === "1" ? "title-transactions" : normalizeVehicleWorkspaceTab(pageParams.tab);
+  const workspaceTransactions = titleOpsBundle
+    ? buildVehicleWorkspaceTransactions({
+        transactions,
+        bundle: titleOpsBundle,
+        deadlines: titleDeadlines,
+        earnings: compensationRows,
+        canViewEarnings: canSeeTitleCompensation,
+        insuranceDetails,
+      })
+    : [];
+  const activeTitleStatus = titleRecord
+    ? titleOpsBundle
+      ? TITLE_PROCESSING_STATUSES.label(titleOpsBundle.vehicle.processing_status)
+      : TITLE_STATUSES.label(titleRecord.title_status)
+    : "No title record";
+  const titleLocation = titleRecord?.title_location || titleOpsBundle?.vehicle.physical_location || "Not recorded";
+  const assignedProcessor = titleOpsBundle?.vehicle.assigned_employee_name || "Unassigned";
+  const nextRequiredAction =
+    titleOpsBundle?.next_actions[0] ||
+    titleRecord?.next_required_action ||
+    (titleRecord ? "Review the title record and confirm the next step" : "Add a title transaction");
+  const activeTransactions = transactions.filter((entry, index, list) => index === list.length - 1 || entry.transaction_type !== "customer_title_transfer");
+  const recentActivity = [
+    ...(titleOpsBundle?.history ?? []).map((item) => ({
+      id: `${item.kind}-${item.id}`,
+      label: item.kind === "stage" && item.detail.startsWith("Processing stage") && item.detail.includes("Assigned") ? "Employee assignment" : item.title.replace(/_/g, " "),
+      detail: `${item.detail}${item.actor ? ` · ${item.actor}` : ""}`,
+      occurredAt: item.occurred_at,
+      tone: item.kind === "bmv" ? "blue" : item.kind === "movement" ? "purple" : item.kind === "exception" ? "red" : item.kind === "stage" ? "yellow" : "slate",
+    })),
+    ...attachments.map((file) => ({
+      id: `document-${file.id}`,
+      label: "Document uploaded",
+      detail: `${file.original_filename} · ${TITLE_TRANSACTION_CATEGORIES.label(file.category) || file.category}`,
+      occurredAt: file.created_at,
+      tone: "slate",
+    })),
+    ...expenses.map((expense) => ({
+      id: `expense-${expense.id}`,
+      label: "Expense recorded",
+      detail: `${expense.description} · ${formatMoney(expense.amount)}`,
+      occurredAt: expense.created_at,
+      tone: "slate",
+    })),
+  ]
+    .sort((a, b) => Date.parse(b.occurredAt) - Date.parse(a.occurredAt))
+    .slice(0, 40);
 
-      <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between">
-        <div className="min-w-0">
-          <h1 className="break-words text-2xl font-bold tracking-tight text-slate-900">
-            {vehicle.year} {vehicle.make} {vehicle.model}
-          </h1>
-          <p className="mt-1 break-all font-mono text-sm text-slate-600">VIN {vehicle.vin}</p>
-        </div>
-        <div className="flex w-full flex-col items-stretch gap-2 sm:w-auto sm:items-end">
-          <div className="flex flex-wrap items-center gap-2">
-            {vehicle.title_status ? (
-              <Badge tone={TITLE_STATUSES.tone(vehicle.title_status)}>
-                Title: {TITLE_STATUSES.label(vehicle.title_status)}
-              </Badge>
-            ) : (
-              <Badge tone="slate">No title record</Badge>
-            )}
-            <Badge tone={VEHICLE_STATUSES.tone(vehicle.status)}>{VEHICLE_STATUSES.label(vehicle.status)}</Badge>
-          </div>
-          <div className="action-group w-full sm:w-auto sm:justify-end">
-            <Link href="/vehicles/new" className="btn-secondary w-full min-[420px]:w-auto">
-              Add another vehicle
-            </Link>
-            <Link href={`/transfers/new?vehicleId=${vehicle.id}`} className="btn-primary w-full min-[420px]:w-auto">
-              New Customer Transfer
-            </Link>
-          </div>
-        </div>
-      </div>
-
-      <VehicleStatusSummary
-        vehicleLocation={vehicle.vehicle_location}
-        titleLocation={titleRecord?.title_location}
-        titleHolder={titleRecord?.title_holder}
-        titleStatus={titleRecord?.title_status}
-        latestActivity={transactions.length > 0 ? transactions[transactions.length - 1] : null}
-      />
-
-      <section id="vehicle-information" className="card mt-5 scroll-mt-24 p-4 sm:mt-6 sm:p-5">
-        <h2 className="text-base font-bold uppercase tracking-wide text-slate-900">Vehicle Information</h2>
-        <p className="mt-1 text-xs text-slate-500">
-          VIN, decoded details, customer, deal number and locations. Vehicle location is where the car is. Title location
-          is where the paper title is — they stay independent.
-        </p>
-        <div className="mt-4">
-          <VehicleForm mode="edit" vehicle={vehicle} locations={locations} />
-        </div>
-      </section>
-
-      <section id="title-operations" className="card mt-5 scroll-mt-24 p-4 sm:mt-6 sm:p-5">
-        <span id="title-management" className="scroll-mt-24" aria-hidden="true" />
-        <div className="flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between">
+  const overviewPanel = (
+    <div className="space-y-4" data-vehicle-panel="overview">
+      <section id="vehicle-information" className="card scroll-mt-24 p-4">
+        <div className="flex flex-wrap items-start justify-between gap-2">
           <div>
-            <h2 className="text-base font-bold uppercase tracking-wide text-slate-900">Title Transaction</h2>
-            <p className="mt-1 text-xs text-slate-500">
-              One workspace for the vehicle title record and its transactions: overview, documents, activity and earnings.
+            <h2 className="text-base font-bold tracking-tight text-slate-900">Vehicle Information</h2>
+            <p className="mt-0.5 text-xs text-slate-500">
+              Customer, deal and inventory details. Vehicle location is where the car is; title location is where the paper title is — they stay independent.
             </p>
           </div>
+        </div>
+        <dl className="mt-3 grid grid-cols-1 gap-x-5 gap-y-3 min-[380px]:grid-cols-2 lg:grid-cols-4">
+          <InfoField label="Customer">
+            {vehicle.customer_id && vehicle.customer_name ? (
+              <Link href={`/customers/${vehicle.customer_id}`} className="font-semibold text-brand-700 hover:underline">
+                {vehicle.customer_name}
+              </Link>
+            ) : (
+              vehicle.customer_name || "—"
+            )}
+          </InfoField>
+          <InfoField label="Customer phone">{vehicle.customer_phone || "—"}</InfoField>
+          <InfoField label="Deal number">{vehicle.deal_number || "—"}</InfoField>
+          <InfoField label="Body style / exterior color">
+            {[vehicle.body_style, vehicle.exterior_color].filter(Boolean).join(" · ") || "—"}
+          </InfoField>
+          <InfoField label="Added">{formatDate(vehicle.created_at)}</InfoField>
+          <InfoField label="Last updated">{formatDateTime(vehicle.updated_at)}</InfoField>
+          <div className="min-w-0 min-[380px]:col-span-2 lg:col-span-2">
+            <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Notes</dt>
+            <dd className="mt-0.5 whitespace-pre-wrap break-words text-sm text-slate-800">{vehicle.notes || "No vehicle notes."}</dd>
+          </div>
+        </dl>
+      </section>
+
+      <section className="card p-4" data-title-summary="1">
+        <h2 className="text-base font-bold tracking-tight text-slate-900">Current Title Summary</h2>
+        {titleRecord && titleOpsBundle ? (
+          <dl className="mt-3 grid grid-cols-1 gap-x-5 gap-y-3 min-[380px]:grid-cols-2 lg:grid-cols-4">
+            <InfoField label="Processing status">
+              <Badge tone={TITLE_PROCESSING_STATUSES.tone(titleOpsBundle.vehicle.processing_status)}>
+                {TITLE_PROCESSING_STATUSES.label(titleOpsBundle.vehicle.processing_status)}
+              </Badge>
+            </InfoField>
+            <InfoField label="Title record status">
+              <Badge tone={TITLE_STATUSES.tone(titleRecord.title_status)}>{TITLE_STATUSES.label(titleRecord.title_status)}</Badge>
+            </InfoField>
+            <InfoField label="Title state">{stateLabel(titleRecord.title_state)}</InfoField>
+            <InfoField label="Title number">{titleRecord.title_number || "—"}</InfoField>
+            <InfoField label="Physical title location">
+              {titleOpsBundle.vehicle.physical_location || "Unknown / Needs Verification"}
+              {titleOpsBundle.vehicle.physical_location_verified ? " · verified" : " · unverified"}
+            </InfoField>
+            <InfoField label="Custodian">{titleOpsBundle.vehicle.physical_custodian || "—"}</InfoField>
+            <InfoField label="Open exceptions">
+              {titleOpsBundle.exceptions.filter((exception) => exception.status === "open").length > 0 ? (
+                <Badge tone="red">{titleOpsBundle.exceptions.filter((exception) => exception.status === "open").length} open</Badge>
+              ) : (
+                "None"
+              )}
+            </InfoField>
+            <InfoField label="Next required action">{nextRequiredAction}</InfoField>
+          </dl>
+        ) : (
+          <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-900">
+            No title record is linked to this vehicle. The vehicle record is still available.
+          </p>
+        )}
+      </section>
+
+      <section className="card p-4" data-active-transactions="1">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base font-bold tracking-tight text-slate-900">Active Title Transactions</h2>
+            <p className="mt-0.5 text-xs text-slate-500">One vehicle can have multiple legitimate title transactions. Each has its own ID.</p>
+          </div>
+          <Link href={`/vehicles/${vehicle.id}?tab=title-transactions#title-transaction-workspaces`} className="btn-secondary btn-sm">
+            Open all {transactions.length}
+          </Link>
+        </div>
+        {activeTransactions.length === 0 ? (
+          <p className="mt-3 text-sm text-slate-500">No title transactions recorded yet.</p>
+        ) : (
+          <ul className="mt-2 divide-y divide-slate-100">
+            {[...activeTransactions].reverse().slice(0, 4).map((entry) => {
+              const workspace = workspaceTransactions.find((item) => item.id === entry.id);
+              return (
+                <li key={entry.id}>
+                  <Link
+                    href={`/vehicles/${vehicle.id}?tab=title-transactions&tx=${entry.id}#title-transaction-workspaces`}
+                    className="flex flex-wrap items-start justify-between gap-2 rounded-lg px-1 py-2.5 hover:bg-slate-50"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-slate-900">
+                        {TITLE_TRANSACTION_TYPES.label(entry.transaction_type)} · {formatDate(entry.transaction_date)}
+                      </p>
+                      <p className="mt-0.5 break-all font-mono text-[11px] text-slate-500">Transaction {entry.id.slice(0, 8)} · ID {entry.id}</p>
+                      <p className="mt-0.5 text-xs text-slate-600">
+                        {workspace?.party || entry.party_name || "—"} · {workspace?.physicalLocation || entry.new_location || "—"} · Assigned {workspace?.assignedEmployee || "Unassigned"}
+                      </p>
+                    </div>
+                    <Badge tone={workspace?.statusTone || "slate"}>{workspace?.status || TITLE_TRANSACTION_TYPES.label(entry.transaction_type)}</Badge>
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+    </div>
+  );
+
+  const titleTransactionsPanel = (
+    <div className="space-y-4" data-vehicle-panel="title-transactions">
+      <section id="title-operations" className="card scroll-mt-24 p-4 sm:p-5">
+        <span id="title-management" className="scroll-mt-24" aria-hidden="true" />
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+          <div>
+            <h2 className="text-base font-bold uppercase tracking-wide text-slate-900">Title Transactions</h2>
+            <p className="mt-1 text-xs text-slate-500">
+              The active title workflow and its guided stages. Use More Actions for less common controls; each recorded transaction also has its own workspace below.
+            </p>
+          </div>
+          <Link href={`/insurance?vehicleId=${vehicle.id}`} className="btn-secondary btn-sm w-full shrink-0 sm:w-auto" data-new-total-loss>
+            + New Total-Loss Claim
+          </Link>
         </div>
         {titleOpsBundle ? (
           <TitleOperationsPanel
@@ -270,6 +416,7 @@ export default async function VehicleDetailPage({ params }: { params: Params }) 
             initialBundle={titleOpsBundle}
             earnings={compensationRows}
             canEdit={canEditTitleOps}
+            canViewCompensation={canSeeTitleCompensation}
             overviewExtra={
               titleRecord ? (
                 <div>
@@ -282,178 +429,14 @@ export default async function VehicleDetailPage({ params }: { params: Params }) 
                     bmvLocations={bmvLocations}
                     dealershipLocation={vehicle.dealership_location}
                     latestBmvLocation={latestBmvLocation}
+                    defaultActivityOpen={pageParams.addTransaction === "1"}
                   />
                 </div>
               ) : (
                 <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-900">
-                  No title record is linked to this vehicle. The vehicle record is still available. Restore the title record
-                  or contact an administrator before recording title activity.
+                  No title record is linked to this vehicle. The vehicle record is still available. Restore the title record or contact an administrator before recording title activity.
                 </p>
               )
-            }
-            documentsExtra={
-              <div>
-                <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Document uploads</h3>
-                <p className="mb-3 text-xs text-slate-500">
-                  Supporting title documents, BMV receipts and other files for this vehicle and its title activity. PDF, JPG,
-                  PNG, HEIC, XLSX, XLS or CSV up to 25 MB.
-                </p>
-                <AttachmentManager
-                  entityType="vehicle"
-                  entityId={vehicle.id}
-                  initial={attachments}
-                  defaultCategory="title"
-                  autoRefresh={false}
-                  canDeletePermanent={isAdminRole(user.role)}
-                />
-              </div>
-            }
-            activityExtra={
-              <div>
-                <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
-                  Title transactions and activity records
-                </h3>
-                <p className="mb-3 text-xs text-slate-500">
-                  Permanent chronological record. A vehicle can have multiple title transactions. Old transactions are never overwritten.
-                </p>
-      <div id="title-history" className="scroll-mt-24">
-                <div className="flex flex-wrap items-end justify-between gap-2">
-                  <div>
-                    <h2 className="text-base font-bold uppercase tracking-wide text-slate-900">Title History</h2>
-                    <p className="mt-1 text-sm text-slate-500">
-                      Permanent chronological record. Old transactions are never overwritten.
-                    </p>
-                  </div>
-                  <span className="text-xs text-slate-500">
-                    {transactions.length} record{transactions.length === 1 ? "" : "s"}
-                  </span>
-                </div>
-                <BulkActionBar />
-                {transactions.length === 0 ? (
-                  <div className="card mt-3 p-6 text-sm text-slate-500">
-                    No title activity yet. Use + RECORD TITLE ACTIVITY above to add the first entry.
-                  </div>
-                ) : (
-                  <div className="mt-3 space-y-3">
-                    {transactions.map((entry) => {
-                      const party = entry.dealer_name || entry.customer_name || entry.party_name;
-                      const showParty =
-                        Boolean(party) &&
-                        !(entry.party_type === "agency" && entry.bmv_location_name && entry.party_name === entry.bmv_location_name);
-                      const bmvOffice = bmvSnapshotToLocation(entry);
-                      const bmvLabel = bmvOffice ? bmvLocationLabel(bmvOffice) : null;
-                      const bmvAddress = bmvOffice ? bmvLocationAddressLine(bmvOffice) : "";
-                      return (
-                        <article key={entry.id} id={`tx-${entry.id}`} className="card scroll-mt-24 p-4">
-                          <div className="flex flex-wrap items-start justify-between gap-2">
-                            <div className="flex items-start gap-1">
-                              <BulkSelectCheckbox
-                                id={entry.id}
-                                label={`${TITLE_TRANSACTION_TYPES.label(entry.transaction_type)} · ${formatDate(entry.transaction_date)}`}
-                              />
-                              <div className="flex flex-wrap items-center gap-2">
-                                <Badge tone={TITLE_TRANSACTION_TYPES.tone(entry.transaction_type)}>
-                                  {TITLE_TRANSACTION_TYPES.label(entry.transaction_type)}
-                                </Badge>
-                                {entry.title_transaction_type ? (
-                                  <Badge tone={TITLE_TRANSACTION_CATEGORIES.tone(entry.title_transaction_type)}>
-                                    {TITLE_TRANSACTION_CATEGORIES.label(entry.title_transaction_type)}
-                                  </Badge>
-                                ) : null}
-                                <span className="text-sm font-semibold text-slate-900">{formatDate(entry.transaction_date)}</span>
-                              </div>
-                            </div>
-                            <span className="text-xs text-slate-400">
-                              {entry.created_by_name ? `Recorded by ${entry.created_by_name}` : ""}
-                            </span>
-                          </div>
-
-                          <dl className="mt-3 grid grid-cols-1 gap-x-5 gap-y-2 text-sm sm:grid-cols-2 lg:grid-cols-3">
-                            {entry.new_holder ? (
-                              <HistoryField label="Title holder">
-                                {entry.previous_holder || "—"} → <span className="font-semibold">{entry.new_holder}</span>
-                              </HistoryField>
-                            ) : null}
-                            {entry.new_location ? (
-                              <HistoryField label="Title location">
-                                {entry.previous_location || "—"} → <span className="font-semibold">{entry.new_location}</span>
-                              </HistoryField>
-                            ) : null}
-                            {showParty ? (
-                              <HistoryField label="Dealer / customer / agency">
-                                {entry.customer_id && entry.party_type === "customer" ? (
-                                  <Link href={`/customers/${entry.customer_id}`} className="inline-flex min-h-[44px] items-center font-semibold text-brand-700">
-                                    {party}
-                                  </Link>
-                                ) : (
-                                  party
-                                )}
-                                {entry.party_type ? ` (${entry.party_type})` : ""}
-                              </HistoryField>
-                            ) : null}
-                            {bmvLabel ? (
-                              <HistoryField label="BMV location">
-                                <span className="block">{bmvLabel}</span>
-                                {bmvAddress ? <span className="block text-xs text-slate-500">{bmvAddress}</span> : null}
-                                {bmvOffice?.phone ? (
-                                  <span className="block text-xs text-slate-500">{bmvOffice.phone}</span>
-                                ) : null}
-                              </HistoryField>
-                            ) : null}
-                            {entry.received_from ? <HistoryField label="Received from">{entry.received_from}</HistoryField> : null}
-                            {entry.given_by ? <HistoryField label="Submitted / given by">{entry.given_by}</HistoryField> : null}
-                            {entry.received_by ? <HistoryField label="Received by">{entry.received_by}</HistoryField> : null}
-                            {entry.receipt_number ? (
-                              <HistoryField label="Receipt / confirmation number">{entry.receipt_number}</HistoryField>
-                            ) : null}
-                            {entry.submission_reference ? (
-                              <HistoryField label="Submission reference">{entry.submission_reference}</HistoryField>
-                            ) : null}
-                            {entry.destination_state ? (
-                              <HistoryField label="Destination state">{stateLabel(entry.destination_state)}</HistoryField>
-                            ) : null}
-                            {entry.tracking_number ? <HistoryField label="Tracking number">{entry.tracking_number}</HistoryField> : null}
-                            {entry.submission_date ? (
-                              <HistoryField label="Submission date">{formatDate(entry.submission_date)}</HistoryField>
-                            ) : null}
-                            {entry.return_date ? (
-                              <HistoryField label="Return date">{formatDate(entry.return_date)}</HistoryField>
-                            ) : null}
-                            {entry.receipt_date ? (
-                              <HistoryField label="Receipt date">{formatDate(entry.receipt_date)}</HistoryField>
-                            ) : null}
-                            {entry.attachments.length > 0 ? (
-                              <div className="sm:col-span-2 lg:col-span-3">
-                                <dt className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Attachments</dt>
-                                <dd className="mt-1 flex flex-wrap gap-2">
-                                  {entry.attachments.map((attachment) => (
-                                    <a
-                                      key={attachment.id}
-                                      href={`/api/attachments/${attachment.id}/file`}
-                                      target="_blank"
-                                      rel="noreferrer"
-                                      className="inline-flex min-h-[44px] items-center rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-brand-700 hover:bg-slate-100"
-                                    >
-                                      {attachment.original_filename}
-                                    </a>
-                                  ))}
-                                </dd>
-                              </div>
-                            ) : null}
-                            {entry.notes ? (
-                              <div className="sm:col-span-2 lg:col-span-3">
-                                <dt className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Notes</dt>
-                                <dd className="whitespace-pre-wrap text-slate-800">{entry.notes}</dd>
-                              </div>
-                            ) : null}
-                          </dl>
-                        </article>
-                      );
-                    })}
-                  </div>
-                )}
-      </div>
-              </div>
             }
           />
         ) : (
@@ -463,114 +446,255 @@ export default async function VehicleDetailPage({ params }: { params: Params }) 
         )}
       </section>
 
-      <section id="customer-title-deadline" className="card mt-5 scroll-mt-24 p-4 sm:mt-6 sm:p-5">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-          <div>
-            <h2 className="text-base font-bold uppercase tracking-wide text-slate-900">Customer Title Deadline &amp; Priority</h2>
-            <p className="mt-1 text-xs text-slate-500">
-              Same customer title transfer record used on the Customer Title Deadlines board. Internal dealership targets
-              are not legal deadlines.
-            </p>
-          </div>
-          <Link href={`/transfers/new?vehicleId=${vehicle.id}`} className="btn-secondary w-full sm:w-auto">
-            New Customer Transfer
-          </Link>
-        </div>
-        {titleDeadlines.length === 0 ? (
-          <p className="mt-3 text-sm text-slate-500">
-            No customer title deadline details recorded for this vehicle yet. Create or edit a customer title transfer to
-            enter the purchase state, purchase date and temporary tag information.
-          </p>
-        ) : (
-          <div className="mt-3 space-y-3">
-            {titleDeadlines.map((deadline) => (
-              <article key={deadline.id} className={`rounded-xl border border-slate-200 border-l-4 p-3 sm:p-4 ${deadline.priorityMeta.borderClassName}`}>
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <Link href={`/transfers/${deadline.id}#deadline`} className="break-words text-sm font-bold text-slate-900 hover:text-brand-700">
-                      {deadline.display_customer_name || deadline.customer_name || "Customer"}
-                    </Link>
-                    <p className="mt-0.5 text-xs text-slate-600">
-                      Deal {deadline.deal_number || "—"} · {deadline.purchase_state ? stateLabel(deadline.purchase_state) : "—"} ·{" "}
-                      {TRANSFER_STATUSES.label(deadline.status)}
-                    </p>
-                  </div>
-                  <DeadlinePriorityBadge priority={deadline.priority} size="md" />
-                </div>
-                <dl className="mt-2 grid grid-cols-1 gap-x-4 gap-y-2 text-sm min-[420px]:grid-cols-2 lg:grid-cols-3">
-                  <div>
-                    <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Target completion</dt>
-                    <dd className="mt-0.5 font-semibold text-slate-900">
-                      {deadline.target_completion_date ? formatDate(deadline.target_completion_date) : "Missing Tag Expiration"}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Temporary tag expiration</dt>
-                    <dd className="mt-0.5 text-slate-800">
-                      {deadline.tag_expiration_date ? formatDate(deadline.tag_expiration_date) : "Missing Tag Expiration"}{" "}
-                      <Badge tone={deadline.tag_expiration_type === "actual" ? "green" : deadline.tag_expiration_type === "estimated" ? "yellow" : "red"}>
-                        {expirationTypeLabel(deadline.tag_expiration_type)}
-                      </Badge>
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Days remaining</dt>
-                    <dd className="mt-0.5 font-semibold text-slate-900">{formatDaysRemaining(deadline.daysRemaining)}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Payment</dt>
-                    <dd className="mt-0.5 text-slate-800">
-                      <Badge tone={DEADLINE_PAYMENT_STATUSES.tone(deadline.payment_status)}>{deadline.paymentStatusLabel}</Badge>{" "}
-                      <span className="text-xs text-slate-500">Remaining {formatMoney(deadline.remainingBalance)}</span>
-                    </dd>
-                  </div>
-                  {deadline.assigned_employee_name ? (
-                    <div>
-                      <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Assigned employee</dt>
-                      <dd className="mt-0.5 text-slate-800">{deadline.assigned_employee_name}</dd>
-                    </div>
-                  ) : null}
-                </dl>
-                {deadline.isWaitingOnCustomer && deadline.waitingReason ? (
-                  <p className="mt-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700">
-                    Waiting on Customer: {deadline.waitingReason}
-                  </p>
-                ) : null}
-                <Link href={`/transfers/${deadline.id}#deadline`} className="btn-secondary mt-3 w-full text-center sm:w-auto">
-                  Open full title record
-                </Link>
-              </article>
-            ))}
-          </div>
-        )}
+      <section className="card p-4 sm:p-5">
+        <TransactionWorkspaceList
+          vehicleId={vehicle.id}
+          transactions={workspaceTransactions}
+          canEdit={canEditTitleOps}
+          canViewEarnings={canSeeTitleCompensation}
+          initialTransactionId={pageParams.tx}
+          defaultInsuranceCompany={null}
+          employees={titleOpsBundle?.employees ?? []}
+        />
       </section>
+    </div>
+  );
 
-      <section id="bmv-documents" className="card mt-5 scroll-mt-24 p-4 sm:mt-6 sm:p-5">
+  const receiptFiles = (titleOpsBundle?.attachments ?? []).filter(
+    (file) => file.category === "bmv_receipt" || /receipt|confirmation/i.test(file.original_filename),
+  );
+  const documentsPanel = (
+    <div className="space-y-4" data-vehicle-panel="documents">
+      <section id="bmv-documents" className="card scroll-mt-24 p-4 sm:p-5">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div>
             <h2 className="text-base font-bold uppercase tracking-wide text-slate-900">BMV Documents</h2>
             <p className="mt-1 text-xs text-slate-500">
-              BMV workflows associated with this vehicle and VIN. Open a workflow to upload documents, add notes and track
-              submission.
+              BMV workflows associated with this vehicle and VIN. Open a workflow to upload documents, add notes and track submission.
             </p>
           </div>
           <Link href={`/bmv-documents/workflows/new?vehicleId=${vehicle.id}`} className="btn-primary w-full sm:w-auto">
             + Start BMV Workflow
           </Link>
         </div>
-        <BmvWorkflowSummaryList
-          workflows={bmvWorkflows}
-          emptyText="No BMV workflows are associated with this vehicle yet."
-        />
+        <BmvWorkflowSummaryList workflows={bmvWorkflows} emptyText="No BMV workflows are associated with this vehicle yet." />
       </section>
 
+      <section className="card p-4 sm:p-5" data-documents-upload="1">
+        <h2 className="text-base font-bold uppercase tracking-wide text-slate-900">Uploaded Documents</h2>
+        <p className="mt-1 text-xs text-slate-500">
+          Original titles, required documents, BMV forms, submission receipts and other vehicle files. Files use the existing private document storage and stay linked to this vehicle and its title transactions.
+        </p>
+        <AttachmentManager
+          entityType="vehicle"
+          entityId={vehicle.id}
+          initial={attachments}
+          defaultCategory="title"
+          autoRefresh={false}
+          canDeletePermanent={isAdminRole(user.role)}
+        />
+        {receiptFiles.length > 0 ? (
+          <div className="mt-4 border-t border-slate-100 pt-3">
+            <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Submission receipts</h3>
+            <ul className="mt-2 flex flex-wrap gap-2">
+              {receiptFiles.map((file) => (
+                <li key={file.id}>
+                  <a
+                    href={`/api/attachments/${file.id}/file`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex min-h-[40px] items-center rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-brand-700 hover:bg-slate-100"
+                  >
+                    {file.original_filename}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+      </section>
+    </div>
+  );
 
-      <section id="expenses" className="card mt-5 scroll-mt-24 p-4 sm:mt-6 sm:p-5">
+  const activityPanel = (
+    <div className="space-y-4" data-vehicle-panel="activity">
+      <section className="card p-4 sm:p-5" data-vehicle-activity="1">
+        <h2 className="text-base font-bold uppercase tracking-wide text-slate-900">Activity</h2>
+        <p className="mt-1 text-xs text-slate-500">
+          Vehicle activity, title transaction activity, physical movements and handoffs, BMV events, notes and document uploads.
+        </p>
+        {recentActivity.length === 0 ? (
+          <p className="mt-3 text-sm text-slate-500">No activity recorded yet.</p>
+        ) : (
+          <ol className="mt-3 space-y-2 border-l-2 border-slate-200 pl-3" data-vehicle-activity-timeline>
+            {recentActivity.map((item) => (
+              <li key={item.id} className="relative text-xs">
+                <span className="absolute -left-[17px] top-1.5 h-2 w-2 rounded-full bg-brand-500" aria-hidden="true" />
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Badge tone={item.tone as "slate" | "blue" | "purple" | "red" | "yellow"}>{item.label}</Badge>
+                  <span className="text-slate-500">{formatDateTime(item.occurredAt)}</span>
+                </div>
+                <p className="mt-0.5 whitespace-pre-wrap break-words text-slate-700">{item.detail}</p>
+              </li>
+            ))}
+          </ol>
+        )}
+      </section>
+
+      <section className="card p-4 sm:p-5">
+        <div id="title-history" className="scroll-mt-24">
+          <div className="flex flex-wrap items-end justify-between gap-2">
+            <div>
+              <h2 className="text-base font-bold uppercase tracking-wide text-slate-900">Title History</h2>
+              <p className="mt-1 text-sm text-slate-500">Permanent chronological record. Old transactions are never overwritten.</p>
+            </div>
+            <span className="text-xs text-slate-500">
+              {transactions.length} record{transactions.length === 1 ? "" : "s"}
+            </span>
+          </div>
+          <BulkActionBar />
+          {transactions.length === 0 ? (
+            <div className="mt-3 rounded-lg border border-dashed border-slate-200 p-6 text-sm text-slate-500">
+              No title activity yet. Use Add Another Title Transaction above to add the first entry.
+            </div>
+          ) : (
+            <div className="mt-3 space-y-3">
+              {transactions.map((entry) => {
+                const party = entry.dealer_name || entry.customer_name || entry.party_name;
+                const showParty =
+                  Boolean(party) &&
+                  !(entry.party_type === "agency" && entry.bmv_location_name && entry.party_name === entry.bmv_location_name);
+                const bmvOffice = bmvSnapshotToLocation(entry);
+                const bmvLabel = bmvOffice ? bmvLocationLabel(bmvOffice) : null;
+                const bmvAddress = bmvOffice ? bmvLocationAddressLine(bmvOffice) : "";
+                return (
+                  <article key={entry.id} id={`tx-${entry.id}`} className="scroll-mt-24 rounded-xl border border-slate-200 bg-white p-4">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="flex items-start gap-1">
+                        <BulkSelectCheckbox
+                          id={entry.id}
+                          label={`${TITLE_TRANSACTION_TYPES.label(entry.transaction_type)} · ${formatDate(entry.transaction_date)}`}
+                        />
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Badge tone={TITLE_TRANSACTION_TYPES.tone(entry.transaction_type)}>
+                            {TITLE_TRANSACTION_TYPES.label(entry.transaction_type)}
+                          </Badge>
+                          {entry.title_transaction_type ? (
+                            <Badge tone={TITLE_TRANSACTION_CATEGORIES.tone(entry.title_transaction_type)}>
+                              {TITLE_TRANSACTION_CATEGORIES.label(entry.title_transaction_type)}
+                            </Badge>
+                          ) : null}
+                          <span className="text-sm font-semibold text-slate-900">{formatDate(entry.transaction_date)}</span>
+                          <span className="break-all font-mono text-[11px] text-slate-400">ID {entry.id}</span>
+                        </div>
+                      </div>
+                      <span className="text-xs text-slate-400">
+                        {entry.created_by_name ? `Recorded by ${entry.created_by_name}` : ""}
+                      </span>
+                    </div>
+
+                    <dl className="mt-3 grid grid-cols-1 gap-x-5 gap-y-2 text-sm sm:grid-cols-2 lg:grid-cols-3">
+                      {entry.new_holder ? (
+                        <HistoryField label="Title holder">
+                          {entry.previous_holder || "—"} → <span className="font-semibold">{entry.new_holder}</span>
+                        </HistoryField>
+                      ) : null}
+                      {entry.new_location ? (
+                        <HistoryField label="Title location">
+                          {entry.previous_location || "—"} → <span className="font-semibold">{entry.new_location}</span>
+                        </HistoryField>
+                      ) : null}
+                      {showParty ? (
+                        <HistoryField label="Dealer / customer / agency">
+                          {entry.customer_id && entry.party_type === "customer" ? (
+                            <Link href={`/customers/${entry.customer_id}`} className="inline-flex min-h-[44px] items-center font-semibold text-brand-700">
+                              {party}
+                            </Link>
+                          ) : (
+                            party
+                          )}
+                          {entry.party_type ? ` (${entry.party_type})` : ""}
+                        </HistoryField>
+                      ) : null}
+                      {bmvLabel ? (
+                        <HistoryField label="BMV location">
+                          <span className="block">{bmvLabel}</span>
+                          {bmvAddress ? <span className="block text-xs text-slate-500">{bmvAddress}</span> : null}
+                          {bmvOffice?.phone ? (
+                            <span className="block text-xs text-slate-500">{bmvOffice.phone}</span>
+                          ) : null}
+                        </HistoryField>
+                      ) : null}
+                      {entry.received_from ? <HistoryField label="Received from">{entry.received_from}</HistoryField> : null}
+                      {entry.given_by ? <HistoryField label="Submitted / given by">{entry.given_by}</HistoryField> : null}
+                      {entry.received_by ? <HistoryField label="Received by">{entry.received_by}</HistoryField> : null}
+                      {entry.receipt_number ? (
+                        <HistoryField label="Receipt / confirmation number">{entry.receipt_number}</HistoryField>
+                      ) : null}
+                      {entry.submission_reference ? (
+                        <HistoryField label="Submission reference">{entry.submission_reference}</HistoryField>
+                      ) : null}
+                      {entry.destination_state ? (
+                        <HistoryField label="Destination state">{stateLabel(entry.destination_state)}</HistoryField>
+                      ) : null}
+                      {entry.tracking_number ? <HistoryField label="Tracking number">{entry.tracking_number}</HistoryField> : null}
+                      {entry.submission_date ? (
+                        <HistoryField label="Submission date">{formatDate(entry.submission_date)}</HistoryField>
+                      ) : null}
+                      {entry.return_date ? (
+                        <HistoryField label="Return date">{formatDate(entry.return_date)}</HistoryField>
+                      ) : null}
+                      {entry.receipt_date ? (
+                        <HistoryField label="Receipt date">{formatDate(entry.receipt_date)}</HistoryField>
+                      ) : null}
+                      {entry.attachments.length > 0 ? (
+                        <div className="sm:col-span-2 lg:col-span-3">
+                          <dt className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Attachments</dt>
+                          <dd className="mt-1 flex flex-wrap gap-2">
+                            {entry.attachments.map((attachment) => (
+                              <a
+                                key={attachment.id}
+                                href={`/api/attachments/${attachment.id}/file`}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex min-h-[44px] items-center rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-brand-700 hover:bg-slate-100"
+                              >
+                                {attachment.original_filename}
+                              </a>
+                            ))}
+                          </dd>
+                        </div>
+                      ) : null}
+                      {entry.notes ? (
+                        <div className="sm:col-span-2 lg:col-span-3">
+                          <dt className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Notes</dt>
+                          <dd className="whitespace-pre-wrap text-slate-800">{entry.notes}</dd>
+                        </div>
+                      ) : null}
+                    </dl>
+                    <p className="mt-2">
+                      <Link href={`/vehicles/${vehicle.id}?tab=title-transactions&tx=${entry.id}#title-transaction-workspaces`} className="text-xs font-semibold text-brand-700 hover:underline">
+                        Open transaction workspace {entry.id.slice(0, 8)} →
+                      </Link>
+                    </p>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </section>
+    </div>
+  );
+
+  const expensesPanel = (
+    <div data-vehicle-panel="expenses">
+      <section id="expenses" className="card scroll-mt-24 p-4 sm:p-5">
         <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between">
           <div>
             <h2 className="text-base font-bold uppercase tracking-wide text-slate-900">Expenses</h2>
             <p className="mt-1 text-xs text-slate-500">
-              Expenses linked to this vehicle. These are the same records shown on the central Expenses page.
+              Expenses linked to this vehicle. These are the same records shown on the central Expenses page. Receipts are stored with the existing private document system.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3">
@@ -633,14 +757,100 @@ export default async function VehicleDetailPage({ params }: { params: Params }) 
           </div>
         )}
       </section>
+    </div>
+  );
 
+  const transfersPanel = (
+    <div className="space-y-4" data-vehicle-panel="customer-transfers">
+      <section id="customer-title-deadline" className="card scroll-mt-24 p-4 sm:p-5">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div>
+            <h2 className="text-base font-bold uppercase tracking-wide text-slate-900">Customer Title Deadline &amp; Priority</h2>
+            <p className="mt-1 text-xs text-slate-500">
+              Same customer title transfer record used on the Customer Deadlines board. Customer target dates follow state temporary-tag rules and are separate from internal dealership targets and legal deadlines.
+            </p>
+          </div>
+          <Link href={`/transfers/new?vehicleId=${vehicle.id}`} className="btn-secondary w-full sm:w-auto">
+            New Customer Transfer
+          </Link>
+        </div>
+        {titleDeadlines.length === 0 ? (
+          <p className="mt-3 text-sm text-slate-500">
+            No customer title deadlines recorded for this vehicle yet. Create or edit a customer title transfer to enter the purchase state, purchase date and temporary tag information.
+          </p>
+        ) : (
+          <div className="mt-3 space-y-3">
+            {titleDeadlines.map((deadline) => (
+              <article key={deadline.id} className={`rounded-xl border border-slate-200 border-l-4 p-3 sm:p-4 ${deadline.priorityMeta.borderClassName}`}>
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <Link href={`/transfers/${deadline.id}#deadline`} className="break-words text-sm font-bold text-slate-900 hover:text-brand-700">
+                      {deadline.display_customer_name || deadline.customer_name || "Customer"}
+                    </Link>
+                    <p className="mt-0.5 text-xs text-slate-600">
+                      Deal {deadline.deal_number || "—"} · {deadline.purchase_state ? stateLabel(deadline.purchase_state) : "—"} ·{" "}
+                      {TRANSFER_STATUSES.label(deadline.status)}
+                    </p>
+                  </div>
+                  <DeadlinePriorityBadge priority={deadline.priority} size="md" />
+                </div>
+                <dl className="mt-2 grid grid-cols-1 gap-x-4 gap-y-2 text-sm min-[420px]:grid-cols-2 lg:grid-cols-3">
+                  <div>
+                    <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Customer target completion</dt>
+                    <dd className="mt-0.5 font-semibold text-slate-900">
+                      {deadline.target_completion_date ? formatDate(deadline.target_completion_date) : "Missing Tag Expiration"}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Temporary tag expiration</dt>
+                    <dd className="mt-0.5 text-slate-800">
+                      {deadline.tag_expiration_date ? formatDate(deadline.tag_expiration_date) : "Missing Tag Expiration"}{" "}
+                      <Badge tone={deadline.tag_expiration_type === "actual" ? "green" : deadline.tag_expiration_type === "estimated" ? "yellow" : "red"}>
+                        {expirationTypeLabel(deadline.tag_expiration_type)}
+                      </Badge>
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Days remaining</dt>
+                    <dd className="mt-0.5 font-semibold text-slate-900">{formatDaysRemaining(deadline.daysRemaining)}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Payment</dt>
+                    <dd className="mt-0.5 text-slate-800">
+                      <Badge tone={DEADLINE_PAYMENT_STATUSES.tone(deadline.payment_status)}>{deadline.paymentStatusLabel}</Badge>{" "}
+                      <span className="text-xs text-slate-500">Remaining {formatMoney(deadline.remainingBalance)}</span>
+                    </dd>
+                  </div>
+                  {deadline.assigned_employee_name ? (
+                    <div>
+                      <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Assigned employee</dt>
+                      <dd className="mt-0.5 text-slate-800">{deadline.assigned_employee_name}</dd>
+                    </div>
+                  ) : null}
+                </dl>
+                {deadline.isWaitingOnCustomer && deadline.waitingReason ? (
+                  <p className="mt-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700">
+                    Waiting on Customer: {deadline.waitingReason}
+                  </p>
+                ) : null}
+                <Link href={`/transfers/${deadline.id}#deadline`} className="btn-secondary mt-3 w-full text-center sm:w-auto">
+                  Open full title record
+                </Link>
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
 
-      <section className="card mt-5 overflow-hidden sm:mt-6">
+      <section id="customer-transfers" className="card scroll-mt-24 overflow-hidden">
         <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-4 sm:px-5">
-          <h2 className="text-base font-bold uppercase tracking-wide text-slate-900">Customer Title Transfers</h2>
+          <div>
+            <h2 className="text-base font-bold uppercase tracking-wide text-slate-900">Customer Title Transfers</h2>
+            <p className="mt-1 text-xs text-slate-500">Related customer title transfers, transfer status and customer deadlines.</p>
+          </div>
           <Link
             href={`/transfers/new?vehicleId=${vehicle.id}`}
-            className="inline-flex min-h-[44px] items-center text-xs font-semibold text-brand-700 hover:text-brand-600"
+            className="inline-flex min-h-[44px] shrink-0 items-center text-xs font-semibold text-brand-700 hover:text-brand-600"
           >
             New transfer
           </Link>
@@ -672,6 +882,82 @@ export default async function VehicleDetailPage({ params }: { params: Params }) 
         )}
       </section>
     </div>
+  );
+
+  return (
+    <BulkSelectionProvider
+      recordType="title_activity"
+      items={transactionItems}
+      canArchive={canArchiveActivities}
+      canDeletePermanent={canDeletePermanent}
+    >
+      <div className="mx-auto min-w-0 max-w-6xl">
+        <Link href="/vehicles" className="inline-flex min-h-[44px] items-center text-sm font-medium text-brand-700 hover:text-brand-600">
+          ← Back to Vehicles &amp; Titles
+        </Link>
+
+        <section className="card mt-2 p-4" data-vehicle-header="1" aria-label="Vehicle summary">
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+            <div className="min-w-0">
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Vehicle workspace</p>
+              <h1 className="break-words text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">
+                {vehicle.year} {vehicle.make} {vehicle.model}
+                {vehicle.trim ? <span className="font-semibold text-slate-600"> {vehicle.trim}</span> : null}
+              </h1>
+              <p className="mt-1 break-all font-mono text-xs text-slate-600 sm:text-sm">VIN {vehicle.vin}</p>
+            </div>
+            <div className="flex w-full flex-col gap-2 lg:w-auto lg:items-end">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Badge tone={VEHICLE_STATUSES.tone(vehicle.status)}>{VEHICLE_STATUSES.label(vehicle.status)}</Badge>
+                {titleRecord ? (
+                  <Badge tone={titleOpsBundle ? TITLE_PROCESSING_STATUSES.tone(titleOpsBundle.vehicle.processing_status) : TITLE_STATUSES.tone(titleRecord.title_status)}>
+                    Title: {activeTitleStatus}
+                  </Badge>
+                ) : (
+                  <Badge tone="slate">No title record</Badge>
+                )}
+              </div>
+              <div className="flex w-full flex-col gap-2 min-[420px]:flex-row min-[420px]:flex-wrap lg:justify-end">
+                <Link
+                  href={`/vehicles/${vehicle.id}?tab=title-transactions&addTransaction=1#title-management`}
+                  className="btn-primary w-full min-[420px]:w-auto"
+                  data-add-title-transaction
+                >
+                  Add Another Title Transaction
+                </Link>
+                <Link href={`/transfers/new?vehicleId=${vehicle.id}`} className="btn-secondary w-full min-[420px]:w-auto">
+                  New Customer Transfer
+                </Link>
+                {canEditVehicle ? <VehicleEditButton vehicle={vehicle} locations={locations} /> : null}
+              </div>
+            </div>
+          </div>
+
+          <dl className="mt-3 grid grid-cols-1 gap-x-4 gap-y-2.5 border-t border-slate-100 pt-3 min-[380px]:grid-cols-2 sm:grid-cols-3 lg:grid-cols-5">
+            <HeaderField label="Dealership">{vehicle.dealership_location || "Unassigned"}</HeaderField>
+            <HeaderField label="Vehicle status">{VEHICLE_STATUSES.label(vehicle.status)}</HeaderField>
+            <HeaderField label="Active title status">{activeTitleStatus}</HeaderField>
+            <HeaderField label="Vehicle location">{vehicle.vehicle_location || "Not recorded"}</HeaderField>
+            <HeaderField label="Title location">{titleLocation}</HeaderField>
+            <HeaderField label="Assigned processor">{assignedProcessor}</HeaderField>
+            <HeaderField label="Next required action" wide>
+              <span className="font-semibold text-amber-900">{nextRequiredAction}</span>
+            </HeaderField>
+          </dl>
+        </section>
+
+        <VehicleWorkspaceTabs
+          initialTab={initialTab}
+          panels={{
+            overview: overviewPanel,
+            "title-transactions": titleTransactionsPanel,
+            documents: documentsPanel,
+            activity: activityPanel,
+            expenses: expensesPanel,
+            "customer-transfers": transfersPanel,
+          }}
+        />
+      </div>
     </BulkSelectionProvider>
   );
 }

@@ -1,7 +1,7 @@
 import type { SessionUser } from "./auth";
 import { query } from "./db";
 import { ApiError } from "./api";
-import { isMasterAdminRole } from "./roles";
+import { canAccessTitleCompensationRole, isMasterAdminRole } from "./roles";
 import { IMPLICIT_SELF_PERMISSIONS } from "./permissions";
 
 /**
@@ -109,6 +109,15 @@ export async function requireAccessAny(permissions: string[]): Promise<{ user: S
 
 export function canViewAllEarnings(access: AccessContext, module: "earnings" | "payments"): boolean {
   return accessHas(access, `${module}:${VIEW_ALL}`) || accessHas(access, `${module}:manage`);
+}
+
+/**
+ * Title-processing compensation (per-title earnings, rates and review tools)
+ * is available only to Master Admin and Title Processors. Other roles keep
+ * hourly earnings through the normal permission system.
+ */
+export function canViewTitleCompensation(access: AccessContext): boolean {
+  return access.master || canAccessTitleCompensationRole(access.role) || canAccessTitleCompensationRole(access.roleKey);
 }
 
 const VIEW_ALL = "view_all";

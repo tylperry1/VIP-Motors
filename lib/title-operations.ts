@@ -14,6 +14,7 @@ import { locationScopeClause, type LocationScope } from "./location-filter";
 import { isAdminRole, type UserRole } from "./roles";
 import { isUuid, optionalText, text, validDateString } from "./validation";
 import { createTitleTransaction } from "./titles";
+import { recommendNextAction, type NextActionRecommendation } from "./next-action-engine";
 import { businessDateIso } from "./timezone";
 import { emailDateTime, emailOrigin, employeeEmailData, sendTemplateEmail } from "./email/service";
 import type { EmailDetail } from "./email/templates";
@@ -62,6 +63,10 @@ export type TitleOpsVehicle = {
   physical_location_updated_at: string | null;
   previous_physical_location: string | null;
   previous_physical_custodian: string | null;
+  next_action_override?: string | null;
+  next_action_override_reason?: string | null;
+  next_action_overridden_at?: string | null;
+  next_action_overridden_by_name?: string | null;
   created_at: string;
 };
 
@@ -102,6 +107,8 @@ export type TitleException = {
   assigned_employee_name: string | null;
   opened_at: string;
   opened_by_name: string | null;
+  next_action: string | null;
+  follow_up_date: string | null;
   resolution_notes: string | null;
   resolved_at: string | null;
   resolved_by_name: string | null;
@@ -150,10 +157,12 @@ export type TitleOperationsBundle = {
     complete: boolean;
     missing: string[];
   };
+  outstanding_required_documents: string[];
   submissions: Array<Record<string, unknown>>;
   attachments: Array<{ id: string; original_filename: string; category: string; mime_type: string; file_size: number; created_at: string }>;
   aging_settings: AgingSettings;
   next_actions: string[];
+  next_action: NextActionRecommendation;
 };
 
 export type AgingSettings = { warning_days: number; alert_days: number; overdue_days: number };
@@ -286,6 +295,8 @@ export async function getTitleOperationsBundle(
             tr.last_follow_up_at, tr.follow_up_notes, tr.physical_location, tr.physical_custodian,
             tr.physical_custodian_user_id, tr.physical_location_verified,
             tr.physical_location_updated_at, tr.previous_physical_location, tr.previous_physical_custodian,
+            tr.next_action_override, tr.next_action_override_reason,
+            tr.next_action_overridden_at, tr.next_action_overridden_by_name,
             v.created_at
        FROM vehicles v
        JOIN title_records tr ON tr.vehicle_id = v.id AND tr.deleted_at IS NULL
@@ -320,7 +331,8 @@ export async function getTitleOperationsBundle(
       query<Omit<TitleException, "events">>(
         `SELECT x.id, x.vehicle_id, x.exception_type, x.description, x.priority, x.status,
                 x.assigned_employee_id, COALESCE(x.assigned_employee_name, u.name) AS assigned_employee_name,
-                x.opened_at, x.opened_by_name, x.resolution_notes, x.resolved_at, x.resolved_by_name
+                x.opened_at, x.opened_by_name, x.next_action, x.follow_up_date::text AS follow_up_date,
+                x.resolution_notes, x.resolved_at, x.resolved_by_name
            FROM title_exceptions x LEFT JOIN users u ON u.id = x.assigned_employee_id
           WHERE x.vehicle_id = $1 ORDER BY (x.status = 'open') DESC, x.opened_at DESC`,
         [vehicleId],
@@ -537,6 +549,51 @@ export async function getTitleOperationsBundle(
     })),
   ].sort((a, b) => Date.parse(b.occurred_at) - Date.parse(a.occurred_at));
 
+  const insuranceContextRows = vehicle.title_transaction_type === "insurance_total_loss"
+    ? await query<{
+        stage: string; settlement_status: string; original_title_status: string | null;
+        vehicle_disposition: string | null; next_required_action: string | null; follow_up_date: string | null;
+        physical_title_location: string | null;
+      }>(
+        `SELECT i.stage, i.settlement_status, i.original_title_status, i.vehicle_disposition,
+                i.next_required_action, i.follow_up_date::text AS follow_up_date, i.physical_title_location
+           FROM insurance_total_loss_details i
+          WHERE i.vehicle_id = $1 ORDER BY i.created_at DESC LIMIT 1`,
+        [vehicleId],
+      )
+    : [];
+  const insuranceContext = insuranceContextRows[0] ?? null;
+  const rejectedSubmission = submissions.some((row) => String(row.bmv_status || "") === "rejected");
+  const nextAction = recommendNextAction({
+    titleTransactionType: vehicle.title_transaction_type,
+    processingStatus: insuranceContext?.stage || vehicle.processing_status,
+    waitingOn: vehicle.waiting_on,
+    waitingReason: vehicle.waiting_reason,
+    missingDocuments: missing,
+    exceptions: exceptions.map((item) => ({
+      status: item.status, exception_type: item.exception_type, description: item.description, next_action: item.next_action,
+    })),
+    hasRejectedBmv: rejectedSubmission,
+    titleLocation: insuranceContext?.physical_title_location || vehicle.physical_location,
+    locationVerified: vehicle.physical_location_verified,
+    assignedEmployeeId: vehicle.assigned_employee_id,
+    followUpDate: vehicle.follow_up_date,
+    actionDueDate: vehicle.action_due_date,
+    overrideAction: vehicle.next_action_override,
+    overrideReason: vehicle.next_action_override_reason,
+    insurance: insuranceContext
+      ? {
+          stage: insuranceContext.stage,
+          settlementStatus: insuranceContext.settlement_status,
+          originalTitleStatus: insuranceContext.original_title_status,
+          vehicleDisposition: insuranceContext.vehicle_disposition,
+          followUpDate: insuranceContext.follow_up_date,
+          titleLocation: insuranceContext.physical_title_location,
+          nextRequiredAction: null,
+        }
+      : null,
+  });
+
   return {
     vehicle,
     aging: agingFor(vehicle.status_entered_at, aging_settings),
@@ -574,9 +631,13 @@ export async function getTitleOperationsBundle(
           }
         : {}),
     })),
+    outstanding_required_documents: checklistItems
+      .filter((item) => item.required && !item.satisfied && !item.not_applicable)
+      .map((item) => item.name),
     attachments: attachmentsList,
     aging_settings,
-    next_actions: buildingNextActions(vehicle, checklistItems, exceptions, submissions),
+    next_actions: Array.from(new Set([nextAction.action, ...buildingNextActions(vehicle, checklistItems, exceptions, submissions)])),
+    next_action: nextAction,
   };
 }
 
@@ -612,14 +673,18 @@ async function assertVehicleOps(vehicleId: string, scope: LocationScope = { mode
     title_record_id: string;
     title_status: string;
     processing_status: string;
+    title_state: string | null;
+    title_transaction_type: string | null;
     assigned_employee_id: string | null;
     physical_location: string | null;
+    physical_location_verified: boolean;
     physical_custodian: string | null;
     physical_custodian_user_id: string | null;
     dealership_location_id: string | null;
   }>(
     `SELECT v.id, v.vin, tr.id AS title_record_id, tr.title_status, tr.processing_status,
-            tr.assigned_employee_id, tr.physical_location, tr.physical_custodian,
+            tr.title_state, tr.title_transaction_type,
+            tr.assigned_employee_id, tr.physical_location, tr.physical_location_verified, tr.physical_custodian,
             tr.physical_custodian_user_id, v.dealership_location_id
        FROM vehicles v
        JOIN title_records tr ON tr.vehicle_id = v.id AND tr.deleted_at IS NULL
@@ -705,6 +770,44 @@ async function sendTitleEmail(input: {
   }
 }
 
+async function outstandingRequiredDocuments(
+  vehicleId: string,
+  titleState: string | null,
+  transactionType: string | null,
+): Promise<string[]> {
+  const rows = await query<{ name: string }>(
+    `SELECT DISTINCT r.name
+       FROM title_document_requirements r
+      WHERE r.active = true AND r.required = true
+        AND (r.state_code = COALESCE($2::text, '') OR r.state_code IN ('ALL', '*'))
+        AND (r.transaction_type IS NULL OR r.transaction_type = $3::text)
+        AND NOT EXISTS (SELECT 1 FROM title_document_overrides o WHERE o.vehicle_id = $1 AND o.requirement_id = r.id)
+        AND NOT EXISTS (
+          SELECT 1 FROM attachments a
+           WHERE a.deleted_at IS NULL
+             AND a.entity_type = 'title_transaction'
+             AND a.entity_id IN (SELECT id FROM title_transactions WHERE vehicle_id = $1 AND deleted_at IS NULL)
+             AND (a.original_filename ILIKE '%' || r.name || '%' OR LOWER(r.name) = ANY(ARRAY['poa','power of attorney']))
+        )
+     UNION
+     SELECT DISTINCT req.name
+       FROM bmv_workflows w
+       JOIN bmv_workflow_requirements req ON req.workflow_id = w.id
+      WHERE w.archived_at IS NULL AND w.vehicle_id = $1
+        AND req.required = true AND req.not_applicable = false
+        AND NOT EXISTS (
+          SELECT 1 FROM attachments a
+           WHERE a.deleted_at IS NULL
+             AND a.entity_type = 'title_transaction'
+             AND a.entity_id IN (SELECT id FROM title_transactions WHERE vehicle_id = $1 AND deleted_at IS NULL)
+             AND a.original_filename ILIKE '%' || req.name || '%'
+        )
+      ORDER BY name`,
+    [vehicleId, titleState, transactionType],
+  );
+  return rows.map((row) => row.name);
+}
+
 export async function updateTitleOperations(
   vehicleId: string,
   actor: TitleOpsActor,
@@ -748,6 +851,18 @@ export async function updateTitleOperations(
   const waitingReason = input.waiting_reason === undefined ? undefined : (optionalText(input.waiting_reason)?.slice(0, 1000) ?? null);
   const followUpNotes = input.follow_up_notes === undefined ? undefined : (optionalText(input.follow_up_notes)?.slice(0, 1000) ?? null);
   const logFollowUp = input.log_follow_up === true || input.log_follow_up === "true" || input.log_follow_up === "1";
+  const effectiveStage = stage || current.processing_status;
+  const effectiveType = transactionType === undefined ? current.title_transaction_type : transactionType;
+  if (effectiveStage === "ready_for_bmv") {
+    const missingRequired = await outstandingRequiredDocuments(vehicleId, current.title_state, effectiveType);
+    if (missingRequired.length > 0) {
+      throw new ApiError(
+        400,
+        `Required documents are still outstanding: ${missingRequired.join(", ")}. Upload them or record a documented document override before marking Ready for BMV.`,
+        { processing_status: "Required documents are outstanding. Upload them or document an override first." },
+      );
+    }
+  }
 
   await withTransaction(async (client) => {
     const nextStage = stage || current.processing_status;
@@ -795,6 +910,22 @@ export async function updateTitleOperations(
         [vehicleId, current.title_record_id, current.processing_status, actor.id, actor.name, `Follow-up logged${followUpNotes ? `: ${followUpNotes}` : ""}${followUpDate ? ` · next follow-up ${followUpDate}` : ""}`],
       );
     }
+    if (assignedId && assignedId !== current.assigned_employee_id) {
+      const assignedUser = await client.query<{ name: string }>("SELECT name FROM users WHERE id = $1 LIMIT 1", [assignedId]);
+      const label = assignedUser.rows[0]?.name || "Team member";
+      await client.query(
+        `INSERT INTO title_processing_history (vehicle_id, title_record_id, from_status, to_status, changed_by, changed_by_name, note)
+         VALUES ($1,$2,$3,$3,$4,$5,$6)`,
+        [
+          vehicleId,
+          current.title_record_id,
+          nextStage,
+          actor.id,
+          actor.name,
+          `${current.assigned_employee_id ? "Reassigned" : "Assigned"} to ${label}`,
+        ],
+      );
+    }
     if (stage && stage !== current.processing_status) {
       // The trigger writes the stage row; enrich it with the actor and note.
       const note = optionalText(input.note) || optionalText(input.reason) || null;
@@ -840,6 +971,47 @@ export async function updateTitleOperations(
       },
     });
   }
+  return getTitleOperationsBundle(vehicleId, scope);
+}
+
+export async function overrideNextAction(
+  vehicleId: string,
+  actor: TitleOpsActor,
+  input: Record<string, unknown>,
+  scope: LocationScope = { mode: "all" },
+): Promise<TitleOperationsBundle> {
+  const current = await assertVehicleOps(vehicleId, scope);
+  const reason = text(input.reason || input.override_reason).slice(0, 1000);
+  if (!reason) throw new ApiError(400, "Enter a reason for the next-action override.", { reason: "Reason is required." });
+  const rawAction = optionalText(input.action_label ?? input.next_action ?? input.override_action);
+  const overrideAction = rawAction ? rawAction.slice(0, 500) : null;
+  await withTransaction(async (client) => {
+    await client.query(
+      `UPDATE title_records
+          SET next_action_override = $2,
+              next_action_override_reason = $3,
+              next_action_overridden_at = CASE WHEN $2::text IS NULL THEN NULL ELSE now() END,
+              next_action_overridden_by = CASE WHEN $2::text IS NULL THEN NULL ELSE $4::uuid END,
+              next_action_overridden_by_name = CASE WHEN $2::text IS NULL THEN NULL ELSE $5::text END,
+              updated_at = now()
+        WHERE id = $1`,
+      [current.title_record_id, overrideAction, reason, actor.id, actor.name],
+    );
+    await client.query(
+      `INSERT INTO title_processing_history (vehicle_id, title_record_id, from_status, to_status, changed_by, changed_by_name, note)
+       VALUES ($1,$2,$3,$3,$4,$5,$6)`,
+      [
+        vehicleId,
+        current.title_record_id,
+        current.processing_status,
+        actor.id,
+        actor.name,
+        overrideAction
+          ? `Next required action overridden: ${overrideAction} · Reason: ${reason}`
+          : `Next required action override cleared · Reason: ${reason}`,
+      ],
+    );
+  });
   return getTitleOperationsBundle(vehicleId, scope);
 }
 
@@ -916,6 +1088,26 @@ export async function recordTitleMovement(
         WHERE id = $1`,
       [current.title_record_id, locationName, newCustodian, receivedByUser?.id ?? null, !handoffRequired],
     );
+    if (/unknown|needs verification/i.test(locationName)) {
+      const existing = await client.query<{ id: string }>(
+        "SELECT id FROM title_exceptions WHERE vehicle_id = $1 AND exception_type = 'title_location_unknown' AND status = 'open' LIMIT 1",
+        [vehicleId],
+      );
+      if (!existing.rows[0]) {
+        const opened = await client.query<{ id: string }>(
+          `INSERT INTO title_exceptions
+             (vehicle_id, title_record_id, exception_type, description, priority, assigned_employee_id,
+              assigned_employee_name, opened_by, opened_by_name, dealership_location_id, next_action)
+           VALUES ($1,$2,'title_location_unknown','Physical title location is unknown or needs verification. Verify where the title is and who has custody.','high',$3,$4,$5,$6,$7,'Verify physical title location and record a title movement')
+           RETURNING id`,
+          [vehicleId, current.title_record_id, current.assigned_employee_id, null, actor.id, actor.name, current.dealership_location_id],
+        );
+        await client.query(
+          "INSERT INTO title_exception_events (exception_id, event_type, note, actor_id, actor_name) VALUES ($1,'opened','Physical title location is unknown or needs verification.',$2,$3)",
+          [opened.rows[0].id, actor.id, actor.name],
+        );
+      }
+    }
     return inserted.rows[0].id;
   });
   const rows = await query<TitleMovement>(
@@ -1168,6 +1360,11 @@ export async function createTitleException(
   }
   const description = text(input.description).slice(0, 2000);
   if (!description) throw new ApiError(400, "Describe the exception.", { description: "Description is required." });
+  const nextAction = optionalText(input.next_action)?.slice(0, 1000) ?? null;
+  const followUpDate = optionalText(input.follow_up_date);
+  if (followUpDate && !validDateString(followUpDate)) {
+    throw new ApiError(400, "Select a valid follow-up date.", { follow_up_date: "Enter a valid date." });
+  }
   const priority = TITLE_EXCEPTION_PRIORITIES.values.includes(text(input.priority)) ? text(input.priority) : "medium";
   let assigned: { id: string; name: string } | null = null;
   if (input.assigned_employee_id) {
@@ -1176,11 +1373,11 @@ export async function createTitleException(
   }
   const id = await withTransaction(async (client) => {
     const inserted = await client.query<{ id: string }>(
-      `INSERT INTO title_exceptions
+              `INSERT INTO title_exceptions
          (vehicle_id, title_record_id, exception_type, description, priority, assigned_employee_id,
-          assigned_employee_name, opened_by, opened_by_name, dealership_location_id)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
-      [vehicleId, current.title_record_id, type, description, priority, assigned?.id ?? null, assigned?.name ?? null, actor.id, actor.name, current.dealership_location_id],
+          assigned_employee_name, opened_by, opened_by_name, dealership_location_id, next_action, follow_up_date)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::date) RETURNING id`,
+      [vehicleId, current.title_record_id, type, description, priority, assigned?.id ?? null, assigned?.name ?? null, actor.id, actor.name, current.dealership_location_id, nextAction, followUpDate || null],
     );
     await client.query(
       "INSERT INTO title_exception_events (exception_id, event_type, note, actor_id, actor_name) VALUES ($1,'opened',$2,$3,$4)",

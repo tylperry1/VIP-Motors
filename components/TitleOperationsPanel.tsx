@@ -14,6 +14,7 @@ import {
   TITLE_TRANSACTION_CATEGORIES,
 } from "@/lib/constants";
 import { formatDate, formatDateTime, formatMoney, todayIso } from "@/lib/format";
+import { GUIDED_STAGES, workflowStageForStatus } from "@/lib/next-action-engine";
 import type { TitleOperationsBundle } from "@/lib/title-operations";
 
 type TabKey = "overview" | "documents" | "activity" | "earnings";
@@ -55,10 +56,10 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
   );
 }
 
-function Tabs({ active, onChange }: { active: TabKey; onChange: (tab: TabKey) => void }) {
+function Tabs({ active, onChange, showEarnings = true }: { active: TabKey; onChange: (tab: TabKey) => void; showEarnings?: boolean }) {
   return (
     <div role="tablist" aria-label="Title record sections" className="flex flex-wrap gap-1 border-b border-slate-200 pb-px">
-      {TABS.map((tab) => (
+      {TABS.filter((tab) => showEarnings || tab.key !== "earnings").map((tab) => (
         <button
           key={tab.key}
           type="button"
@@ -88,6 +89,7 @@ export function TitleOperationsPanel({
   overviewExtra,
   documentsExtra,
   activityExtra,
+  canViewCompensation = true,
 }: {
   vehicleId: string;
   initialBundle: TitleOperationsBundle;
@@ -96,6 +98,7 @@ export function TitleOperationsPanel({
   overviewExtra?: React.ReactNode;
   documentsExtra?: React.ReactNode;
   activityExtra?: React.ReactNode;
+  canViewCompensation?: boolean;
 }) {
   const router = useRouter();
   const [bundle, setBundle] = useState(initialBundle);
@@ -135,8 +138,9 @@ export function TitleOperationsPanel({
       setTab("activity");
       return;
     }
+    if (requested === "earnings" && !canViewCompensation) return;
     if (TABS.some((entry) => entry.key === requested)) setTab(requested as TabKey);
-  }, []);
+  }, [canViewCompensation]);
 
   function changeTab(next: TabKey) {
     setTab(next);
@@ -265,12 +269,14 @@ export function TitleOperationsPanel({
   async function addException(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    const ok = await postAction({
+          const ok = await postAction({
       action: "exception",
       exception_type: form.get("exception_type"),
       description: form.get("description"),
       priority: form.get("priority"),
       assigned_employee_id: form.get("assigned_employee_id") || null,
+      next_action: form.get("next_action") || null,
+      follow_up_date: form.get("follow_up_date") || null,
     }, "Exception opened.");
     if (ok) event.currentTarget.reset();
   }
@@ -278,9 +284,12 @@ export function TitleOperationsPanel({
   async function addMovement(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
+    const latestTransactionId = bundle.history.find((item) => item.kind === "transaction")?.id ?? null;
     const ok = await postAction({
       action: "movement",
+      title_transaction_id: latestTransactionId,
       new_location: form.get("new_location"),
+      new_custodian: form.get("new_custodian") || null,
       reason: form.get("reason"),
       notes: form.get("notes") || null,
       received_by_user_id: form.get("received_by_user_id") || null,
@@ -429,6 +438,46 @@ export function TitleOperationsPanel({
       hint: "Record final storage location, filing date and disposition in one step.",
       run: () => setCompositeAction("file"),
     },
+    total_loss_reported: {
+      label: "Record Total-Loss Intake",
+      hint: "Confirm the insurance company, claim number, adjuster and vehicle disposition in the transaction workspace below.",
+      run: () => { changeTab("overview"); scrollToElement("title-transaction-workspaces"); },
+    },
+    insurance_claim_opened: {
+      label: "Update Insurance Claim",
+      hint: "Track settlement, original title availability and documents in the transaction workspace below.",
+      run: () => { changeTab("overview"); scrollToElement("title-transaction-workspaces"); },
+    },
+    settlement_pending: {
+      label: "Follow up with insurer",
+      hint: "Record the settlement update, follow-up date and next action in the transaction workspace below.",
+      run: () => { changeTab("overview"); scrollToElement("title-transaction-workspaces"); },
+    },
+    settlement_approved: {
+      label: "Confirm Disposition",
+      hint: "Confirm whether the owner retains the vehicle or the insurer acquires it.",
+      run: () => { changeTab("overview"); scrollToElement("title-transaction-workspaces"); },
+    },
+    disposition_confirmed: {
+      label: "Request Title Documents",
+      hint: "Request the title documents needed for the confirmed disposition.",
+      run: () => { changeTab("overview"); scrollToElement("title-transaction-workspaces"); },
+    },
+    title_documents_requested: {
+      label: "Obtain Original Title",
+      hint: "Follow up for the original title and its supporting documents.",
+      run: () => { changeTab("overview"); scrollToElement("title-transaction-workspaces"); },
+    },
+    final_disposition_recorded: {
+      label: "Complete Transaction",
+      hint: "Review the claim records, documents and final disposition, then complete the transaction.",
+      run: () => { changeTab("overview"); scrollToElement("ops-stage"); },
+    },
+  };
+  const insurancePrimary: PrimaryAction = {
+    label: bundle.next_action.action,
+    hint: bundle.next_action.reason,
+    run: () => { changeTab("overview"); scrollToElement("title-transaction-workspaces"); },
   };
   const historyAction: PrimaryAction = {
     label: "View History",
@@ -439,7 +488,15 @@ export function TitleOperationsPanel({
     },
   };
   const stagePrimary = writeActions[v.processing_status];
-  const primaryAction = canEdit && stagePrimary ? stagePrimary : historyAction;
+  const isInsuranceTransaction = v.title_transaction_type === "insurance_total_loss";
+  const enginePrimary: PrimaryAction = { label: bundle.next_action.action, hint: bundle.next_action.reason, run: () => { changeTab("overview"); scrollToElement("ops-override"); } };
+  const primaryAction = canEdit
+    ? isInsuranceTransaction
+      ? insurancePrimary
+      : stagePrimary
+        ? { ...stagePrimary, label: bundle.next_action.isOverride ? bundle.next_action.action : stagePrimary.label }
+        : enginePrimary
+    : historyAction;
 
   return (
     <div className="mt-3">
@@ -459,12 +516,49 @@ export function TitleOperationsPanel({
             {" · "}Assigned: <span className="font-medium text-slate-700">{v.assigned_employee_name || "—"}</span>
           </p>
         </div>
-        {bundle.next_actions.length > 0 ? (
-          <p className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] font-medium text-amber-900">
-            Next: {bundle.next_actions[0]}
-          </p>
-        ) : null}
+        <div className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-900">
+          <p className="font-semibold">Next: {bundle.next_action.action}</p>
+          {bundle.next_action.isOverride ? <p>Override active · recommended: {bundle.next_action.recommendedAction} · reason: {bundle.next_action.overrideReason || "—"}</p> : null}
+          {bundle.next_action.blocker ? <p className="font-medium text-red-800">Blocker: {bundle.next_action.blocker}</p> : null}
+        </div>
       </div>
+
+      {(() => {
+        const stageKey = workflowStageForStatus(v.processing_status);
+        const stageIndex = Math.max(0, GUIDED_STAGES.findIndex((item) => item.key === stageKey));
+        const stage = GUIDED_STAGES[stageIndex];
+        return (
+          <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50/70 p-2.5" data-guided-workflow="1" data-current-stage={stage.key}>
+            <ol className="flex gap-1 overflow-x-auto pb-1" aria-label="Guided title processing stages">
+              {GUIDED_STAGES.map((item, index) => {
+                const done = index < stageIndex || (v.processing_status === "completed" && index === stageIndex);
+                const current = index === stageIndex;
+                return (
+                  <li
+                    key={item.key}
+                    aria-current={current ? "step" : undefined}
+                    data-guided-stage={item.key}
+                    className={`flex min-h-[32px] shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
+                      current
+                        ? "border-brand-400 bg-brand-50 text-brand-800"
+                        : done
+                          ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                          : "border-slate-200 bg-white text-slate-500"
+                    }`}
+                  >
+                    <span className="tabular-nums" aria-hidden="true">{done ? "✓" : index + 1}</span>
+                    {item.label}
+                  </li>
+                );
+              })}
+            </ol>
+            <p className="mt-1.5 text-[11px] text-slate-600">
+              <span className="font-semibold text-slate-800">Current stage: {stage.label}.</span> {stage.hint}
+              {v.title_transaction_type ? ` Transaction type: ${TITLE_TRANSACTION_CATEGORIES.label(v.title_transaction_type)}.` : " Set the transaction type to adapt the required steps."}
+            </p>
+          </div>
+        );
+      })()}
 
       <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex flex-col gap-2 min-[420px]:flex-row min-[420px]:items-center">
@@ -480,12 +574,15 @@ export function TitleOperationsPanel({
             <summary className="btn-secondary w-full cursor-pointer list-none min-[420px]:w-auto">More Actions</summary>
             <div className="mt-2 flex flex-col gap-1 rounded-lg border border-slate-200 bg-white p-2 shadow-lg sm:absolute sm:right-0 sm:z-20 sm:w-64">
               <button type="button" className="btn-tertiary justify-start" onClick={() => { changeTab("overview"); scrollToElement("ops-stage"); }}>Edit workflow</button>
+              <button type="button" className="btn-tertiary justify-start" onClick={() => { changeTab("overview"); scrollToElement("ops-override"); }}>Override next action</button>
               <button type="button" className="btn-tertiary justify-start" onClick={() => { changeTab("activity"); scrollToElement("mv-location"); }}>Record movement</button>
               <button type="button" className="btn-tertiary justify-start" onClick={() => { changeTab("documents"); scrollToElement("ops-doc-upload"); }}>Upload document</button>
               <button type="button" className="btn-tertiary justify-start" onClick={openTitleActivity}>Record title activity</button>
               <button type="button" className="btn-tertiary justify-start" onClick={openTitleEdit}>Edit title details</button>
               <button type="button" className="btn-tertiary justify-start" onClick={() => { changeTab("activity"); scrollToElement("title-activity-timeline", 80); }}>Open activity timeline</button>
-              <button type="button" className="btn-tertiary justify-start" onClick={() => changeTab("earnings")}>Open earnings</button>
+              {canViewCompensation ? (
+                <button type="button" className="btn-tertiary justify-start" onClick={() => changeTab("earnings")}>Open earnings</button>
+              ) : null}
             </div>
           </details>
         </div>
@@ -493,7 +590,7 @@ export function TitleOperationsPanel({
       </div>
 
       <div className="mt-3">
-        <Tabs active={tab} onChange={changeTab} />
+        <Tabs active={tab} onChange={changeTab} showEarnings={canViewCompensation} />
       </div>
 
       {message ? (
@@ -601,14 +698,18 @@ export function TitleOperationsPanel({
             <Field label="Transaction type">{v.title_transaction_type ? TITLE_TRANSACTION_CATEGORIES.label(v.title_transaction_type) : "—"}</Field>
             <Field label="Dealership">{v.dealership_location || "—"}</Field>
             <Field label="Processing status">{TITLE_PROCESSING_STATUSES.label(v.processing_status)}</Field>
-            <Field label="Physical location">{v.physical_location || "Unknown / Needs Verification"}</Field>
+            <Field label="Physical location">{v.physical_location || "Unknown Location"}</Field>
             <Field label="Current custodian">{v.physical_custodian || "—"}</Field>
             <Field label="Assigned employee">{v.assigned_employee_name || "—"}</Field>
             <Field label="Last movement">{v.previous_physical_location ? `From ${v.previous_physical_location}` : "No movement yet"}</Field>
-            <Field label="Next required action">{v.next_required_action || bundle.next_actions[0] || "—"}</Field>
+            <Field label="Next required action">
+              {bundle.next_action.action}
+              {bundle.next_action.isOverride ? <span className="block text-[11px] text-amber-700">Override · recommended: {bundle.next_action.recommendedAction}</span> : null}
+            </Field>
+            <Field label="Current blocker">{bundle.next_action.blocker || "None"}</Field>
             <Field label="Action due date">{v.action_due_date ? formatDate(String(v.action_due_date).slice(0, 10)) : "—"}</Field>
             <Field label="Waiting on">{v.waiting_on ? TITLE_WAITING_ON.label(v.waiting_on) : "—"}{v.waiting_reason ? ` · ${v.waiting_reason}` : ""}</Field>
-            <Field label="Next follow-up">{v.follow_up_date ? formatDate(String(v.follow_up_date).slice(0, 10)) : "—"}{v.last_follow_up_at ? ` · last ${formatDate(String(v.last_follow_up_at).slice(0, 10))}` : ""}</Field>
+            <Field label="Next follow-up">{(bundle.next_action.followUpDate || v.follow_up_date) ? formatDate(String(bundle.next_action.followUpDate || v.follow_up_date).slice(0, 10)) : "—"}{v.last_follow_up_at ? ` · last ${formatDate(String(v.last_follow_up_at).slice(0, 10))}` : ""}</Field>
             <Field label="Stage since">{formatDate(String(v.status_entered_at).slice(0, 10))}</Field>
             <Field label="Customer">{v.customer_name || "—"}</Field>
           </dl>
@@ -683,6 +784,36 @@ export function TitleOperationsPanel({
             </form>
           ) : null}
 
+          {canEdit ? (
+            <details id="ops-override" className="scroll-mt-24 rounded-xl border border-slate-200 bg-slate-50/50 p-3" data-next-action-override>
+              <summary className="cursor-pointer text-xs font-semibold uppercase tracking-wide text-slate-500">Override next action</summary>
+              <p className="mt-1 text-[11px] text-slate-500">
+                Recommended: <span className="font-semibold text-slate-700">{bundle.next_action.recommendedAction}</span>. An override records a reason and never changes processing status, title custody, ownership or legal records.
+              </p>
+              <form
+                className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-4"
+                onSubmit={async (event) => {
+                  event.preventDefault();
+                  const form = new FormData(event.currentTarget);
+                  const ok = await postAction({ action: "override_next_action", action_label: form.get("action_label"), reason: form.get("reason") }, "Next-action override saved.");
+                  if (ok) await refreshBundle();
+                }}
+              >
+                <div className="sm:col-span-2">
+                  <label htmlFor="override-action" className="label">Override action</label>
+                  <input id="override-action" name="action_label" className="input" defaultValue={bundle.next_action.isOverride ? bundle.next_action.action : ""} placeholder={bundle.next_action.recommendedAction} />
+                </div>
+                <div className="sm:col-span-2">
+                  <label htmlFor="override-reason" className="label">Reason (required)</label>
+                  <input id="override-reason" name="reason" className="input" required placeholder="Why this action is next" />
+                </div>
+                <div className="sm:col-span-4">
+                  <button type="submit" className="btn-secondary" disabled={busy}>Save override</button>
+                </div>
+              </form>
+            </details>
+          ) : null}
+
           <div>
             <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Exceptions</h4>
             {bundle.exceptions.length === 0 ? (
@@ -699,6 +830,15 @@ export function TitleOperationsPanel({
                     </div>
                     <p className="mt-1 whitespace-pre-wrap text-slate-700">{exception.description}</p>
                     {exception.assigned_employee_name ? <p className="mt-0.5 text-slate-500">Assigned to {exception.assigned_employee_name}</p> : null}
+                    {exception.next_action ? <p className="mt-0.5 text-slate-700"><span className="font-semibold">Next action:</span> {exception.next_action}</p> : null}
+                    {exception.follow_up_date ? <p className="mt-0.5 text-slate-600"><span className="font-semibold">Follow-up:</span> {formatDate(exception.follow_up_date)}</p> : null}
+                    {exception.events && exception.events.length > 0 ? (
+                      <ul className="mt-1.5 space-y-0.5 border-l-2 border-slate-200 pl-2 text-[11px] text-slate-500">
+                        {exception.events.map((event) => (
+                          <li key={event.id}>{formatDateTime(event.created_at)} · {event.event_type}{event.actor_name ? ` · ${event.actor_name}` : ""}{event.note ? ` · ${event.note}` : ""}</li>
+                        ))}
+                      </ul>
+                    ) : null}
                     {exception.status === "resolved" ? (
                       <p className="mt-1 rounded bg-emerald-50 px-2 py-1 text-emerald-800">Resolved {formatDate(String(exception.resolved_at).slice(0, 10))} by {exception.resolved_by_name || "—"}: {exception.resolution_notes}</p>
                     ) : canEdit ? (
@@ -720,7 +860,11 @@ export function TitleOperationsPanel({
               </div>
             )}
             {canEdit ? (
-              <form onSubmit={addException} className="mt-3 grid grid-cols-1 gap-2 rounded-xl border border-slate-200 bg-slate-50/50 p-3 sm:grid-cols-2 lg:grid-cols-4">
+              <details className="mt-3 rounded-xl border border-slate-200 bg-slate-50/50 p-3" data-exception-form>
+                <summary className="cursor-pointer list-none text-xs font-semibold text-brand-700 marker:hidden">
+                  + Add exception (select type, priority, assignee, next action and follow-up date)
+                </summary>
+              <form onSubmit={addException} className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
                 <div>
                   <label htmlFor="exc-type" className="label">Exception type</label>
                   <select id="exc-type" name="exception_type" className="input" required>
@@ -744,8 +888,17 @@ export function TitleOperationsPanel({
                   <label htmlFor="exc-desc" className="label">Description</label>
                   <input id="exc-desc" name="description" className="input" required placeholder="Describe the title exception" />
                 </div>
+                <div>
+                  <label htmlFor="exc-next" className="label">Next action</label>
+                  <input id="exc-next" name="next_action" className="input" placeholder="e.g. Obtain corrected title application" />
+                </div>
+                <div>
+                  <label htmlFor="exc-followup" className="label">Follow-up date</label>
+                  <input id="exc-followup" name="follow_up_date" type="date" className="input" />
+                </div>
                 <button type="submit" className="btn-secondary sm:col-span-2 lg:col-span-4 lg:w-fit" disabled={busy}>Open exception</button>
               </form>
+              </details>
             ) : null}
           </div>
           {overviewExtra ? <div className="border-t border-slate-200 pt-4">{overviewExtra}</div> : null}
@@ -883,6 +1036,10 @@ export function TitleOperationsPanel({
                   <option value="">Not an employee handoff</option>
                   {bundle.employees.map((employee) => <option key={employee.id} value={employee.id}>{employee.name}</option>)}
                 </select>
+              </div>
+              <div>
+                <label htmlFor="mv-custodian" className="label">New custodian</label>
+                <input id="mv-custodian" name="new_custodian" className="input" placeholder="Person or party holding the title" />
               </div>
               <div>
                 <label htmlFor="mv-reason" className="label">Reason for movement</label>
@@ -1085,6 +1242,7 @@ export function TitleOperationsPanel({
           {activityExtra ? <div className="border-t border-slate-200 pt-4">{activityExtra}</div> : null}
       </div>
 
+      {canViewCompensation ? (
       <div
         id="title-tab-earnings"
         role="tabpanel"
@@ -1130,6 +1288,7 @@ export function TitleOperationsPanel({
             })
           )}
       </div>
+      ) : null}
     </div>
   );
 }

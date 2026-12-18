@@ -141,6 +141,7 @@ export type VehicleFilters = {
   bmvRejected?: boolean;
   overdueFollowUps?: boolean;
   waitingOn?: string;
+  urgency?: string;
   sort?: string;
 };
 
@@ -220,6 +221,15 @@ function buildWhere(filters: VehicleFilters) {
   }
   if (filters.exception) add("EXISTS (SELECT 1 FROM title_exceptions x WHERE x.vehicle_id = v.id AND x.status = 'open')", true);
   if (filters.waitingOn) add("t.waiting_on = $?", filters.waitingOn);
+  if (filters.urgency === "urgent") {
+    extra.push(`(t.processing_status = 'bmv_rejected' OR t.processing_status IN ('exception_needs_attention','awaiting_return') OR EXISTS (SELECT 1 FROM title_exceptions x WHERE x.vehicle_id = v.id AND x.status = 'open' AND x.priority IN ('urgent','high')) OR (t.status_entered_at <= now() - ((SELECT overdue_days FROM title_aging_settings WHERE id = 1) || ' days')::interval AND t.processing_status NOT IN ('completed','filed_stored')))`);
+  } else if (filters.urgency === "awaiting") {
+    extra.push(`(t.processing_status IN ('ready_for_bmv','awaiting_original_title','awaiting_documents','ready_for_processing','title_received') OR t.physical_location_verified = false OR NULLIF(btrim(COALESCE(t.physical_location, '')), '') IS NULL OR t.physical_location = 'Unknown / Needs Verification' OR t.processing_status = 'awaiting_documents' OR EXISTS (SELECT 1 FROM title_document_requirements r WHERE r.active = true AND r.required = true AND (r.state_code = COALESCE(t.title_state, '') OR r.state_code IN ('ALL','*')) AND (r.transaction_type IS NULL OR r.transaction_type = t.title_transaction_type) AND NOT EXISTS (SELECT 1 FROM title_document_overrides o WHERE o.vehicle_id = v.id AND o.requirement_id = r.id) AND NOT EXISTS (SELECT 1 FROM attachments a WHERE a.deleted_at IS NULL AND a.entity_type = 'vehicle' AND a.entity_id = v.id AND a.original_filename ILIKE '%' || r.name || '%')))`);
+  } else if (filters.urgency === "follow_up") {
+    extra.push("(t.follow_up_date IS NOT NULL AND t.follow_up_date <= CURRENT_DATE AND t.processing_status NOT IN ('completed','filed_stored'))");
+  } else if (filters.urgency === "exception") {
+    extra.push("((t.processing_status = 'bmv_rejected') OR EXISTS (SELECT 1 FROM title_exceptions x WHERE x.vehicle_id = v.id AND x.status = 'open') OR EXISTS (SELECT 1 FROM title_bmv_submissions s LEFT JOIN employee_title_earnings e ON e.submission_id = s.id WHERE s.vehicle_id = v.id AND s.status = 'qualifying' AND e.id IS NULL))");
+  }
   if (filters.overdueFollowUps) extra.push("t.follow_up_date IS NOT NULL AND t.follow_up_date < CURRENT_DATE AND t.processing_status NOT IN ('completed','filed_stored')");
   if (filters.newTitles) extra.push("v.created_at >= now() - interval '7 days'");
   if (filters.unverifiedLocation) {
@@ -529,6 +539,12 @@ export async function createVehicle(values: VehicleValues, userId: string | null
         `INSERT INTO title_records (vehicle_id, title_status, title_location, title_location_id, deal_number)
          VALUES ($1, 'waiting_to_receive', $2, $3, $4)`,
         [id, dealershipName, dealershipLocation?.id ?? null, values.deal_number],
+      );
+      await client.query(
+        `INSERT INTO title_transactions
+           (vehicle_id, transaction_type, transaction_date, notes, created_by, dealership_location_id)
+         VALUES ($1, 'other', CURRENT_DATE, 'Initial title record created', $2, $3)`,
+        [id, userId, dealershipLocation?.id ?? null],
       );
 
       if (values.customer_id) {

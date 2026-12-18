@@ -2,7 +2,9 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { DeadlineRecordCard } from "@/components/DeadlineRecordCard";
 import { PlusIcon, SearchIcon } from "@/components/Icons";
-import { requirePageUser } from "@/lib/auth";
+import { requirePagePermission } from "@/lib/auth";
+import { accessHas, canViewTitleCompensation, loadAccessContext } from "@/lib/access";
+import { TitleWorkspaceNav } from "@/components/TitleWorkspaceNav";
 import { query } from "@/lib/db";
 import { listDealershipLocations, resolveLocationFilter } from "@/lib/location-filter";
 import {
@@ -39,7 +41,8 @@ function buildQuery(
 }
 
 export default async function CustomerTitleDeadlinesPage({ searchParams }: { searchParams: SearchParams }) {
-  await requirePageUser();
+  const user = await requirePagePermission("transfers:view");
+  const access = await loadAccessContext(user);
   const params = await searchParams;
   const location = await resolveLocationFilter(params.locations);
   const priority = params.priority ?? "all";
@@ -103,6 +106,13 @@ export default async function CustomerTitleDeadlinesPage({ searchParams }: { sea
         </div>
       </div>
 
+      <TitleWorkspaceNav
+        active="deadlines"
+        canViewTransfers={accessHas(access, "transfers:view")}
+        canEditTitles={accessHas(access, "titles:edit")}
+        canEditBmv={accessHas(access, "bmv:edit")}
+        canViewTitleCompensation={canViewTitleCompensation(access)}
+      />
       <div className="mt-4 rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs text-slate-600">
         <p className="font-semibold text-slate-800">
           Target completion dates are internal dealership planning targets — not statutory legal deadlines.

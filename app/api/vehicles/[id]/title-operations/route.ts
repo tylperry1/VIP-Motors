@@ -1,5 +1,5 @@
 import { ApiError, apiHandler, readJson } from "@/lib/api";
-import { canViewAllEarnings, requireAccess } from "@/lib/access";
+import { canViewAllEarnings, canViewTitleCompensation, requireAccess } from "@/lib/access";
 import { accessLocationScope } from "@/lib/location-filter";
 import { isUuid, text } from "@/lib/validation";
 import {
@@ -8,6 +8,7 @@ import {
   fileTitle,
   getTitleOperationsBundle,
   overrideDocumentRequirement,
+  overrideNextAction,
   receiveTitle,
   recordTitleMovement,
   recordTitleReturn,
@@ -25,9 +26,10 @@ export async function GET(_request: Request, { params }: Params) {
     const { user, access } = await requireAccess("titles:view", "You do not have permission to view title operations.");
     const { id } = await params;
     if (!isUuid(id)) throw new ApiError(404, "Vehicle not found.");
+    const allowTitleComp = canViewTitleCompensation(access);
     const bundle = await getTitleOperationsBundle(id, accessLocationScope(access), {
-      maskCompensation: !canViewAllEarnings(access, "earnings"),
-      viewerId: user.id,
+      maskCompensation: !allowTitleComp || !canViewAllEarnings(access, "earnings"),
+      ...(allowTitleComp ? { viewerId: user.id } : {}),
     });
     return Response.json(bundle);
   });
@@ -40,7 +42,11 @@ export async function PATCH(request: Request, { params }: Params) {
     const body = await readJson(request);
     const scope = accessLocationScope(access);
     await updateTitleOperations(id, user, body, scope);
-    const bundle = await getTitleOperationsBundle(id, scope, { maskCompensation: !canViewAllEarnings(access, "earnings"), viewerId: user.id });
+    const allowTitleComp = canViewTitleCompensation(access);
+    const bundle = await getTitleOperationsBundle(id, scope, {
+      maskCompensation: !allowTitleComp || !canViewAllEarnings(access, "earnings"),
+      ...(allowTitleComp ? { viewerId: user.id } : {}),
+    });
     return Response.json({ ok: true, bundle });
   });
 }
@@ -51,8 +57,10 @@ export async function POST(request: Request, { params }: Params) {
     const { id } = await params;
     if (!isUuid(id)) throw new ApiError(404, "Vehicle not found.");
     const scope = accessLocationScope(access);
-    const maskCompensation = !canViewAllEarnings(access, "earnings");
-    const loadBundle = () => getTitleOperationsBundle(id, scope, { maskCompensation, viewerId: user.id });
+    const allowTitleComp = canViewTitleCompensation(access);
+    const maskCompensation = !allowTitleComp || !canViewAllEarnings(access, "earnings");
+    const loadBundle = () =>
+      getTitleOperationsBundle(id, scope, { maskCompensation, ...(allowTitleComp ? { viewerId: user.id } : {}) });
     const body = await readJson(request);
     const action = text(body.action);
     if (action === "follow_up") {
@@ -90,6 +98,10 @@ export async function POST(request: Request, { params }: Params) {
     if (action === "override_document") {
       await overrideDocumentRequirement(id, user, body, scope);
       return Response.json({ ok: true, bundle: await loadBundle() });
+    }
+    if (action === "override_next_action") {
+      const bundle = await overrideNextAction(id, user, body, scope);
+      return Response.json({ ok: true, bundle: await loadBundle(), next_action: bundle.next_action });
     }
     if (action === "submission_proof") {
       await updateSubmissionProof(id, user, body, scope);

@@ -62,6 +62,8 @@ export type ExpenseFilters = {
   locationScope?: LocationScope;
   vin?: string;
   customerId?: string;
+  /** Restricts results to expenses created by this user (My Expenses). */
+  mineUserId?: string;
   page?: number;
   pageSize?: number;
 };
@@ -97,6 +99,7 @@ function buildWhere(filters: ExpenseFilters) {
   const location = (filters.location ?? "").trim().slice(0, 120);
   const vin = (filters.vin ?? "").trim().slice(0, 60);
   const customerId = isUuid(filters.customerId ?? "") ? filters.customerId : "";
+  const mineUserId = isUuid(filters.mineUserId ?? "") ? filters.mineUserId : "";
   const page = Number.isFinite(filters.page ?? 1) ? Math.max(Math.floor(filters.page ?? 1), 1) : 1;
   const pageSize = Math.min(Math.max(filters.pageSize ?? 25, 1), 100);
   const params: unknown[] = [
@@ -110,6 +113,7 @@ function buildWhere(filters: ExpenseFilters) {
     location ? `%${location}%` : "",
     vin ? `%${vin}%` : "",
     customerId,
+    mineUserId,
   ];
   let scopeClause = "";
   if (filters.locationScope) {
@@ -143,6 +147,7 @@ function buildWhere(filters: ExpenseFilters) {
       AND ($8 = '' OR COALESCE(l.name, v.dealership_location, c.dealership_location, '') ILIKE $8)
       AND ($9 = '' OR COALESCE(v.vin, e.vin_text, '') ILIKE $9)
       AND ($10 = '' OR COALESCE(e.customer_id, v.customer_id) = NULLIF($10, '')::uuid)
+      AND ($11 = '' OR e.created_by = NULLIF($11, '')::uuid)
       ${scopeClause}
   `;
   return { params, where, page, pageSize };

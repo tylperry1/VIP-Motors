@@ -63,6 +63,11 @@ export function canSupervise(role: string): boolean {
   return role === "manager" || isAdminRole(role);
 }
 
+/** Title-processing compensation is restricted to Master Admin and Title Processors. */
+export function canAccessTitleCompensationRole(role: string | null | undefined): boolean {
+  return role === "master_admin" || role === "title_processor";
+}
+
 /** True when `actor` may create or change an account holding `target`. */
 export function canManageRole(actor: string, target: string): boolean {
   if (isMasterAdminRole(actor)) return true;

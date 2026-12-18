@@ -780,6 +780,16 @@ async function reassignCustomerReferences(
 ): Promise<void> {
   await client.query("UPDATE public.vehicles SET customer_id = $2 WHERE customer_id = $1", [sourceCustomerId, targetCustomerId]);
   await client.query("UPDATE public.deals SET customer_id = $2 WHERE customer_id = $1", [sourceCustomerId, targetCustomerId]);
+  await client.query(
+    `DELETE FROM public.customer_deal_numbers a
+      USING public.customer_deal_numbers b
+      WHERE a.customer_id = $1 AND b.customer_id = $2
+        AND lower(btrim(a.deal_number)) = lower(btrim(b.deal_number))
+        AND ((a.dealership_location_id IS NULL AND b.dealership_location_id IS NULL)
+          OR a.dealership_location_id = b.dealership_location_id)`,
+    [sourceCustomerId, targetCustomerId],
+  );
+  await client.query("UPDATE public.customer_deal_numbers SET customer_id = $2 WHERE customer_id = $1", [sourceCustomerId, targetCustomerId]);
   await client.query("UPDATE public.expenses SET customer_id = $2 WHERE customer_id = $1", [sourceCustomerId, targetCustomerId]);
   await client.query("UPDATE public.customer_transfers SET customer_id = $2 WHERE customer_id = $1", [sourceCustomerId, targetCustomerId]);
   await client.query("UPDATE public.title_transactions SET customer_id = $2 WHERE customer_id = $1", [sourceCustomerId, targetCustomerId]);

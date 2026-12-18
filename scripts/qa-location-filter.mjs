@@ -500,9 +500,9 @@ async function main() {
   const vehiclesCombined = await getPage(withLocation(adminCookie, "all"), `/vehicles?search=${suffix}&status=in_inventory&locations=${inId},unassigned`);
   check("Vehicles combines search + status + multi-location", vehiclesCombined.html.includes(vinIn) && vehiclesCombined.html.includes(vinUnassigned) && !vehiclesCombined.html.includes(vinOh));
 
-  const titlesIn = await getPage(withLocation(adminCookie, inId), `/title-records?search=${suffix}`);
+  const titlesIn = await getPage(withLocation(adminCookie, inId), `/vehicles?view=title_records&search=${suffix}`);
   check("Title Management global IN shows only IN title record", titlesIn.status === 200 && titlesIn.html.includes(vinIn) && !titlesIn.html.includes(vinOh) && !titlesIn.html.includes(vinUnassigned));
-  const titlesMulti = await getPage(withLocation(adminCookie, "all"), `/title-records?search=${suffix}&locations=${ohId},unassigned`);
+  const titlesMulti = await getPage(withLocation(adminCookie, "all"), `/vehicles?view=title_records&search=${suffix}&locations=${ohId},unassigned`);
   check("Title Management multi-location filter works", titlesMulti.html.includes(vinOh) && titlesMulti.html.includes(vinUnassigned) && !titlesMulti.html.includes(vinIn));
 
   const transfersIn = await getPage(withLocation(adminCookie, inId), `/transfers?search=${suffix}`);

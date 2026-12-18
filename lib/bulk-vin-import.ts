@@ -308,6 +308,12 @@ export async function importBulkVin(
            VALUES ($1, 'waiting_to_receive', $2, $3)`,
           [vehicleId, options.locationName, options.locationId],
         );
+        await client.query(
+          `INSERT INTO title_transactions
+             (vehicle_id, transaction_type, transaction_date, notes, created_by, dealership_location_id)
+           VALUES ($1, 'other', CURRENT_DATE, 'Initial title record created', $2, $3)`,
+          [vehicleId, options.userId ?? null, options.locationId],
+        );
 
         row.status = "imported";
         row.reason = null;

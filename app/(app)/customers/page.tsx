@@ -22,6 +22,7 @@ type SearchParams = Promise<{
   locations?: string | string[];
   sort?: string;
   order?: string;
+  new?: string;
 }>;
 
 const SORTS = [
@@ -103,7 +104,11 @@ export default async function CustomersPage({ searchParams }: { searchParams: Se
           ) : null}
         </div>
         <div className="w-full self-start sm:w-auto [&>button]:w-full sm:[&>button]:w-auto">
-          <CustomerCreateButton locations={locations} defaultLocation={defaultCustomerLocation} />
+          <CustomerCreateButton
+            locations={locations}
+            defaultLocation={defaultCustomerLocation}
+            defaultOpen={params.new === "1"}
+          />
         </div>
       </div>
 

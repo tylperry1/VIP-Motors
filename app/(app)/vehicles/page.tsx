@@ -5,7 +5,9 @@ import { BulkActionBar, BulkSelectCell, BulkSelectCheckbox, BulkSelectHeader, Bu
 import { FileIcon, PlusIcon, SearchIcon, UploadIcon } from "@/components/Icons";
 import { RecordLocationFilter } from "@/components/RecordLocationFilter";
 import { requirePageUser } from "@/lib/auth";
-import { accessHas, loadAccessContext } from "@/lib/access";
+import { accessHas, canViewTitleCompensation, loadAccessContext } from "@/lib/access";
+import { TitleRecordsWorkspace } from "@/components/TitleRecordsWorkspace";
+import { TitleWorkspaceNav } from "@/components/TitleWorkspaceNav";
 import { canBulkArchive, canBulkPermanentDelete } from "@/lib/bulk-action-types";
 import {
   BMV_SUBMISSION_STATUSES,
@@ -61,6 +63,7 @@ type SearchParams = Promise<{
   bmvRejected?: string;
   overdueFollowUps?: string;
   waitingOn?: string;
+  urgency?: string;
   view?: string;
   sort?: string;
 }>;
@@ -72,6 +75,11 @@ export default async function VehiclesPage({ searchParams }: { searchParams: Sea
   const truthy = (value?: string) => value === "1" || value === "true" || value === "yes";
   const view = resolveWorkspaceView(params.view);
   const transactionView = view === "all_title_transactions";
+  const titleRecordsView = view === "title_records";
+  const canEditTitles = accessHas(access, "titles:edit");
+  const canEditBmv = accessHas(access, "bmv:edit");
+  const canViewTransfers = accessHas(access, "transfers:view");
+  const canViewTitleComp = canViewTitleCompensation(access);
   const viewFilters = workspaceViewFilters(view, user.id);
   const [location, allLocations, custodyLocations, employees, bmvLocations] = await Promise.all([
     resolveLocationFilter(params.locations),
@@ -105,6 +113,7 @@ export default async function VehiclesPage({ searchParams }: { searchParams: Sea
     bmvRejected: truthy(params.bmvRejected),
     overdueFollowUps: truthy(params.overdueFollowUps),
     waitingOn: params.waitingOn ?? "",
+    urgency: params.urgency ?? "",
     sort: params.sort ?? "",
     ...viewFilters,
   };
@@ -215,15 +224,19 @@ export default async function VehiclesPage({ searchParams }: { searchParams: Sea
         })}
       </nav>
 
-      {accessHas(access, "transfers:view") ? (
-        <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-medium text-slate-500" data-title-workflows="1">
-          <span className="uppercase tracking-wide text-[10px] text-slate-400">Title workflows</span>
-          <Link href="/transfers" className="text-brand-700 underline-offset-2 hover:underline">Customer Title Transfers</Link>
-          <Link href="/title-deadlines" className="text-brand-700 underline-offset-2 hover:underline">Customer Title Deadlines</Link>
-        </div>
-      ) : null}
+      <div data-title-workflows="1">
+        <TitleWorkspaceNav
+          active={view === "all_vehicles" ? "all_vehicles" : view}
+          canViewTransfers={canViewTransfers}
+          canEditTitles={canEditTitles}
+          canEditBmv={canEditBmv}
+          canViewTitleCompensation={canViewTitleComp}
+        />
+      </div>
 
-      {transactionView && transactionResult ? (
+      {titleRecordsView ? (
+        <TitleRecordsWorkspace searchParams={params} />
+      ) : transactionView && transactionResult ? (
         <>
           <form method="get" className="card mt-4 grid grid-cols-1 gap-3 p-4 sm:grid-cols-2 lg:grid-cols-4">
             <input type="hidden" name="view" value="all_title_transactions" />
@@ -479,6 +492,7 @@ export default async function VehiclesPage({ searchParams }: { searchParams: Sea
         {filters.bmvRejected ? <input type="hidden" name="bmvRejected" value="1" /> : null}
         {filters.overdueFollowUps ? <input type="hidden" name="overdueFollowUps" value="1" /> : null}
         {filters.waitingOn ? <input type="hidden" name="waitingOn" value={filters.waitingOn} /> : null}
+        {filters.urgency ? <input type="hidden" name="urgency" value={filters.urgency} /> : null}
         <div>
           <label htmlFor="sort" className="label">Sort</label>
           <select id="sort" name="sort" defaultValue={params.sort ?? "newest"} className="input">
@@ -500,6 +514,7 @@ export default async function VehiclesPage({ searchParams }: { searchParams: Sea
           </Link>
           <span className="w-full text-xs text-slate-500 min-[420px]:ml-auto min-[420px]:w-auto">
             {result.total} vehicle{result.total === 1 ? "" : "s"} match · {location.label}
+            {filters.urgency ? ` · Priority: ${filters.urgency === "follow_up" ? "Follow-ups" : filters.urgency === "awaiting" ? "Needs Action" : filters.urgency === "exception" ? "Exceptions" : "Urgent"}` : ""}
           </span>
         </div>
       </form>

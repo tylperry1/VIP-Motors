@@ -2,16 +2,23 @@ import { ApiError, apiHandler, readJson } from "@/lib/api";
 import { requireUser } from "@/lib/auth";
 import { resolveLocationFilter } from "@/lib/location-filter";
 import { createExpense, getExpenseTotals, listExpenses, validateExpenseInput } from "@/lib/expenses";
-import { requireAccess } from "@/lib/access";
+import { accessHasAny, loadAccessContext, requireAccess } from "@/lib/access";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
   return apiHandler(async () => {
-    await requireAccess("expenses:view");
-    await requireUser();
+    const { user, access } = await requireAccess("expenses:view");
     const url = new URL(request.url);
     const { scope } = await resolveLocationFilter(url.searchParams.getAll("locations"));
+    const canSeeAll = accessHasAny(access, [
+      "expenses:approve",
+      "expenses:edit",
+      "expenses:delete",
+      "expenses:manage",
+      "expenses:export",
+    ]);
+    const mine = !canSeeAll || url.searchParams.get("mine") === "1";
     const result = await listExpenses({
       from: url.searchParams.get("from") ?? "",
       to: url.searchParams.get("to") ?? "",
@@ -24,6 +31,7 @@ export async function GET(request: Request) {
       locationScope: scope,
       vin: url.searchParams.get("vin") ?? "",
       customerId: url.searchParams.get("customerId") ?? "",
+      mineUserId: mine ? user.id : "",
       page: Number(url.searchParams.get("page") ?? "1") || 1,
     });
     const totals = await getExpenseTotals(scope);

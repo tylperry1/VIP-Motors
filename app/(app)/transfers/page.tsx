@@ -5,7 +5,9 @@ import { DeadlinePriorityBadge } from "@/components/DeadlinePriorityBadge";
 import { BulkActionBar, BulkSelectCell, BulkSelectCheckbox, BulkSelectHeader, BulkSelectionProvider } from "@/components/BulkSelection";
 import { PlusIcon, SearchIcon } from "@/components/Icons";
 import { RecordLocationFilter } from "@/components/RecordLocationFilter";
-import { requirePageUser } from "@/lib/auth";
+import { requirePagePermission } from "@/lib/auth";
+import { accessHas, canViewTitleCompensation, loadAccessContext } from "@/lib/access";
+import { TitleWorkspaceNav } from "@/components/TitleWorkspaceNav";
 import { canBulkArchive, canBulkPermanentDelete } from "@/lib/bulk-action-types";
 import { TRANSFER_STATUSES } from "@/lib/constants";
 import { formatDate } from "@/lib/format";
@@ -19,7 +21,8 @@ export const metadata: Metadata = { title: "Customer Title Transfers" };
 type SearchParams = Promise<{ status?: string; outstanding?: string; search?: string; locations?: string | string[] }>;
 
 export default async function TransfersPage({ searchParams }: { searchParams: SearchParams }) {
-  const user = await requirePageUser();
+  const user = await requirePagePermission("transfers:view");
+  const access = await loadAccessContext(user);
   const params = await searchParams;
   const outstanding = params.outstanding === "1";
   const location = await resolveLocationFilter(params.locations);
@@ -62,6 +65,14 @@ export default async function TransfersPage({ searchParams }: { searchParams: Se
           </Link>
         </div>
       </div>
+
+      <TitleWorkspaceNav
+        active="transfers"
+        canViewTransfers={accessHas(access, "transfers:view")}
+        canEditTitles={accessHas(access, "titles:edit")}
+        canEditBmv={accessHas(access, "bmv:edit")}
+        canViewTitleCompensation={canViewTitleCompensation(access)}
+      />
 
       <form method="get" className="card mt-5 grid grid-cols-1 gap-4 p-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="relative lg:col-span-2">

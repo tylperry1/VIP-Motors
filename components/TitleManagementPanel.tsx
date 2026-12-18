@@ -28,6 +28,7 @@ export function TitleManagementPanel({
   bmvLocations,
   dealershipLocation,
   latestBmvLocation = null,
+  defaultActivityOpen = false,
 }: {
   vehicleId: string;
   record: TitleRecord;
@@ -36,8 +37,9 @@ export function TitleManagementPanel({
   bmvLocations: BmvLocation[];
   dealershipLocation: string;
   latestBmvLocation?: { label: string; address?: string | null; phone?: string | null } | null;
+  defaultActivityOpen?: boolean;
 }) {
-  const [activityOpen, setActivityOpen] = useState(false);
+  const [activityOpen, setActivityOpen] = useState(defaultActivityOpen);
   const [editOpen, setEditOpen] = useState(false);
   const status = record.title_status || titleStatus || "waiting_to_receive";
 

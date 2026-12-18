@@ -408,7 +408,7 @@ async function main() {
   const dashboardHtml = await get(adminCookie, "/dashboard");
   const mobileHtml = await get(adminCookie, "/vehicles");
   const mobileOk = typeof mobileHtml.text === "string" && mobileHtml.text.includes('aria-label="Mobile navigation"') && mobileHtml.text.includes(">More<") && mobileHtml.text.includes("Dashboard") && mobileHtml.text.includes("Vehicles") && mobileHtml.text.includes("Customers") && mobileHtml.text.includes("Time Clock");
-  const sideGroupsOk = typeof dashboardHtml.text === "string" && ["OPERATIONS", "EMPLOYEE CENTER", "BUSINESS MANAGEMENT", "ADMINISTRATION", "Main navigation"].every((label) => dashboardHtml.text.includes(label));
+  const sideGroupsOk = typeof dashboardHtml.text === "string" && ["HOME", "OPERATIONS", "MY WORK", "BUSINESS MANAGEMENT", "ADMINISTRATION", "Main navigation"].every((label) => dashboardHtml.text.includes(label));
   check("23. Mobile navigation and grouped sidebar render", mobileHtml.status === 200 && mobileOk && sideGroupsOk, `mobileStatus=${mobileHtml.status} mobileOk=${mobileOk} groups=${sideGroupsOk}`);
 
   const persistenceOk = await htmlHasClientBundle(dashboardHtml.text, ["vip-sidebar-collapsed", "vip-sidebar-group-state", "Collapse sidebar", "Expand sidebar"]);

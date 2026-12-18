@@ -768,9 +768,9 @@ async function main() {
   );
 
   // ---------------------------------------------------------------- 7: filters in title history, workflows, dashboard
-  const titleHistoryA = await getPage(adminCookie, `/title-records?bmvLocationId=${officeA.id}`);
-  const titleHistoryB = await getPage(adminCookie, `/title-records?bmvLocationId=${officeB.id}`);
-  const titleHistoryC = await getPage(adminCookie, `/title-records?bmvLocationId=${officeC.id}`);
+  const titleHistoryA = await getPage(adminCookie, `/vehicles?view=title_records&bmvLocationId=${officeA.id}`);
+  const titleHistoryB = await getPage(adminCookie, `/vehicles?view=title_records&bmvLocationId=${officeB.id}`);
+  const titleHistoryC = await getPage(adminCookie, `/vehicles?view=title_records&bmvLocationId=${officeC.id}`);
   check(
     "Title History filters by BMV office (office A matches A records, office B only B, unused office none)",
     titleHistoryA.status === 200 &&
@@ -996,7 +996,7 @@ async function main() {
       usageAfterDeactivate.data?.workflow_count >= 1,
     JSON.stringify({ count: usageAfterDeactivate.data?.title_transaction_count, active: usageAfterDeactivate.data?.location?.active }),
   );
-  const titleHistoryDeactivated = await getPage(adminCookie, `/title-records?bmvLocationId=${officeA.id}`);
+  const titleHistoryDeactivated = await getPage(adminCookie, `/vehicles?view=title_records&bmvLocationId=${officeA.id}`);
   check(
     "Title History BMV office filter still works for a deactivated referenced office",
     titleHistoryDeactivated.status === 200 &&

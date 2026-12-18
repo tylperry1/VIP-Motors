@@ -1,5 +1,5 @@
 import { ApiError, apiHandler } from "@/lib/api";
-import { requireAccess, canViewAllEarnings } from "@/lib/access";
+import { requireAccess, canViewAllEarnings, canViewTitleCompensation } from "@/lib/access";
 import { getEarningsDashboard } from "@/lib/earnings";
 import { accessLocationScope } from "@/lib/location-filter";
 
@@ -27,6 +27,7 @@ export async function GET(request: Request) {
       transactionType: url.searchParams.get("transactionType") ?? url.searchParams.get("transaction_type"),
       dealershipId: url.searchParams.get("dealershipId") ?? url.searchParams.get("dealership_id"),
       paymentStatus: url.searchParams.get("paymentStatus") ?? url.searchParams.get("payment_status"),
+      includeTitleCompensation: canViewTitleCompensation(access),
     });
     return Response.json(dashboard);
   });

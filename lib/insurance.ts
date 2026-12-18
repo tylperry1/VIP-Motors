@@ -22,6 +22,9 @@ type DetailRow = {
   title_record_id: string | null;
   title_transaction_id: string | null;
   insurance_company: string;
+  adjuster_name: string | null;
+  adjuster_phone: string | null;
+  adjuster_email: string | null;
   claim_number: string | null;
   policyholder_name: string | null;
   policyholder_phone: string | null;
@@ -270,8 +273,8 @@ export async function createInsuranceIntake(
           vehicle_disposition, owner_retains_vehicle, insurer_acquires_vehicle,
           original_title_status, current_title_holder, assigned_employee_id, dealership_location_id,
           physical_vehicle_location, physical_title_location, next_required_action, follow_up_date, notes,
-          stage, stage_entered_at, created_by, created_by_name)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,now(),$28,$29)
+          stage, stage_entered_at, created_by, created_by_name, adjuster_name, adjuster_phone, adjuster_email)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,now(),$28,$29,$30,$31,$32)
        RETURNING *`,
       [
         vehicleId, vehicle.title_record_id, titleTransactionId, insuranceCompany, claimNumber,
@@ -283,6 +286,7 @@ export async function createInsuranceIntake(
         optionalText(input.physical_vehicle_location), optionalText(input.physical_title_location),
         optionalText(input.next_required_action), followUpDate, optionalText(input.notes),
         initialStage, actor.id, actor.name,
+        optionalText(input.adjuster_name), optionalText(input.adjuster_phone), optionalText(input.adjuster_email),
       ],
     );
     const detail = inserted.rows[0];
@@ -429,6 +433,9 @@ export async function updateInsuranceDetail(
 
   const next = {
     insurance_company: insuranceCompany,
+    adjuster_name: textField("adjuster_name", existing.adjuster_name),
+    adjuster_phone: textField("adjuster_phone", existing.adjuster_phone),
+    adjuster_email: textField("adjuster_email", existing.adjuster_email),
     claim_number: claimNumber,
     policyholder_name: textField("policyholder_name", existing.policyholder_name),
     policyholder_phone: textField("policyholder_phone", existing.policyholder_phone),
@@ -484,6 +491,7 @@ export async function updateInsuranceDetail(
          original_title_status = $16, current_title_holder = $17, assigned_employee_id = $18,
          physical_vehicle_location = $19, physical_title_location = $20, next_required_action = $21,
          follow_up_date = $22, notes = $23, stage = $24, stage_entered_at = CASE WHEN $24 <> stage THEN now() ELSE stage_entered_at END,
+         adjuster_name = $25, adjuster_phone = $26, adjuster_email = $27,
          updated_at = now()
        WHERE id = $1`,
       [
@@ -494,6 +502,7 @@ export async function updateInsuranceDetail(
         next.original_title_status, next.current_title_holder, next.assigned_employee_id,
         next.physical_vehicle_location, next.physical_title_location, next.next_required_action,
         next.follow_up_date, next.notes, next.stage,
+        next.adjuster_name, next.adjuster_phone, next.adjuster_email,
       ],
     );
     const detailRef = { id, vehicle_id: existing.vehicle_id, title_transaction_id: existing.title_transaction_id };
@@ -801,6 +810,23 @@ export async function getInsuranceDetail(id: string, scope: LocationScope = { mo
     exceptions,
     bmv_submission_count: Number(attachmentsMissing[0]?.count ?? 0),
   } as unknown as InsuranceDetail;
+}
+
+export async function listInsuranceDetailsForVehicle(
+  vehicleId: string,
+  scope: LocationScope = { mode: "all" },
+): Promise<InsuranceDetail[]> {
+  if (!isUuid(vehicleId)) return [];
+  const scoped = locationScopeClause("v.dealership_location_id", scope, 2);
+  const rows = await query<{ id: string }>(
+    `SELECT i.id FROM insurance_total_loss_details i
+       JOIN vehicles v ON v.id = i.vehicle_id
+      WHERE i.vehicle_id = $1 AND v.deleted_at IS NULL AND ${scoped.sql}
+      ORDER BY i.created_at DESC`,
+    [vehicleId, ...scoped.params],
+  );
+  const details = await Promise.all(rows.map((row) => getInsuranceDetail(row.id, scope)));
+  return details.filter((item): item is InsuranceDetail => Boolean(item));
 }
 
 export async function listInsuranceStateRules() {

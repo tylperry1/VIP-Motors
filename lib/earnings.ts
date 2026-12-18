@@ -2356,6 +2356,7 @@ export type DashboardData = {
   weekly: DashboardWeekRow[];
   payments: PaymentItem[];
   currentRate: CompensationRate | null;
+  titleCompensationRestricted?: boolean;
 };
 
 export async function getEarningsDashboard(params: {
@@ -2369,6 +2370,8 @@ export async function getEarningsDashboard(params: {
   transactionType?: string | null;
   dealershipId?: string | null;
   paymentStatus?: string | null;
+  /** False for roles that may only see hourly earnings (not Title Processors / Master Admin). */
+  includeTitleCompensation?: boolean;
 }): Promise<DashboardData> {
   // Only an explicit view-all grant opens other employees' earnings.
   const supervise = params.canViewAll ?? false;
@@ -2471,6 +2474,10 @@ export async function getEarningsDashboard(params: {
     const startWeek = [earliestWeek, filterWeekStart, currentWeek].sort()[0];
     const endWeek = [latestPaymentWeek, filterWeekEnd, currentWeek].sort().slice(-1)[0];
     const bundle = await loadUserBundle(userId, startWeek, endWeek, locationScope);
+    if (params.includeTitleCompensation === false) {
+      // Hourly-only view: title-processing compensation is restricted to Master Admin and Title Processors.
+      bundle.titles = [];
+    }
     if (transactionTypeFilter) {
       bundle.titles = bundle.titles.filter((title) => title.title_transaction_type === transactionTypeFilter);
     }
@@ -2626,7 +2633,11 @@ export async function getEarningsDashboard(params: {
     },
     weekly,
     payments,
-    currentRate: currentRates,
+    currentRate:
+      params.includeTitleCompensation === false && currentRates
+        ? { ...currentRates, pay_per_title: 0 }
+        : currentRates,
+    titleCompensationRestricted: params.includeTitleCompensation === false,
   };
 }
 

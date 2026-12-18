@@ -41,12 +41,14 @@ function Modal({
 export function CustomerCreateButton({
   locations,
   defaultLocation = "",
+  defaultOpen = false,
 }: {
   locations: LocationOption[];
   defaultLocation?: string;
+  defaultOpen?: boolean;
 }) {
   const router = useRouter();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(defaultOpen);
 
   return (
     <>

@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { GlobalLocationProvider, GlobalLocationSelector } from "./GlobalLocation";
 import { InstallApp } from "./InstallApp";
 import { RefreshButton } from "./RefreshButton";
+import { HeaderSearch } from "./HeaderSearch";
 import { Logo } from "./Logo";
 import {
   CalendarIcon,
@@ -26,6 +27,14 @@ import {
 } from "./Icons";
 import { initials } from "@/lib/format";
 import { roleLabel, type UserRole } from "@/lib/roles";
+import {
+  buildMobilePrimary,
+  buildNavigation,
+  isNavHrefActive,
+  type NavGroup,
+  type NavIconKey,
+  type NavItem,
+} from "@/lib/navigation";
 
 type ShellUser = {
   id: string;
@@ -35,22 +44,19 @@ type ShellUser = {
   permissions: string[];
 };
 
-type NavItem = {
-  href: string;
-  label: string;
-  icon: ({ className }: { className?: string }) => React.ReactNode;
-  exact?: boolean;
+const NAV_ICONS: Record<NavIconKey, ({ className }: { className?: string }) => React.ReactNode> = {
+  dashboard: DashboardIcon,
+  car: CarIcon,
+  users: UsersIcon,
+  file: FileIcon,
+  pin: MapPinIcon,
+  clock: ClockIcon,
+  calendar: CalendarIcon,
+  receipt: ReceiptIcon,
+  send: SendIcon,
+  settings: SettingsIcon,
+  trash: TrashIcon,
 };
-
-type NavGroup = {
-  key: string;
-  label: string;
-  items: NavItem[];
-};
-
-function can(permissions: string[], key: string): boolean {
-  return permissions.includes("*") || permissions.includes(key);
-}
 
 const SIDEBAR_KEY = "vip-sidebar-collapsed";
 const GROUPS_KEY = "vip-sidebar-group-state";
@@ -141,94 +147,36 @@ export function AppShell({
   }
 
   const perms = user.permissions ?? [];
-  const isAdmin = can(perms, "users:manage") || can(perms, "administration:manage") || can(perms, "administration:edit");
-  const isMasterAdmin = user.role === "master_admin";
-  const canSeeUsers = can(perms, "users:view") || isAdmin;
-
-  const groups: NavGroup[] = [
-    {
-      key: "operations",
-      label: "OPERATIONS",
-      items: [
-        { href: "/dashboard", label: "Dashboard", icon: DashboardIcon, exact: true },
-        ...(can(perms, "vehicles:view") || can(perms, "titles:view")
-          ? [{ href: "/vehicles", label: "Vehicles & Titles", icon: CarIcon }]
-          : []),
-        ...(can(perms, "titles:view") ? [{ href: "/insurance", label: "Insurance Total Loss", icon: FileIcon }] : []),
-        ...(can(perms, "customers:view") ? [{ href: "/customers", label: "Customers", icon: UsersIcon }] : []),
-        ...(can(perms, "bmv:view") ? [{ href: "/bmv-documents", label: "BMV Documents", icon: FileIcon }] : []),
-      ],
-    },
-    {
-      key: "employee",
-      label: "EMPLOYEE CENTER",
-      items: [
-        { href: "/timesheet", label: "Time Clock", icon: ClockIcon },
-        { href: "/earnings", label: "Earnings & Payroll", icon: ReceiptIcon },
-        { href: "/weekly-summary", label: "Weekly Summary", icon: CalendarIcon },
-      ],
-    },
-    {
-      key: "business",
-      label: "BUSINESS MANAGEMENT",
-      items: [
-        ...(can(perms, "reports:view") || can(perms, "weekly_summary:approve") || can(perms, "earnings:manage")
-          ? [{ href: "/weekly-summary/reports", label: "Reports", icon: CalendarIcon }]
-          : []),
-        ...(can(perms, "expenses:view") ? [{ href: "/expenses", label: "Expenses", icon: ReceiptIcon }] : []),
-        ...(can(perms, "dealers:view") ? [{ href: "/dealers", label: "Dealer Directory", icon: UsersIcon }] : []),
-        ...(can(perms, "customers:view") || can(perms, "dealers:view") ? [{ href: "/contacts", label: "All Contacts", icon: UsersIcon }] : []),
-        ...(isAdmin ? [{ href: "/settings/bmv-locations", label: "BMV Locations", icon: MapPinIcon }] : []),
-      ],
-    },
-    {
-      key: "administration",
-      label: "ADMINISTRATION",
-      items: [
-        ...(canSeeUsers ? [{ href: "/settings/admin/users", label: "User Management", icon: UsersIcon }] : []),
-        ...(isMasterAdmin ? [{ href: "/admin/email", label: "Email Template Library", icon: SendIcon }] : []),
-        ...(can(perms, "administration:view") ? [{ href: "/settings/admin/email", label: "Email & Communications", icon: SendIcon }] : []),
-        ...(can(perms, "administration:manage") ? [{ href: "/settings/admin/system-health", label: "System Health", icon: ClockIcon }] : []),
-        ...(can(perms, "administration:manage") ? [{ href: "/settings/admin/insurance", label: "Insurance Configuration", icon: CarIcon }] : []),
-        { href: "/settings/account", label: "Settings", icon: SettingsIcon, exact: true },
-        ...(isAdmin
-          ? [
-              { href: "/settings/locations", label: "Dealership Locations", icon: MapPinIcon },
-              { href: "/settings/tag-rules", label: "Tag Rules & Deadlines", icon: ClockIcon },
-              { href: "/settings/recently-deleted", label: "Recently Deleted", icon: TrashIcon },
-              { href: "/settings/admin", label: "Administration Security", icon: SettingsIcon },
-            ]
-          : []),
-      ],
-    },
-  ].filter((group) => group.items.length > 0);
-
-  const allItems = groups.flatMap((group) => group.items);
-  const mobilePrimary: NavItem[] = [
-    { href: "/dashboard", label: "Dashboard", icon: DashboardIcon, exact: true },
-    ...(can(perms, "vehicles:view") || can(perms, "titles:view")
-      ? [{ href: "/vehicles", label: "Vehicles", icon: CarIcon }]
-      : can(perms, "timesheets:approve")
-        ? [{ href: "/timesheet", label: "Time Clock", icon: ClockIcon }]
-        : [{ href: "/earnings", label: "Earnings", icon: ReceiptIcon }]),
-    ...(can(perms, "customers:view")
-      ? [{ href: "/customers", label: "Customers", icon: UsersIcon }]
-      : [{ href: "/weekly-summary", label: "Weekly", icon: CalendarIcon }]),
-    { href: "/timesheet", label: "Time Clock", icon: ClockIcon },
-  ];
-  const primaryHrefs = mobilePrimary.map((item) => item.href);
+  const groups: NavGroup[] = buildNavigation(perms);
+  const mobilePrimary = buildMobilePrimary(perms);
+  const primaryHrefs = new Set(mobilePrimary.map((item) => item.href));
+  function itemIsPrimary(item: NavItem): boolean {
+    return primaryHrefs.has(item.href);
+  }
   const moreGroups = groups
-    .map((group) => ({ ...group, items: group.items.filter((item) => !primaryHrefs.includes(item.href)) }))
+    .map((group) => ({
+      ...group,
+      items: group.items.filter(
+        (item) =>
+          !itemIsPrimary(item) ||
+          (item.children ?? []).some((child) => !itemIsPrimary(child)),
+      ),
+    }))
     .filter((group) => group.items.length > 0);
-  const moreActive = moreGroups.some((group) => group.items.some((item) => isActive(item.href, item.exact)));
+  const moreActive = moreGroups.some((group) =>
+    group.items.some((item) => itemIsActive(item)),
+  );
 
   function isActive(href: string, exact = false) {
-    if (exact) return pathname === href;
-    return pathname === href || pathname.startsWith(`${href}/`);
+    return isNavHrefActive(pathname, href, exact);
+  }
+
+  function itemIsActive(item: NavItem): boolean {
+    return isActive(item.href, item.exact) || (item.children ?? []).some((child) => isActive(child.href, child.exact));
   }
 
   function groupHasActive(group: NavGroup) {
-    return group.items.some((item) => isActive(item.href, item.exact));
+    return group.items.some((item) => itemIsActive(item));
   }
 
   function isGroupOpen(group: NavGroup) {
@@ -240,31 +188,47 @@ export function AppShell({
     setGroupOpen((current) => ({ ...current, [key]: !(current[key] !== false) }));
   }
 
-  function NavLink({ item }: { item: NavItem }) {
-    const Icon = item.icon;
+  function NavLink({ item, child = false }: { item: NavItem; child?: boolean }) {
+    const Icon = NAV_ICONS[item.icon];
     const active = isActive(item.href, item.exact);
     return (
       <Link
         href={item.href}
-        className={`nav-link ${active ? "nav-link-active" : ""} ${collapsed ? "justify-center px-2" : ""}`}
+        className={`nav-link group relative ${active ? "nav-link-active" : ""} ${
+          collapsed ? "justify-center px-2" : child ? "pl-7 text-[13px]" : ""
+        }`}
         aria-current={active ? "page" : undefined}
         aria-label={item.label}
-        title={collapsed ? item.label : undefined}
+        data-nav-href={item.href}
       >
-        <Icon className="h-[18px] w-[18px] shrink-0" />
+        {child && !collapsed ? (
+          <span aria-hidden="true" className="h-1 w-1 shrink-0 rounded-full bg-slate-400" />
+        ) : (
+          <Icon className="h-[18px] w-[18px] shrink-0" />
+        )}
         {!collapsed ? <span className="truncate">{item.label}</span> : null}
+        {collapsed ? (
+          <span
+            role="tooltip"
+            className="pointer-events-none absolute left-full top-1/2 z-50 ml-2 hidden -translate-y-1/2 whitespace-nowrap rounded-md bg-navy-900 px-2 py-1 text-xs font-semibold text-white shadow-lg group-hover:block group-focus-visible:block"
+          >
+            {item.label}
+          </span>
+        ) : null}
       </Link>
     );
   }
 
-  function MoreLink({ item }: { item: NavItem }) {
-    const Icon = item.icon;
+  function MoreLink({ item, child = false }: { item: NavItem; child?: boolean }) {
+    const Icon = NAV_ICONS[item.icon];
     const active = isActive(item.href, item.exact);
     return (
       <Link
         href={item.href}
         onClick={() => setMoreOpen(false)}
         className={`flex min-h-[48px] items-center gap-3 rounded-xl border px-3 py-2.5 text-sm font-semibold transition-colors ${
+          child ? "ml-3" : ""
+        } ${
           active
             ? "border-brand-300 bg-brand-50 text-brand-800"
             : "border-slate-200 bg-white text-slate-800 hover:bg-slate-50"
@@ -348,7 +312,16 @@ export function AppShell({
               {open ? (
                 <div className={`space-y-0.5 ${collapsed ? "border-t border-white/10 pt-1" : ""}`}>
                   {group.items.map((item) => (
-                    <NavLink key={item.href} item={item} />
+                    <div key={item.href}>
+                      <NavLink item={item} />
+                      {!collapsed && item.children && itemIsActive(item) ? (
+                        <div className="mt-0.5 space-y-0.5">
+                          {item.children.map((child) => (
+                            <NavLink key={child.href} item={child} child />
+                          ))}
+                        </div>
+                      ) : null}
+                    </div>
                   ))}
                 </div>
               ) : null}
@@ -404,9 +377,14 @@ export function AppShell({
                       <span aria-hidden="true" className="text-slate-400 transition-transform group-open:rotate-180">⌄</span>
                     </summary>
                     <div className="mt-1.5 space-y-2">
-                      {group.items.map((item) => (
-                        <MoreLink key={item.href} item={item} />
-                      ))}
+                      {group.items.flatMap((item) => [
+                        ...(!itemIsPrimary(item) ? [<MoreLink key={item.href} item={item} />] : []),
+                        ...(item.children ?? [])
+                          .filter((child) => !itemIsPrimary(child))
+                          .map((child) => (
+                            <MoreLink key={child.href} item={child} child />
+                          )),
+                      ])}
                     </div>
                   </details>
                 ))}
@@ -430,8 +408,11 @@ export function AppShell({
                 <span className="text-[15px] font-extrabold tracking-tight text-navy-900 min-[380px]:text-base">VIP Motors</span>
                 <span className="hidden text-[10px] font-semibold uppercase tracking-[0.18em] text-brand-600 min-[520px]:inline">Title Tracker</span>
               </Link>
-              <div className="hidden min-w-0 items-center gap-3 lg:flex">
+              <div className="hidden min-w-0 shrink-0 items-center gap-3 lg:flex">
                 <span className="text-sm font-medium text-slate-500">VIP Motors</span>
+              </div>
+              <div className="hidden min-w-0 flex-1 justify-center px-2 lg:flex">
+                <HeaderSearch className="w-full max-w-xl" />
               </div>
               <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
                 <RefreshButton />
@@ -469,6 +450,10 @@ export function AppShell({
               </div>
             </div>
 
+            <div className="pb-2 lg:hidden">
+              <HeaderSearch className="w-full" />
+            </div>
+
             <div className="flex items-center gap-2 pb-2 lg:hidden">
               <MapPinIcon className="h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" />
               <div className="min-w-0 flex-1">
@@ -482,22 +467,23 @@ export function AppShell({
           </main>
         </div>
 
-        <nav aria-label="Mobile navigation"         className="mobile-bottom-nav no-print fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white/95 pb-[env(safe-area-inset-bottom)] shadow-[0_-4px_18px_rgba(15,23,42,0.08)] backdrop-blur lg:hidden">
+        <nav aria-label="Mobile navigation" className="mobile-bottom-nav no-print fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white/95 pb-[env(safe-area-inset-bottom)] shadow-[0_-4px_18px_rgba(15,23,42,0.08)] backdrop-blur lg:hidden">
           <div className="mx-auto grid max-w-2xl grid-cols-5">
             {mobilePrimary.map((item) => {
-              const Icon = item.icon;
+              const Icon = NAV_ICONS[item.icon];
               const active = isActive(item.href, item.exact);
               return (
                 <Link
                   key={item.href}
                   href={item.href}
+                  aria-label={item.label}
                   aria-current={active ? "page" : undefined}
-                  className={`flex min-h-[60px] min-w-0 flex-col items-center justify-center gap-1 px-1 py-2 text-[11px] font-semibold leading-tight transition-colors ${
+                  className={`flex min-h-[60px] min-w-0 flex-col items-center justify-center gap-1 px-1 py-2 text-center text-[11px] font-semibold leading-tight transition-colors ${
                     active ? "bg-brand-50 text-brand-800" : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
                   }`}
                 >
-                  <Icon className={`h-5 w-5 ${active ? "text-brand-700" : "text-slate-500"}`} />
-                  <span className="max-w-full whitespace-nowrap max-[359px]:text-[10px]">{item.label}</span>
+                  <Icon className={`h-5 w-5 shrink-0 ${active ? "text-brand-700" : "text-slate-500"}`} />
+                  <span className="min-w-0 max-w-full break-words leading-[1.1] max-[359px]:text-[9px]">{item.shortLabel ?? item.label}</span>
                 </Link>
               );
             })}
@@ -506,11 +492,11 @@ export function AppShell({
               onClick={() => setMoreOpen(true)}
               aria-haspopup="dialog"
               aria-expanded={moreOpen}
-              className={`flex min-h-[60px] flex-col items-center justify-center gap-1 px-1 py-2 text-[11px] font-semibold leading-tight transition-colors ${
+              className={`flex min-h-[60px] min-w-0 flex-col items-center justify-center gap-1 px-1 py-2 text-[11px] font-semibold leading-tight transition-colors ${
                 moreActive ? "bg-brand-50 text-brand-800" : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
               }`}
             >
-              <MenuIcon className={`h-5 w-5 ${moreActive ? "text-brand-700" : "text-slate-500"}`} />
+              <MenuIcon className={`h-5 w-5 shrink-0 ${moreActive ? "text-brand-700" : "text-slate-500"}`} />
               <span>More</span>
             </button>
           </div>

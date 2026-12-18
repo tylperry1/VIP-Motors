@@ -7,7 +7,7 @@ import { EarningsReconciliationPanel } from "@/components/EarningsReconciliation
 import { PaymentHistoryList } from "@/components/PaymentHistoryList";
 import { RecordPaymentButton } from "@/components/RecordPaymentButton";
 import { requirePageUser } from "@/lib/auth";
-import { accessHas, canViewAllEarnings, loadAccessContext } from "@/lib/access";
+import { accessHas, canViewAllEarnings, canViewTitleCompensation, loadAccessContext } from "@/lib/access";
 import {
   formatEarningsDateTime,
   getEarningsDashboard,
@@ -59,11 +59,13 @@ export default async function EarningsPage({ searchParams }: { searchParams: Sea
   const params = await searchParams;
   // Other employees' earnings open only with the explicit view-all permission.
   const supervise = canViewAllEarnings(access, "earnings");
+  const showTitleCompensation = canViewTitleCompensation(access);
+  const canSeeOthers = supervise && showTitleCompensation;
   const canRecordPayments = accessHas(access, "payments:create");
   const canReconcile = accessHas(access, "earnings:manage");
   const canOpenRateSettings = accessHas(access, "compensation:view") || accessHas(access, "compensation:edit");
   const requestedUserId =
-    supervise && typeof params.userId === "string" && isUuid(params.userId) ? params.userId : null;
+    canSeeOthers && typeof params.userId === "string" && isUuid(params.userId) ? params.userId : null;
   const from = typeof params.from === "string" ? params.from : null;
   const to = typeof params.to === "string" ? params.to : null;
   const transactionType = typeof params.transactionType === "string" ? params.transactionType : null;
@@ -84,11 +86,12 @@ export default async function EarningsPage({ searchParams }: { searchParams: Sea
     userId: requestedUserId,
     from,
     to,
-    canViewAll: supervise,
+    canViewAll: canSeeOthers,
     locationScope,
     transactionType,
     dealershipId,
     paymentStatus,
+    includeTitleCompensation: showTitleCompensation,
   });
   const weekScopeUser = dashboard.scope.userId ?? (supervise ? null : user.id);
   const weekPayrollRow = (
@@ -162,7 +165,13 @@ export default async function EarningsPage({ searchParams }: { searchParams: Sea
             ) : null}
           </div>
         </div>
-        <EarningsSubnav canAdmin={canOpenRateSettings || supervise} canReview={supervise} />
+        <EarningsSubnav canAdmin={canOpenRateSettings || (supervise && showTitleCompensation)} canReview={canSeeOthers} />
+        {!showTitleCompensation ? (
+          <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600" data-title-compensation-restricted="1">
+            Hourly earnings are shown for your account. Title-processing compensation is restricted to Master Admin and
+            Title Processors.
+          </p>
+        ) : null}
       </div>
 
       {canReconcile ? <EarningsReconciliationPanel /> : null}

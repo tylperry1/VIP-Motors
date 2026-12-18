@@ -83,6 +83,7 @@ export type TitleTransaction = {
   previous_location_id: string | null;
   new_location_id: string | null;
   dealership_location_id?: string | null;
+  dealership_location_name?: string | null;
   bmv_location_id: string | null;
   bmv_location_name: string | null;
   bmv_location_city: string | null;
@@ -230,6 +231,12 @@ export async function updateTitleRecord(
           values.title_status === "waiting_to_receive" ? false : true,
         ],
       );
+      await client.query(
+        `INSERT INTO title_transactions
+           (vehicle_id, transaction_type, transaction_date, notes, created_by, dealership_location_id)
+         VALUES ($1, 'other', CURRENT_DATE, 'Initial title record created', $2, $3)`,
+        [vehicleId, actorId ?? null, location?.id ?? null],
+      );
       return inserted.rows[0];
     }
 
@@ -283,6 +290,7 @@ export async function listTitleTransactions(
     `SELECT t.*,
             d.name AS dealer_name,
             NULLIF(trim(concat_ws(' ', c.first_name, c.last_name)), '') AS customer_name,
+            COALESCE(dl.name, v.dealership_location) AS dealership_location_name,
             COALESCE(t.bmv_location_name_snapshot, b.name) AS bmv_location_name,
             COALESCE(t.bmv_location_city_snapshot, b.city) AS bmv_location_city,
             COALESCE(t.bmv_location_state_snapshot, b.state) AS bmv_location_state,
@@ -307,6 +315,7 @@ export async function listTitleTransactions(
        LEFT JOIN dealers d ON d.id = t.dealer_id
        LEFT JOIN customers c ON c.id = t.customer_id
        LEFT JOIN bmv_locations b ON b.id = t.bmv_location_id
+       LEFT JOIN locations dl ON dl.id = t.dealership_location_id
        LEFT JOIN users u ON u.id = t.created_by
       WHERE t.vehicle_id = $1 AND t.deleted_at IS NULL
         AND (t.excluded_at IS NULL OR t.transaction_type <> 'bmv_submission')

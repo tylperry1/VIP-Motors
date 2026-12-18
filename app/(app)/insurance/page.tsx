@@ -13,7 +13,7 @@ import { isUuid } from "@/lib/validation";
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Insurance Total Loss" };
 
-type SearchParams = Promise<{ view?: string; search?: string; claim?: string }>;
+type SearchParams = Promise<{ view?: string; search?: string; claim?: string; vehicleId?: string }>;
 
 export default async function InsurancePage({ searchParams }: { searchParams: SearchParams }) {
   const user = await requirePageUser();
@@ -47,6 +47,7 @@ export default async function InsurancePage({ searchParams }: { searchParams: Se
   ]);
 
   const canEdit = accessHas(access, "titles:create") || accessHas(access, "titles:edit");
+  const initialVehicleId = params.vehicleId && isUuid(params.vehicleId) ? params.vehicleId : null;
 
   function viewHref(nextView: string) {
     const q = new URLSearchParams();
@@ -102,6 +103,7 @@ export default async function InsurancePage({ searchParams }: { searchParams: Se
           vehicles={vehicles}
           initialDetail={initialDetail}
           canEdit={canEdit}
+          initialVehicleId={initialVehicleId}
         />
       </div>
     </div>

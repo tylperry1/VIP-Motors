@@ -40,6 +40,7 @@ export function InsuranceWorkspace({
   vehicles,
   initialDetail,
   canEdit,
+  initialVehicleId = null,
 }: {
   initialTransactions: Row[];
   initialSummary: Record<string, number>;
@@ -49,13 +50,14 @@ export function InsuranceWorkspace({
   vehicles: VehicleOption[];
   initialDetail: Row | null;
   canEdit: boolean;
+  initialVehicleId?: string | null;
 }) {
   const router = useRouter();
   const [detail, setDetail] = useState<Row | null>(initialDetail);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [showIntake, setShowIntake] = useState(false);
+  const [showIntake, setShowIntake] = useState(Boolean(initialVehicleId));
   const [settlementStatus, setSettlementStatus] = useState("pending");
   const [disposition, setDisposition] = useState("");
 
@@ -237,7 +239,7 @@ export function InsuranceWorkspace({
           {showIntake ? (
             <form onSubmit={createIntake} className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
               <Field label="Vehicle *">
-                <select name="vehicle_id" required className="input" defaultValue="">
+                <select name="vehicle_id" required className="input" defaultValue={initialVehicleId ?? ""}>
                   <option value="">Select vehicle…</option>
                   {vehicles.map((vehicle) => (
                     <option key={vehicle.id} value={vehicle.id}>{vehicle.label} · VIN {vehicle.vin}</option>

@@ -3,6 +3,7 @@ import { locationScopeClause, type LocationScope } from "./location-filter";
 import { TITLE_PROCESSING_STATUSES, TITLE_STATUSES, TITLE_TRANSACTION_CATEGORIES } from "./constants";
 import { businessDateIso } from "./timezone";
 import type { DeadlineRecord } from "./title-deadlines";
+import { recommendNextAction } from "./next-action-engine";
 
 /*
  * Central dashboard priority service.
@@ -26,6 +27,9 @@ export type DashboardWorkItem = {
   transactionType: string;
   status: string;
   assignedEmployee: string;
+  assignedEmployeeId: string | null;
+  dealership: string;
+  issueType: string;
   nextAction: string;
   dueDate: string | null;
   dueKind: "internal" | "follow_up" | "customer" | null;
@@ -50,6 +54,7 @@ export type DashboardTitleRow = {
   title_transaction_type: string | null;
   assigned_employee_id: string | null;
   assigned_employee_name: string | null;
+  dealership: string | null;
   next_required_action: string | null;
   action_due_date: string | null;
   follow_up_date: string | null;
@@ -63,6 +68,22 @@ export type DashboardTitleRow = {
   has_rejected_submission: boolean;
   missing_earning: boolean;
   missing_document: boolean;
+  missing_document_names: string[];
+  latest_transaction_id: string | null;
+  next_action_override: string | null;
+  next_action_override_reason: string | null;
+  open_exception_description: string | null;
+  open_exception_type: string | null;
+  insurance_detail_id: string | null;
+  insurance_stage: string | null;
+  insurance_claim_number: string | null;
+  insurance_settlement_status: string | null;
+  insurance_original_title_status: string | null;
+  insurance_disposition: string | null;
+  insurance_follow_up_date: string | null;
+  insurance_next_required_action: string | null;
+  insurance_title_transaction_id: string | null;
+  insurance_physical_title_location: string | null;
 };
 
 export type RecentTitleEarning = {
@@ -142,6 +163,9 @@ export function mapDeadlineRecord(record: DeadlineRecord): DashboardWorkItem | n
     transactionType: "Customer title transfer",
     status: record.isWaitingOnCustomer ? "Waiting on customer" : record.priorityLabel,
     assignedEmployee: record.assigned_employee_name || "Unassigned",
+    assignedEmployeeId: record.assigned_employee_id,
+    dealership: record.dealership_location_name_snapshot || "Unassigned",
+    issueType: priority === "overdue" || priority === "missing_tag" ? "Customer deadline overdue" : priority === "urgent" ? "Customer deadline urgent" : "Customer deadline due soon",
     nextAction:
       priority === "due_soon" || priority === "urgent"
         ? "Complete the customer title transfer before the target date"
@@ -171,7 +195,21 @@ export function formatWorkDue(item: DashboardWorkItem, today: string): string {
   return `${prefix}: ${deadlineDaysLabel(item.dueDate, today)}`;
 }
 
-type Candidate = Omit<DashboardWorkItem, "id" | "source" | "vehicleId" | "vehicleLabel" | "vinMasked" | "transactionType" | "status" | "assignedEmployee" | "href">;
+type Candidate = Omit<
+  DashboardWorkItem,
+  | "id"
+  | "source"
+  | "vehicleId"
+  | "vehicleLabel"
+  | "vinMasked"
+  | "transactionType"
+  | "status"
+  | "assignedEmployee"
+  | "assignedEmployeeId"
+  | "dealership"
+  | "issueType"
+  | "href"
+>;
 
 export function buildDashboardPriority(params: {
   rows: DashboardTitleRow[];
@@ -220,7 +258,7 @@ export function buildDashboardPriority(params: {
     },
     {
       key: "submitted_to_bmv",
-      label: "Submitted to BMV",
+      label: "Submitted",
       count: rows.filter((row) => SUBMITTED_GROUP.includes(row.processing_status)).length,
       href: "/vehicles?processingGroup=submitted_to_bmv",
       tone: "blue",
@@ -277,6 +315,40 @@ export function buildDashboardPriority(params: {
   for (const row of rows) {
     if (params.onlyAssignedTo && row.assigned_employee_id !== params.onlyAssignedTo) continue;
     const isCompleted = completed(row);
+    const isInsuranceRow = Boolean(row.insurance_detail_id) || row.title_transaction_type === "insurance_total_loss";
+    const engine = recommendNextAction({
+      titleTransactionType: row.title_transaction_type,
+      processingStatus: row.insurance_stage || row.processing_status,
+      waitingOn: row.waiting_on,
+      waitingReason: row.waiting_reason,
+      missingDocuments: row.missing_document_names,
+      exceptions: row.open_exception_description
+        ? [{ status: "open", exception_type: row.open_exception_type, description: row.open_exception_description }]
+        : [],
+      hasRejectedBmv: row.has_rejected_submission,
+      titleLocation: row.insurance_physical_title_location || row.physical_location,
+      locationVerified: row.insurance_physical_title_location
+        ? !/unknown|needs verification/i.test(row.insurance_physical_title_location)
+        : row.physical_location_verified,
+      assignedEmployeeId: row.assigned_employee_id,
+      followUpDate: row.insurance_follow_up_date || row.follow_up_date,
+      actionDueDate: row.action_due_date,
+      overrideAction: row.next_action_override,
+      overrideReason: row.next_action_override_reason,
+      insurance: isInsuranceRow
+        ? {
+            stage: row.insurance_stage,
+            settlementStatus: row.insurance_settlement_status,
+            originalTitleStatus: row.insurance_original_title_status,
+            vehicleDisposition: row.insurance_disposition,
+            nextRequiredAction: null,
+            followUpDate: row.insurance_follow_up_date,
+            titleLocation: row.insurance_physical_title_location,
+            missingDocuments: row.missing_document_names,
+          }
+        : null,
+    });
+    const candidateNextAction = engine.action === "No further action" ? "Review the title record and confirm the next step" : engine.action;
     const candidates: Candidate[] = [];
     const add = (candidate: Candidate) => candidates.push(candidate);
 
@@ -286,7 +358,7 @@ export function buildDashboardPriority(params: {
         priorityRank: row.urgent_exceptions ? 96 : 75,
         priorityLabel: row.urgent_exceptions ? "Critical" : "High",
         issue: row.urgent_exceptions ? "Urgent exception" : "Unresolved exception",
-        nextAction: "Review and resolve the open exception",
+        nextAction: row.open_exception_type === "title_location_unknown" ? "Verify physical title location" : candidateNextAction,
         dueDate: null,
         dueKind: null,
       });
@@ -296,8 +368,8 @@ export function buildDashboardPriority(params: {
         bucket: "urgent",
         priorityRank: 90,
         priorityLabel: "Critical",
-        issue: "BMV rejection",
-        nextAction: "Review the BMV rejection and correct the submission",
+        issue: row.insurance_stage === "bmv_rejected" ? "Insurance claim BMV rejection" : "BMV rejection",
+        nextAction: "Correct BMV rejection",
         dueDate: null,
         dueKind: null,
       });
@@ -308,7 +380,7 @@ export function buildDashboardPriority(params: {
         priorityRank: 80,
         priorityLabel: "High",
         issue: "Missing documents",
-        nextAction: "Collect the missing documents",
+        nextAction: candidateNextAction,
         dueDate: row.action_due_date,
         dueKind: row.action_due_date ? "internal" : null,
       });
@@ -319,7 +391,7 @@ export function buildDashboardPriority(params: {
         priorityRank: 70,
         priorityLabel: "High",
         issue: "Unverified physical location",
-        nextAction: "Verify the physical title location and custodian",
+        nextAction: "Verify physical title location",
         dueDate: null,
         dueKind: null,
       });
@@ -340,8 +412,8 @@ export function buildDashboardPriority(params: {
         bucket: "follow_up",
         priorityRank: 60,
         priorityLabel: "Medium",
-        issue: "Overdue follow-up",
-        nextAction: row.next_required_action || `Follow up${row.waiting_on ? ` with ${row.waiting_on}` : ""}`,
+        issue: isInsuranceRow ? "Insurance claim follow-up overdue" : "Overdue follow-up",
+        nextAction: candidateNextAction,
         dueDate: row.follow_up_date,
         dueKind: "follow_up",
       });
@@ -350,8 +422,8 @@ export function buildDashboardPriority(params: {
         bucket: "follow_up",
         priorityRank: 45,
         priorityLabel: "Medium",
-        issue: "Follow-up due today",
-        nextAction: row.next_required_action || "Complete today's follow-up",
+        issue: isInsuranceRow ? "Insurance claim follow-up due today" : "Follow-up due today",
+        nextAction: candidateNextAction,
         dueDate: row.follow_up_date,
         dueKind: "follow_up",
       });
@@ -363,7 +435,7 @@ export function buildDashboardPriority(params: {
         priorityRank: 58,
         priorityLabel: "Medium",
         issue: "Internal target overdue",
-        nextAction: row.next_required_action || "Complete the overdue internal processing task",
+        nextAction: candidateNextAction,
         dueDate: row.action_due_date,
         dueKind: "internal",
       });
@@ -374,7 +446,7 @@ export function buildDashboardPriority(params: {
         priorityRank: 50,
         priorityLabel: "Medium",
         issue: "Ready for BMV",
-        nextAction: "Submit the title to the BMV",
+        nextAction: "Submit title to BMV",
         dueDate: row.action_due_date,
         dueKind: row.action_due_date ? "internal" : null,
       });
@@ -386,7 +458,7 @@ export function buildDashboardPriority(params: {
           priorityRank: 44,
           priorityLabel: "Medium",
           issue: "Upcoming internal target",
-          nextAction: row.next_required_action || "Continue title processing",
+          nextAction: candidateNextAction,
           dueDate: row.action_due_date,
           dueKind: "internal",
         });
@@ -397,8 +469,8 @@ export function buildDashboardPriority(params: {
         bucket: "awaiting",
         priorityRank: 40,
         priorityLabel: "Routine",
-        issue: "Awaiting original title",
-        nextAction: "Receive the original title",
+        issue: isInsuranceRow ? "Insurance awaiting original title" : "Awaiting original title",
+        nextAction: isInsuranceRow ? candidateNextAction : "Obtain original title",
         dueDate: row.action_due_date,
         dueKind: row.action_due_date ? "internal" : null,
       });
@@ -408,15 +480,35 @@ export function buildDashboardPriority(params: {
         priorityRank: 30,
         priorityLabel: "Routine",
         issue: "Title requires processing",
-        nextAction: row.next_required_action || "Continue title processing",
+        nextAction: candidateNextAction,
         dueDate: row.action_due_date,
         dueKind: row.action_due_date ? "internal" : null,
       });
     }
 
+    if (isInsuranceRow && !isCompleted) {
+      const insuranceException =
+        row.insurance_stage === "exception_needs_attention" ||
+        row.insurance_stage === "bmv_rejected" ||
+        row.urgent_exceptions ||
+        Boolean(row.insurance_follow_up_date && row.insurance_follow_up_date < today);
+      if (insuranceException) {
+        add({
+          bucket: row.urgent_exceptions || row.insurance_stage === "bmv_rejected" ? "urgent" : "exception",
+          priorityRank: row.urgent_exceptions || row.insurance_stage === "bmv_rejected" ? 88 : 72,
+          priorityLabel: row.urgent_exceptions || row.insurance_stage === "bmv_rejected" ? "Critical" : "High",
+          issue: "Insurance claim exception",
+          nextAction: candidateNextAction,
+          dueDate: row.insurance_follow_up_date || row.action_due_date,
+          dueKind: row.insurance_follow_up_date ? "follow_up" : row.action_due_date ? "internal" : null,
+        });
+      }
+    }
+
     if (candidates.length === 0) continue;
     candidates.sort((a, b) => b.priorityRank - a.priorityRank);
     const best = candidates[0];
+    const transactionId = row.insurance_title_transaction_id || row.latest_transaction_id;
     workItems.push({
       ...best,
       id: `title-${row.id}`,
@@ -424,10 +516,15 @@ export function buildDashboardPriority(params: {
       vehicleId: row.vehicle_id,
       vehicleLabel: row.vehicle_label || row.vin || "Vehicle",
       vinMasked: maskVin(row.vin),
-      transactionType: transactionTypeLabel(row.title_transaction_type),
-      status: processingLabel(row.processing_status),
+      transactionType: isInsuranceRow ? "Insurance Total Loss" : transactionTypeLabel(row.title_transaction_type),
+      status: row.insurance_stage ? processingLabel(row.insurance_stage) : processingLabel(row.processing_status),
       assignedEmployee: row.assigned_employee_name || "Unassigned",
-      href: `/vehicles/${row.vehicle_id}#title-operations`,
+      assignedEmployeeId: row.assigned_employee_id,
+      dealership: row.dealership || "Unassigned",
+      issueType: best.issue,
+      href: transactionId
+        ? `/vehicles/${row.vehicle_id}?tab=title-transactions&tx=${transactionId}#title-transaction-workspaces`
+        : `/vehicles/${row.vehicle_id}?tab=title-transactions#title-operations`,
     });
   }
 
@@ -467,9 +564,39 @@ export async function getDashboardTitleRows(scope: LocationScope = { mode: "all"
     `SELECT tr.id, tr.vehicle_id, v.vin, concat_ws(' ', v.year, v.make, v.model) AS vehicle_label,
             v.created_at AS vehicle_created_at, tr.processing_status, tr.title_transaction_type,
             tr.assigned_employee_id, COALESCE(u.name, '') AS assigned_employee_name,
+            COALESCE(l.name, v.dealership_location, 'Unassigned') AS dealership,
             tr.next_required_action, tr.action_due_date::text AS action_due_date,
             tr.follow_up_date::text AS follow_up_date, tr.waiting_on, tr.waiting_reason,
+            tr.next_action_override, tr.next_action_override_reason,
             tr.status_entered_at, tr.physical_location, tr.physical_location_verified,
+            (SELECT t.id FROM title_transactions t
+              WHERE t.vehicle_id = v.id AND t.deleted_at IS NULL
+              ORDER BY t.created_at DESC, t.id DESC LIMIT 1) AS latest_transaction_id,
+            (SELECT x.exception_type FROM title_exceptions x
+              WHERE x.vehicle_id = v.id AND x.status = 'open'
+              ORDER BY CASE x.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END, x.opened_at DESC LIMIT 1) AS open_exception_type,
+            (SELECT x.description FROM title_exceptions x
+              WHERE x.vehicle_id = v.id AND x.status = 'open'
+              ORDER BY CASE x.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END, x.opened_at DESC LIMIT 1) AS open_exception_description,
+            i.id AS insurance_detail_id, i.stage AS insurance_stage, i.claim_number AS insurance_claim_number,
+            i.settlement_status AS insurance_settlement_status, i.original_title_status AS insurance_original_title_status,
+            i.vehicle_disposition AS insurance_disposition, i.follow_up_date::text AS insurance_follow_up_date,
+            i.next_required_action AS insurance_next_required_action, i.title_transaction_id AS insurance_title_transaction_id,
+            i.physical_title_location AS insurance_physical_title_location,
+            COALESCE((
+              SELECT array_agg(DISTINCT r.name) FROM title_document_requirements r
+               WHERE r.active = true
+                 AND (r.state_code = COALESCE(tr.title_state, '') OR r.state_code IN ('ALL','*'))
+                 AND (r.transaction_type IS NULL OR r.transaction_type = tr.title_transaction_type)
+                 AND NOT EXISTS (SELECT 1 FROM title_document_overrides o WHERE o.vehicle_id = v.id AND o.requirement_id = r.id)
+                 AND NOT EXISTS (
+                   SELECT 1 FROM attachments a
+                    WHERE a.deleted_at IS NULL
+                      AND ((a.entity_type = 'vehicle' AND a.entity_id = v.id)
+                        OR (a.entity_type = 'title_transaction' AND a.entity_id IN (SELECT id FROM title_transactions WHERE vehicle_id = v.id AND deleted_at IS NULL)))
+                      AND a.original_filename ILIKE '%' || r.name || '%'
+                 )
+            ), ARRAY[]::text[]) AS missing_document_names,
             (SELECT COUNT(*)::int FROM title_exceptions x WHERE x.vehicle_id = v.id AND x.status = 'open') AS open_exceptions,
             EXISTS (SELECT 1 FROM title_exceptions x WHERE x.vehicle_id = v.id AND x.status = 'open' AND x.priority IN ('urgent','high')) AS urgent_exceptions,
             (tr.processing_status = 'bmv_rejected' OR EXISTS (
@@ -495,6 +622,14 @@ export async function getDashboardTitleRows(scope: LocationScope = { mode: "all"
        FROM title_records tr
        JOIN vehicles v ON v.id = tr.vehicle_id
        LEFT JOIN users u ON u.id = tr.assigned_employee_id
+       LEFT JOIN locations l ON l.id = v.dealership_location_id
+       LEFT JOIN LATERAL (
+         SELECT i.id, i.stage, i.claim_number, i.settlement_status, i.original_title_status,
+                i.vehicle_disposition, i.follow_up_date, i.next_required_action, i.title_transaction_id,
+                i.physical_title_location
+           FROM insurance_total_loss_details i
+          WHERE i.vehicle_id = v.id ORDER BY i.created_at DESC LIMIT 1
+       ) i ON true
       WHERE tr.deleted_at IS NULL AND v.deleted_at IS NULL AND ${scoped.sql}`,
     scoped.params,
   );
@@ -509,6 +644,7 @@ export async function getDashboardTitleRows(scope: LocationScope = { mode: "all"
     title_transaction_type: row.title_transaction_type ? String(row.title_transaction_type) : null,
     assigned_employee_id: row.assigned_employee_id ? String(row.assigned_employee_id) : null,
     assigned_employee_name: row.assigned_employee_name ? String(row.assigned_employee_name) : null,
+    dealership: row.dealership ? String(row.dealership) : null,
     next_required_action: row.next_required_action ? String(row.next_required_action) : null,
     action_due_date: row.action_due_date ? String(row.action_due_date) : null,
     follow_up_date: row.follow_up_date ? String(row.follow_up_date) : null,
@@ -522,6 +658,22 @@ export async function getDashboardTitleRows(scope: LocationScope = { mode: "all"
     has_rejected_submission: Boolean(row.has_rejected_submission),
     missing_earning: Boolean(row.missing_earning),
     missing_document: Boolean(row.missing_document),
+    missing_document_names: Array.isArray(row.missing_document_names) ? row.missing_document_names.map((name) => String(name)) : [],
+    latest_transaction_id: row.latest_transaction_id ? String(row.latest_transaction_id) : null,
+    next_action_override: row.next_action_override ? String(row.next_action_override) : null,
+    next_action_override_reason: row.next_action_override_reason ? String(row.next_action_override_reason) : null,
+    open_exception_description: row.open_exception_description ? String(row.open_exception_description) : null,
+    open_exception_type: row.open_exception_type ? String(row.open_exception_type) : null,
+    insurance_detail_id: row.insurance_detail_id ? String(row.insurance_detail_id) : null,
+    insurance_stage: row.insurance_stage ? String(row.insurance_stage) : null,
+    insurance_claim_number: row.insurance_claim_number ? String(row.insurance_claim_number) : null,
+    insurance_settlement_status: row.insurance_settlement_status ? String(row.insurance_settlement_status) : null,
+    insurance_original_title_status: row.insurance_original_title_status ? String(row.insurance_original_title_status) : null,
+    insurance_disposition: row.insurance_disposition ? String(row.insurance_disposition) : null,
+    insurance_follow_up_date: row.insurance_follow_up_date ? String(row.insurance_follow_up_date) : null,
+    insurance_next_required_action: row.insurance_next_required_action ? String(row.insurance_next_required_action) : null,
+    insurance_title_transaction_id: row.insurance_title_transaction_id ? String(row.insurance_title_transaction_id) : null,
+    insurance_physical_title_location: row.insurance_physical_title_location ? String(row.insurance_physical_title_location) : null,
   }));
 }
 

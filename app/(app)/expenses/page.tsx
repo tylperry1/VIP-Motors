@@ -5,6 +5,7 @@ import { BulkActionBar, BulkSelectCell, BulkSelectCheckbox, BulkSelectHeader, Bu
 import { DownloadIcon, PlusIcon, SearchIcon } from "@/components/Icons";
 import { RecordLocationFilter } from "@/components/RecordLocationFilter";
 import { requirePageUser } from "@/lib/auth";
+import { accessHasAny, loadAccessContext } from "@/lib/access";
 import { canBulkArchive, canBulkPermanentDelete } from "@/lib/bulk-action-types";
 import { EXPENSE_CATEGORIES, PAYMENT_METHODS } from "@/lib/constants";
 import { getExpenseTotals, listExpenseFilterOptions, listExpenses } from "@/lib/expenses";
@@ -28,6 +29,7 @@ type SearchParams = Promise<{
   paymentMethod?: string;
   customerId?: string;
   page?: string;
+  mine?: string;
 }>;
 
 const VIEWS = [
@@ -38,9 +40,18 @@ const VIEWS = [
 
 export default async function ExpensesPage({ searchParams }: { searchParams: SearchParams }) {
   const user = await requirePageUser();
+  const access = await loadAccessContext(user);
   const params = await searchParams;
   const location = await resolveLocationFilter(params.locations);
   const view = VIEWS.some((entry) => entry.value === params.view) ? (params.view as string) : "all";
+  const canSeeAllExpenses = accessHasAny(access, [
+    "expenses:approve",
+    "expenses:edit",
+    "expenses:delete",
+    "expenses:manage",
+    "expenses:export",
+  ]);
+  const mine = params.mine === "1" || !canSeeAllExpenses;
   const filters = {
     view,
     from: params.from ?? "",
@@ -53,6 +64,7 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Sea
     locationScope: location.scope,
     paymentMethod: params.payment_method ?? params.paymentMethod ?? "",
     customerId: params.customerId ?? "",
+    mineUserId: mine ? user.id : "",
     page: Number(params.page ?? "1") || 1,
   };
   const [result, totals, filterOptions] = await Promise.all([
@@ -118,9 +130,11 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Sea
     <div className="mx-auto max-w-7xl">
       <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between lg:gap-6">
         <div className="min-w-0">
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">Expenses</h1>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900">{mine ? "My Expenses" : "Expenses"}</h1>
           <p className="mt-1 text-sm text-slate-500">
-            One central expense database shared with vehicle records, receipts and the weekly summary. Showing{" "}
+            {mine
+              ? "Expenses you recorded. Showing"
+              : "One central expense database shared with vehicle records, receipts and the weekly summary. Showing"}{" "}
             {location.label}.
           </p>
         </div>
@@ -128,12 +142,16 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Sea
           <Link href="/expenses/new" className="btn-primary w-full min-[420px]:w-auto">
             <PlusIcon /> Add Expense
           </Link>
-          <a href={exportHref} className="btn-secondary w-full min-[420px]:w-auto">
-            <DownloadIcon /> Export Excel
-          </a>
-          <a href={exportPdfHref} className="btn-secondary w-full min-[420px]:w-auto">
-            <DownloadIcon /> Export PDF
-          </a>
+          {canSeeAllExpenses ? (
+            <>
+              <a href={exportHref} className="btn-secondary w-full min-[420px]:w-auto">
+                <DownloadIcon /> Export Excel
+              </a>
+              <a href={exportPdfHref} className="btn-secondary w-full min-[420px]:w-auto">
+                <DownloadIcon /> Export PDF
+              </a>
+            </>
+          ) : null}
         </div>
       </div>
 
@@ -168,6 +186,7 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Sea
 
       <form method="get" className="card mt-4 grid grid-cols-1 gap-4 p-4 sm:grid-cols-2 lg:grid-cols-4">
         {view !== "all" ? <input type="hidden" name="view" value={view} /> : null}
+        {mine ? <input type="hidden" name="mine" value="1" /> : null}
         <div className="relative sm:col-span-2">
           <label htmlFor="search" className="label">Search / description / vehicle</label>
           <SearchIcon className="pointer-events-none absolute left-3 top-[38px] h-4 w-4 text-slate-400" />

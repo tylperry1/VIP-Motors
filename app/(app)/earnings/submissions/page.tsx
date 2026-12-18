@@ -5,8 +5,9 @@ import { EarningsSubnav } from "@/components/EarningsSubnav";
 import { ReconcilePanel } from "@/components/ReconcilePanel";
 import { SubmissionReattributeButton } from "@/components/SubmissionReattributeButton";
 import { TitleCompletionActions } from "@/components/TitleCompletionActions";
+import { redirect } from "next/navigation";
 import { requirePagePermission } from "@/lib/auth";
-import { accessHas, loadAccessContext } from "@/lib/access";
+import { accessHas, canViewTitleCompensation, loadAccessContext } from "@/lib/access";
 import { query } from "@/lib/db";
 import { listSubmissionEarnings } from "@/lib/earnings";
 import { formatDate, formatDateTime, formatLongDate, formatMoney } from "@/lib/format";
@@ -34,6 +35,7 @@ const AUDIT_LABELS: Record<string, string> = {
 export default async function EarningsSubmissionsPage({ searchParams }: { searchParams: SearchParams }) {
   const user = await requirePagePermission("earnings:view_all");
   const access = await loadAccessContext(user);
+  if (!canViewTitleCompensation(access)) redirect("/earnings");
   const params = await searchParams;
   const canManage = accessHas(access, "earnings:manage");
   const canReattribute = accessHas(access, "earnings:edit");

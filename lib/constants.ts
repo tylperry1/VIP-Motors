@@ -228,6 +228,7 @@ export const TITLE_EXCEPTION_TYPES = optionList([
   { value: "lost_title", label: "Lost Title", tone: "red" },
   { value: "shipping_delivery_problem", label: "Shipping or Delivery Problem", tone: "yellow" },
   { value: "missing_customer_documentation", label: "Missing Customer Documentation", tone: "yellow" },
+  { value: "title_location_unknown", label: "Unknown Title Location", tone: "red" },
   { value: "other", label: "Other", tone: "slate" },
 ] as const);
 

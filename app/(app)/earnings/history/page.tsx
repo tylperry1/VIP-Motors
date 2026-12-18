@@ -3,7 +3,9 @@ import Link from "next/link";
 import { Badge } from "@/components/Badge";
 import { EarningsSubnav } from "@/components/EarningsSubnav";
 import { RateCorrectionButton } from "@/components/RateCorrectionButton";
+import { redirect } from "next/navigation";
 import { requirePageAdmin } from "@/lib/auth";
+import { canViewTitleCompensation, loadAccessContext } from "@/lib/access";
 import { query } from "@/lib/db";
 import {
   formatEarningsDateTime,
@@ -21,6 +23,8 @@ type SearchParams = Promise<{ userId?: string }>;
 
 export default async function EarningsHistoryPage({ searchParams }: { searchParams: SearchParams }) {
   const user = await requirePageAdmin();
+  const access = await loadAccessContext(user);
+  if (!access.master && !canViewTitleCompensation(access)) redirect("/dashboard");
   const params = await searchParams;
   const employees = await query<{ id: string; name: string; is_active: boolean }>(
     `SELECT id, name, is_active

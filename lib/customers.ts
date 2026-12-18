@@ -157,7 +157,8 @@ export async function listCustomers(filters: CustomerFilters | string = {}): Pro
                OR COALESCE(v.deal_number, '') ILIKE $1
              )
         )
-        OR EXISTS (SELECT 1 FROM deals d WHERE d.customer_id = c.id AND d.deal_number ILIKE $1))
+        OR EXISTS (SELECT 1 FROM deals d WHERE d.customer_id = c.id AND d.deal_number ILIKE $1)
+        OR EXISTS (SELECT 1 FROM customer_deal_numbers cdn WHERE cdn.customer_id = c.id AND cdn.deal_number ILIKE $1))
         AND ($2 = 'all' OR ($2 = 'archived' AND c.archived_at IS NOT NULL) OR ($2 = 'active' AND c.archived_at IS NULL))
         AND ($3 = '' OR COALESCE(l.name, c.dealership_location, '') ILIKE $3)
         ${scopeClause}
@@ -582,6 +583,255 @@ export type CustomerProfileDeal = {
   created_at: string;
 };
 
+export type CustomerDealNumber = {
+  id: string;
+  customer_id: string;
+  deal_number: string;
+  dealership_location_id: string | null;
+  dealership_location: string | null;
+  deal_date: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type CustomerDealNumberValues = {
+  deal_number: string;
+  dealership_location_id: string | null;
+  deal_date: string | null;
+};
+
+export function validateCustomerDealNumberInput(body: Record<string, unknown>): {
+  ok: boolean;
+  errors: Record<string, string>;
+  values: CustomerDealNumberValues;
+} {
+  const errors: Record<string, string> = {};
+  const dealNumber = text(body.deal_number).slice(0, 80);
+  if (!dealNumber) errors.deal_number = "Deal number is required.";
+
+  const locationId = optionalText(body.dealership_location_id);
+  if (locationId && !isUuid(locationId)) {
+    errors.dealership_location_id = "Select a valid dealership location.";
+  }
+
+  const dealDate = optionalText(body.deal_date);
+  if (dealDate) {
+    const parsed = new Date(`${dealDate}T00:00:00Z`);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dealDate) || Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== dealDate) {
+      errors.deal_date = "Enter a valid date.";
+    }
+  }
+
+  return {
+    ok: Object.keys(errors).length === 0,
+    errors,
+    values: {
+      deal_number: dealNumber,
+      dealership_location_id: locationId || null,
+      deal_date: dealDate || null,
+    },
+  };
+}
+
+const CUSTOMER_DEAL_SELECT = `
+  SELECT cdn.id, cdn.customer_id, cdn.deal_number, cdn.dealership_location_id,
+         COALESCE(l.name, cdn.dealership_location) AS dealership_location,
+         cdn.deal_date::text AS deal_date, cdn.created_at, cdn.updated_at
+    FROM customer_deal_numbers cdn
+    LEFT JOIN locations l ON l.id = cdn.dealership_location_id
+`;
+
+async function resolveDealNumberLocation(
+  client: PoolClient,
+  locationId: string | null,
+): Promise<{ id: string; name: string } | null> {
+  if (!locationId) return null;
+  const rows = await client.query<{ id: string; name: string; active: boolean }>(
+    "SELECT id, name, active FROM locations WHERE id = $1 LIMIT 1",
+    [locationId],
+  );
+  const location = rows.rows[0];
+  if (!location) {
+    throw new ApiError(400, "Select a valid dealership location.", {
+      dealership_location_id: "Select a valid dealership location.",
+    });
+  }
+  if (!location.active) {
+    throw new ApiError(400, "Selected dealership location is inactive.", {
+      dealership_location_id: "Select an active dealership location.",
+    });
+  }
+  return { id: location.id, name: location.name };
+}
+
+export async function listCustomerDealNumbers(customerId: string): Promise<CustomerDealNumber[]> {
+  if (!isUuid(customerId)) return [];
+  return query<CustomerDealNumber>(
+    `${CUSTOMER_DEAL_SELECT}
+      WHERE cdn.customer_id = $1
+      ORDER BY cdn.deal_date DESC NULLS LAST, cdn.created_at DESC, cdn.id DESC`,
+    [customerId],
+  );
+}
+
+export async function createCustomerDealNumber(
+  customerId: string,
+  values: CustomerDealNumberValues,
+  actor: { id: string; name?: string | null },
+): Promise<CustomerDealNumber> {
+  if (!isUuid(customerId)) throw new ApiError(404, "Customer not found.");
+  let dealId: string;
+  try {
+    dealId = await withTransaction(async (client) => {
+      const customer = await client.query<{ id: string }>("SELECT id FROM customers WHERE id = $1 LIMIT 1", [customerId]);
+      if (!customer.rows[0]) throw new ApiError(404, "Customer not found.");
+      const location = await resolveDealNumberLocation(client, values.dealership_location_id);
+      const duplicate = await client.query<{ id: string }>(
+        `SELECT id FROM customer_deal_numbers
+          WHERE customer_id = $1
+            AND lower(btrim(deal_number)) = lower($2)
+            AND (($3::uuid IS NULL AND dealership_location_id IS NULL) OR dealership_location_id = $3::uuid)
+          LIMIT 1`,
+        [customerId, values.deal_number, location?.id ?? null],
+      );
+      if (duplicate.rows[0]) {
+        throw new ApiError(409, "This deal number already exists for this customer at this dealership.", {
+          deal_number: "This deal number already exists for this customer and dealership.",
+        });
+      }
+      const inserted = await client.query<{ id: string }>(
+        `INSERT INTO customer_deal_numbers
+           (customer_id, deal_number, dealership_location_id, dealership_location, deal_date, created_by, updated_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$6)
+         RETURNING id`,
+        [customerId, values.deal_number, location?.id ?? null, location?.name ?? null, values.deal_date, actor.id],
+      );
+      await logCustomerActivity(
+        {
+          customerId,
+          actorId: actor.id,
+          activityType: "customer.deal_number_added",
+          description: `Deal number ${values.deal_number} added${location ? ` (${location.name})` : ""}.`,
+          metadata: { deal_number: values.deal_number, dealership_location: location?.name ?? null, deal_date: values.deal_date },
+        },
+        client,
+      );
+      return inserted.rows[0].id;
+    });
+  } catch (error) {
+    if ((error as { code?: string }).code === "23505") {
+      throw new ApiError(409, "This deal number already exists for this customer at this dealership.", {
+        deal_number: "This deal number already exists for this customer and dealership.",
+      });
+    }
+    throw error;
+  }
+  const rows = await query<CustomerDealNumber>(`${CUSTOMER_DEAL_SELECT} WHERE cdn.id = $1 AND cdn.customer_id = $2 LIMIT 1`, [dealId, customerId]);
+  if (!rows[0]) throw new ApiError(500, "Unable to load the saved deal number.");
+  return rows[0];
+}
+
+export async function updateCustomerDealNumber(
+  customerId: string,
+  dealId: string,
+  values: CustomerDealNumberValues,
+  actor: { id: string; name?: string | null },
+): Promise<CustomerDealNumber> {
+  if (!isUuid(customerId) || !isUuid(dealId)) throw new ApiError(404, "Deal number not found.");
+  try {
+    await withTransaction(async (client) => {
+      const currentRows = await client.query<CustomerDealNumber>(
+        `${CUSTOMER_DEAL_SELECT} WHERE cdn.id = $1 AND cdn.customer_id = $2 FOR UPDATE OF cdn`,
+        [dealId, customerId],
+      );
+      const current = currentRows.rows[0];
+      if (!current) throw new ApiError(404, "Deal number not found.");
+      const location = await resolveDealNumberLocation(client, values.dealership_location_id);
+      const duplicate = await client.query<{ id: string }>(
+        `SELECT id FROM customer_deal_numbers
+          WHERE customer_id = $1
+            AND id <> $2
+            AND lower(btrim(deal_number)) = lower($3)
+            AND (($4::uuid IS NULL AND dealership_location_id IS NULL) OR dealership_location_id = $4::uuid)
+          LIMIT 1`,
+        [customerId, dealId, values.deal_number, location?.id ?? null],
+      );
+      if (duplicate.rows[0]) {
+        throw new ApiError(409, "This deal number already exists for this customer at this dealership.", {
+          deal_number: "This deal number already exists for this customer and dealership.",
+        });
+      }
+      await client.query(
+        `UPDATE customer_deal_numbers
+            SET deal_number = $3, dealership_location_id = $4, dealership_location = $5,
+                deal_date = $6, updated_by = $7, updated_at = now()
+          WHERE id = $1 AND customer_id = $2`,
+        [dealId, customerId, values.deal_number, location?.id ?? null, location?.name ?? null, values.deal_date, actor.id],
+      );
+      await logCustomerActivity(
+        {
+          customerId,
+          actorId: actor.id,
+          activityType: "customer.deal_number_updated",
+          description: `Deal number ${current.deal_number} updated to ${values.deal_number}${location ? ` (${location.name})` : ""}.`,
+          metadata: {
+            previous: {
+              deal_number: current.deal_number,
+              dealership_location: current.dealership_location,
+              deal_date: current.deal_date,
+            },
+            deal_number: values.deal_number,
+            dealership_location: location?.name ?? null,
+            deal_date: values.deal_date,
+          },
+        },
+        client,
+      );
+    });
+  } catch (error) {
+    if ((error as { code?: string }).code === "23505") {
+      throw new ApiError(409, "This deal number already exists for this customer at this dealership.", {
+        deal_number: "This deal number already exists for this customer and dealership.",
+      });
+    }
+    throw error;
+  }
+  const rows = await query<CustomerDealNumber>(`${CUSTOMER_DEAL_SELECT} WHERE cdn.id = $1 AND cdn.customer_id = $2 LIMIT 1`, [dealId, customerId]);
+  if (!rows[0]) throw new ApiError(404, "Deal number not found.");
+  return rows[0];
+}
+
+export async function deleteCustomerDealNumber(
+  customerId: string,
+  dealId: string,
+  actor: { id: string; name?: string | null },
+): Promise<void> {
+  if (!isUuid(customerId) || !isUuid(dealId)) throw new ApiError(404, "Deal number not found.");
+  await withTransaction(async (client) => {
+    const currentRows = await client.query<CustomerDealNumber>(
+      `${CUSTOMER_DEAL_SELECT} WHERE cdn.id = $1 AND cdn.customer_id = $2 FOR UPDATE OF cdn`,
+      [dealId, customerId],
+    );
+    const current = currentRows.rows[0];
+    if (!current) throw new ApiError(404, "Deal number not found.");
+    await client.query("DELETE FROM customer_deal_numbers WHERE id = $1 AND customer_id = $2", [dealId, customerId]);
+    await logCustomerActivity(
+      {
+        customerId,
+        actorId: actor.id,
+        activityType: "customer.deal_number_removed",
+        description: `Deal number ${current.deal_number} removed${current.dealership_location ? ` (${current.dealership_location})` : ""}.`,
+        metadata: {
+          deal_number: current.deal_number,
+          dealership_location: current.dealership_location,
+          deal_date: current.deal_date,
+        },
+      },
+      client,
+    );
+  });
+}
+
 export type CustomerProfileTitleRecord = {
   id: string;
   vehicle_id: string;
@@ -639,6 +889,7 @@ export type CustomerProfile = {
   customer: Customer;
   vehicles: CustomerProfileVehicle[];
   deals: CustomerProfileDeal[];
+  dealNumbers: CustomerDealNumber[];
   titleRecords: CustomerProfileTitleRecord[];
   transfers: CustomerProfileTransfer[];
   expenses: CustomerProfileExpense[];
@@ -675,7 +926,7 @@ export async function getCustomerProfile(
     WHERE cv.customer_id = $1
   `;
 
-  const [vehicles, deals, titleRecords, transfers, expenses, documents, activities] = await Promise.all([
+  const [vehicles, deals, dealNumbers, titleRecords, transfers, expenses, documents, activities] = await Promise.all([
     query<CustomerProfileVehicle>(
       `SELECT v.id, v.vin, v.year, v.make, v.model, v.deal_number,
               v.dealership_location, v.status, v.customer_id,
@@ -701,6 +952,12 @@ export async function getCustomerProfile(
           AND ${dealScope.sql}
         ORDER BY d.created_at DESC, d.id DESC`,
       [id, ...dealScope.params],
+    ),
+    query<CustomerDealNumber>(
+      `${CUSTOMER_DEAL_SELECT}
+        WHERE cdn.customer_id = $1
+        ORDER BY cdn.deal_date DESC NULLS LAST, cdn.created_at DESC, cdn.id DESC`,
+      [id],
     ),
     query<CustomerProfileTitleRecord>(
       `SELECT t.id, t.vehicle_id, t.title_status, t.title_state, t.title_number,
@@ -776,6 +1033,7 @@ export async function getCustomerProfile(
     customer,
     vehicles,
     deals,
+    dealNumbers,
     titleRecords,
     transfers,
     expenses,

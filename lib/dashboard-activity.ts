@@ -8,7 +8,7 @@ import { locationScopeClause, type LocationScope } from "./location-filter";
  * viewer holds an explicit view-all financial permission.
  */
 
-export type DashboardActivityCategory = "title" | "movement" | "bmv" | "earnings" | "payments";
+export type DashboardActivityCategory = "title" | "movement" | "bmv" | "assignments" | "earnings" | "payments";
 
 export type DashboardActivityEvent = {
   id: string;
@@ -66,7 +66,7 @@ export async function getDashboardActivity(params: {
     const movementScope = locationScopeClause("COALESCE(m.dealership_location_id, v.dealership_location_id)", scope, 1);
     const bmvScope = locationScopeClause("COALESCE(s.dealership_location_id, v.dealership_location_id)", scope, 1);
 
-    const [vehicles, transactions, stages, movements, documents, submissions] = await Promise.all([
+    const [vehicles, transactions, stages, assignments, movements, documents, submissions] = await Promise.all([
       query<Record<string, unknown>>(
         `SELECT v.id, concat_ws(' ', v.year, v.make, v.model) AS vehicle_label, v.vin, v.created_at
            FROM vehicles v
@@ -88,6 +88,16 @@ export async function getDashboardActivity(params: {
                 concat_ws(' ', v.year, v.make, v.model) AS vehicle_label, v.vin
            FROM title_processing_history h JOIN vehicles v ON v.id = h.vehicle_id
           WHERE v.deleted_at IS NULL AND ${vehicleScope.sql}
+            AND COALESCE(h.note, '') NOT ILIKE 'Assigned%' AND COALESCE(h.note, '') NOT ILIKE 'Reassigned%'
+          ORDER BY h.changed_at DESC LIMIT $${vehicleScope.nextIndex}`,
+        [...vehicleScope.params, perBranch],
+      ),
+      query<Record<string, unknown>>(
+        `SELECT h.id, h.vehicle_id, h.changed_by_name, h.changed_at, h.note,
+                concat_ws(' ', v.year, v.make, v.model) AS vehicle_label, v.vin
+           FROM title_processing_history h JOIN vehicles v ON v.id = h.vehicle_id
+          WHERE v.deleted_at IS NULL AND ${vehicleScope.sql}
+            AND (h.note ILIKE 'Assigned%' OR h.note ILIKE 'Reassigned%')
           ORDER BY h.changed_at DESC LIMIT $${vehicleScope.nextIndex}`,
         [...vehicleScope.params, perBranch],
       ),
@@ -147,7 +157,7 @@ export async function getDashboardActivity(params: {
         actor: "System",
         occurredAt: iso(row.created_at),
         status: "Recorded",
-        href: `/vehicles/${String(row.vehicle_id)}#title-management`,
+        href: `/vehicles/${String(row.vehicle_id)}?tab=title-transactions#title-management`,
       });
     }
     for (const row of stages) {
@@ -169,7 +179,20 @@ export async function getDashboardActivity(params: {
         actor: row.changed_by_name ? String(row.changed_by_name) : "System",
         occurredAt: iso(row.changed_at),
         status: to,
-        href: `/vehicles/${String(row.vehicle_id)}#title-operations`,
+        href: `/vehicles/${String(row.vehicle_id)}?tab=title-transactions#title-operations`,
+      });
+    }
+    for (const row of assignments) {
+      events.push({
+        id: `assignment-${String(row.id)}`,
+        category: "assignments",
+        eventLabel: "Employee assignment",
+        subject: String(row.vehicle_label || row.vin || "Vehicle"),
+        detail: String(row.note || "Title assignment updated"),
+        actor: row.changed_by_name ? String(row.changed_by_name) : "System",
+        occurredAt: iso(row.changed_at),
+        status: "Assigned",
+        href: `/vehicles/${String(row.vehicle_id)}?tab=title-transactions#title-operations`,
       });
     }
     for (const row of movements) {
@@ -182,7 +205,7 @@ export async function getDashboardActivity(params: {
         actor: String(row.actor_name || "System"),
         occurredAt: iso(row.moved_at),
         status: String(row.new_location || ""),
-        href: `/vehicles/${String(row.vehicle_id)}#title-operations`,
+        href: `/vehicles/${String(row.vehicle_id)}?tab=title-transactions#title-operations`,
       });
     }
     for (const row of documents) {
@@ -195,7 +218,7 @@ export async function getDashboardActivity(params: {
         actor: String(row.actor_name || "System"),
         occurredAt: iso(row.created_at),
         status: "Uploaded",
-        href: `/vehicles/${String(row.vehicle_id)}#title-operations`,
+        href: `/vehicles/${String(row.vehicle_id)}?tab=title-transactions#title-operations`,
       });
     }
     for (const row of submissions) {
@@ -209,7 +232,7 @@ export async function getDashboardActivity(params: {
         actor: String(row.actor_name || "System"),
         occurredAt: iso(row.created_at),
         status,
-        href: `/vehicles/${String(row.vehicle_id)}#title-operations`,
+        href: `/vehicles/${String(row.vehicle_id)}?tab=title-transactions#title-operations`,
       });
     }
   }

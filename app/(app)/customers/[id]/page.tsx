@@ -7,7 +7,8 @@ import { DeadlinePriorityBadge } from "@/components/DeadlinePriorityBadge";
 import { BmvWorkflowSummaryList } from "@/components/BmvWorkflowSummaryList";
 import { ContactRoleActions } from "@/components/ContactRoleActions";
 import { CustomerArchiveButton, CustomerEditButton } from "@/components/CustomerDialogs";
-import { loadAccessContext } from "@/lib/access";
+import { CustomerDealNumbers } from "@/components/CustomerDealNumbers";
+import { accessHas, loadAccessContext } from "@/lib/access";
 import { requirePageUser } from "@/lib/auth";
 import { isAdminRole } from "@/lib/roles";
 import { DEADLINE_PAYMENT_STATUSES, EXPENSE_CATEGORIES, PAYMENT_METHODS, stateLabel, TITLE_STATUSES, TRANSFER_STATUSES, VEHICLE_STATUSES } from "@/lib/constants";
@@ -55,7 +56,11 @@ export default async function CustomerProfilePage({ params }: { params: Params }
   const contact = profile ? await getContact(profile.customer.contact_id ?? "") : null;
   if (!profile) notFound();
   if (!locationScopeMatches(recordScope, profile.customer.dealership_location_id)) notFound();
-  const { customer, vehicles, deals, titleRecords, transfers, expenses, documents, activities } = profile;
+  const { customer, vehicles, dealNumbers, titleRecords, transfers, expenses, documents, activities } = profile;
+  const canEditDeals = accessHas(access, "customers:edit");
+  const dealLocations = access.allLocations
+    ? locations
+    : locations.filter((location) => access.locationIds.includes(location.id));
   const cityStateZip = [customer.city, customer.state, customer.zip].filter(Boolean).join(", ");
   const totalExpenses = expenses.reduce((sum, expense) => sum + Number(expense.amount || 0), 0);
 
@@ -172,88 +177,12 @@ export default async function CustomerProfilePage({ params }: { params: Params }
         />
       </section>
 
-      <section id="deals" className="card mt-5 p-4 sm:mt-6 sm:p-5">
-        <div className="flex flex-wrap items-end justify-between gap-2">
-          <div>
-            <h2 className="text-base font-bold uppercase tracking-wide text-slate-900">Associated Deal Numbers</h2>
-            <p className="mt-1 text-xs text-slate-500">
-              A customer can have multiple deals and vehicles. Deal numbers stay linked to their vehicle and dealership
-              location.
-            </p>
-          </div>
-          <span className="text-xs text-slate-500">
-            {deals.length} deal{deals.length === 1 ? "" : "s"}
-          </span>
-        </div>
-        {deals.length === 0 ? (
-          <p className="mt-4 text-sm text-slate-500">No deal numbers recorded for this customer yet.</p>
-        ) : (
-          <div className="mt-4 overflow-x-auto">
-            <div className="space-y-3 lg:hidden">
-              {deals.map((deal) => (
-                <article key={deal.id} className="rounded-xl border border-slate-200 bg-white p-4">
-                  <div className="flex items-start justify-between gap-3">
-                    <p className="text-base font-bold text-slate-900">{deal.deal_number}</p>
-                    <span className="shrink-0 text-xs text-slate-500">{formatDate(deal.created_at)}</span>
-                  </div>
-                  <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 text-sm">
-                    <div>
-                      <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Vehicle</dt>
-                      <dd className="mt-0.5 break-words text-slate-700">
-                        {deal.vehicle_id ? (
-                          <Link href={`/vehicles/${deal.vehicle_id}`} className="inline-flex min-h-[44px] items-center font-medium text-brand-700 hover:text-brand-600">
-                            {deal.vehicle_label || "Open vehicle"}
-                          </Link>
-                        ) : (
-                          "—"
-                        )}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">VIN</dt>
-                      <dd className="mt-0.5 break-all font-mono text-xs text-slate-600">{deal.vin || "—"}</dd>
-                    </div>
-                    <div className="col-span-2">
-                      <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Dealership location</dt>
-                      <dd className="mt-0.5 break-words text-slate-700">{deal.dealership_location || "—"}</dd>
-                    </div>
-                  </dl>
-                </article>
-              ))}
-            </div>
-            <table className="hidden w-full min-w-[620px] text-left text-sm lg:table">
-              <thead>
-                <tr className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
-                  <th className="px-3 py-2.5 font-semibold">Deal number</th>
-                  <th className="px-3 py-2.5 font-semibold">Vehicle</th>
-                  <th className="px-3 py-2.5 font-semibold">VIN</th>
-                  <th className="px-3 py-2.5 font-semibold">Dealership location</th>
-                  <th className="px-3 py-2.5 font-semibold">Recorded</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {deals.map((deal) => (
-                  <tr key={deal.id}>
-                    <td className="px-3 py-2.5 font-semibold text-slate-900">{deal.deal_number}</td>
-                    <td className="px-3 py-2.5 text-slate-700">
-                      {deal.vehicle_id ? (
-                        <Link href={`/vehicles/${deal.vehicle_id}`} className="inline-flex min-h-[44px] items-center font-medium text-brand-700 hover:text-brand-600">
-                          {deal.vehicle_label || "Open vehicle"}
-                        </Link>
-                      ) : (
-                        "—"
-                      )}
-                    </td>
-                    <td className="px-3 py-2.5 font-mono text-xs text-slate-600">{deal.vin || "—"}</td>
-                    <td className="px-3 py-2.5 text-slate-600">{deal.dealership_location || "—"}</td>
-                    <td className="whitespace-nowrap px-3 py-2.5 text-slate-600">{formatDate(deal.created_at)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
+      <CustomerDealNumbers
+        customerId={customer.id}
+        initialDeals={dealNumbers}
+        locations={dealLocations}
+        canEdit={canEditDeals}
+      />
 
       <section id="vehicles" className="card mt-5 overflow-hidden sm:mt-6">
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">

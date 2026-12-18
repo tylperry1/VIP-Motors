@@ -512,7 +512,7 @@ async function main() {
     JSON.stringify(titleArchived),
   );
   const vehiclesPageAfterTitleArchive = await getPage(adminCookie, "/vehicles");
-  const titleRecordsPageAfterArchive = await getPage(adminCookie, "/title-records");
+  const titleRecordsPageAfterArchive = await getPage(adminCookie, "/vehicles?view=title_records");
   assert(
     "Archived title record and linked vehicle are hidden from active lists",
     vehiclesPageAfterTitleArchive.status === 200 &&
@@ -547,7 +547,7 @@ async function main() {
     [tr2],
   );
   assert("Restoring title record restores linked vehicle", titleRestored.record_deleted_at === null && titleRestored.vehicle_deleted_at === null);
-  const titleRecordsPageRestored = await getPage(adminCookie, "/title-records");
+  const titleRecordsPageRestored = await getPage(adminCookie, "/vehicles?view=title_records");
   assert("Restored title record is back on Title Records page", titleRecordsPageRestored.status === 200 && titleRecordsPageRestored.html.includes(`BulkMake2${suffix}`));
 
   // ---------------------------------------------------------------- title activity

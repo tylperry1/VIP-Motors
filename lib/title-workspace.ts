@@ -2,6 +2,7 @@
 export type WorkspaceViewKey =
   | "all_vehicles"
   | "all_title_transactions"
+  | "title_records"
   | "my_assigned_titles"
   | "new_transactions"
   | "in_progress"
@@ -22,6 +23,7 @@ export type WorkspaceView = {
 export const WORKSPACE_VIEWS: WorkspaceView[] = [
   { key: "all_vehicles", label: "All Vehicles", description: "Every vehicle in your dealership scope." },
   { key: "all_title_transactions", label: "All Title Transactions", description: "Each title transaction with its own identifier. One VIN can have many transactions." },
+  { key: "title_records", label: "Title Records", description: "Title records with title status, holder, location and activity counts." },
   { key: "my_assigned_titles", label: "My Assigned Titles", description: "Title work currently assigned to you." },
   { key: "new_transactions", label: "New Transactions", description: "Vehicles added in the last 7 days." },
   { key: "in_progress", label: "In Progress", description: "Titles in active processing." },

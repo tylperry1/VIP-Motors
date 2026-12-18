@@ -39,6 +39,11 @@ export type DashboardData = {
   activeEntry: TimeEntry | null;
   hoursThisWeek: number;
   expensesThisMonth: number;
+  expenseSummary: {
+    openExpenses: number;
+    pendingApprovals: number;
+    outstandingReimbursements: number;
+  };
 };
 
 export async function getDashboardData(
@@ -69,7 +74,7 @@ export async function getDashboardData(
     1,
   );
 
-  const [countRows, recentTransactions, active, recentVehicles, recentExpenses, recentTransfers, weekRows, monthRows] =
+  const [countRows, recentTransactions, active, recentVehicles, recentExpenses, recentTransfers, weekRows, monthRows, expenseStatusRows] =
     await Promise.all([
       query<{
         vehicles: number;
@@ -162,6 +167,17 @@ export async function getDashboardData(
             AND ${monthScope.sql}`,
         monthScope.params,
       ),
+      query<{ open_expenses: number; pending_approvals: number; outstanding_reimbursements: number }>(
+        `SELECT
+           COUNT(*) FILTER (WHERE COALESCE(to_jsonb(e)->>'reimbursement_status', 'not_requested') IN ('not_requested', 'pending'))::int AS open_expenses,
+           COUNT(*) FILTER (WHERE to_jsonb(e)->>'reimbursement_status' = 'pending')::int AS pending_approvals,
+           COALESCE(SUM(e.amount) FILTER (WHERE COALESCE(to_jsonb(e)->>'reimbursement_status', 'not_requested') IN ('not_requested', 'pending')), 0)::float AS outstanding_reimbursements
+           FROM expenses e
+           LEFT JOIN vehicles v ON v.id = e.vehicle_id
+           LEFT JOIN customers c ON c.id = COALESCE(e.customer_id, v.customer_id)
+          WHERE e.deleted_at IS NULL AND ${monthScope.sql}`,
+        monthScope.params,
+      ),
     ]);
 
   const transactionActivity: ActivityItem[] = recentTransactions.slice(0, 5).map((entry) => ({
@@ -200,5 +216,10 @@ export async function getDashboardData(
     activeEntry: active,
     hoursThisWeek: weekRows[0]?.hours ?? 0,
     expensesThisMonth: monthRows[0]?.total ?? 0,
+    expenseSummary: {
+      openExpenses: Number(expenseStatusRows[0]?.open_expenses ?? 0),
+      pendingApprovals: Number(expenseStatusRows[0]?.pending_approvals ?? 0),
+      outstandingReimbursements: Number(expenseStatusRows[0]?.outstanding_reimbursements ?? 0),
+    },
   };
 }
