@@ -1,7 +1,7 @@
 import { ApiError, apiHandler, readJson } from "@/lib/api";
 import { requireAdmin } from "@/lib/auth";
 import { clientIp } from "@/lib/audit";
-import { createRecoveryLink, resendInvitation } from "@/lib/user-management";
+import { createRecoveryLink, resendInvitation, revokeInvitation } from "@/lib/user-management";
 import { appOrigin } from "@/lib/app-origin";
 
 export const dynamic = "force-dynamic";
@@ -48,6 +48,10 @@ export async function POST(request: Request, { params }: Params) {
       if (actor.id === id) throw new ApiError(400, "Use Account Security to change your own password.");
       const invitation = await createRecoveryLink(actor, id, appOrigin(request), clientIp(request));
       return Response.json(invitation);
+    }
+    if (action === "revoke_invitation") {
+      const result = await revokeInvitation(actor, id, clientIp(request));
+      return Response.json(result);
     }
     throw new ApiError(400, "Choose a valid action.");
   });

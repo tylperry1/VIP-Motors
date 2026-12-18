@@ -154,6 +154,7 @@ export function AppShell({
           ? [{ href: "/vehicles", label: "Vehicles & Titles", icon: CarIcon }]
           : []),
         ...(can(perms, "titles:view") ? [{ href: "/title-records", label: "Title Records", icon: FileIcon }] : []),
+        ...(can(perms, "titles:view") ? [{ href: "/insurance", label: "Insurance Total Loss", icon: FileIcon }] : []),
         ...(can(perms, "customers:view") ? [{ href: "/customers", label: "Customers", icon: UsersIcon }] : []),
         ...(can(perms, "transfers:view") ? [{ href: "/transfers", label: "Customer Title Transfers", icon: SendIcon }] : []),
         ...(can(perms, "transfers:view") ? [{ href: "/title-deadlines", label: "Customer Title Deadlines", icon: ClockIcon }] : []),
@@ -187,6 +188,9 @@ export function AppShell({
       label: "ADMINISTRATION",
       items: [
         ...(canSeeUsers ? [{ href: "/settings/admin/users", label: "User Management", icon: UsersIcon }] : []),
+        ...(can(perms, "administration:view") ? [{ href: "/settings/admin/email", label: "Email & Notifications", icon: SendIcon }] : []),
+        ...(can(perms, "administration:manage") ? [{ href: "/settings/admin/system-health", label: "System Health", icon: ClockIcon }] : []),
+        ...(can(perms, "administration:manage") ? [{ href: "/settings/admin/insurance", label: "Insurance Configuration", icon: CarIcon }] : []),
         { href: "/settings/account", label: "Settings", icon: SettingsIcon, exact: true },
         ...(isAdmin
           ? [

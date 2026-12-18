@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { UsersManager } from "@/components/UsersManager";
+import { accessHas, loadAccessContext } from "@/lib/access";
 import { requirePageAdmin } from "@/lib/auth";
 import { query } from "@/lib/db";
 import { isMasterAdminRole } from "@/lib/roles";
@@ -15,6 +16,9 @@ export default async function AdministrationPage() {
     "SELECT id, name, email, role, is_active, created_at FROM users ORDER BY created_at ASC",
   );
   const master = isMasterAdminRole(currentUser.role);
+  const access = await loadAccessContext(currentUser);
+  const canViewEmail = accessHas(access, "administration:view");
+  const canManageAdmin = access.master || accessHas(access, "administration:manage");
 
   return (
     <div className="mx-auto max-w-6xl">
@@ -50,6 +54,29 @@ export default async function AdministrationPage() {
           Open Recently Deleted
         </Link>
       </div>
+
+      {canViewEmail ? (
+        <div className="card mt-5 flex flex-wrap items-center justify-between gap-3 p-4">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-900">Email &amp; Notifications</h2>
+            <p className="text-xs text-slate-500">Provider status, templates, delivery logs and notification settings. Secrets are never displayed.</p>
+          </div>
+          <Link href="/settings/admin/email" className="btn-secondary">Open Email &amp; Notifications</Link>
+        </div>
+      ) : null}
+
+      {canManageAdmin ? (
+        <div className="card mt-5 flex flex-wrap items-center justify-between gap-3 p-4">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-900">System Health</h2>
+            <p className="text-xs text-slate-500">Verified status for database, authentication, password resets, email, storage, jobs, backups and application errors.</p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Link href="/settings/admin/system-health" className="btn-secondary">Open System Health</Link>
+            <Link href="/settings/admin/insurance" className="btn-secondary">Insurance Workflow &amp; State Rules</Link>
+          </div>
+        </div>
+      ) : null}
 
       {master ? (
         <div className="card mt-5 flex flex-wrap items-center justify-between gap-3 p-4">

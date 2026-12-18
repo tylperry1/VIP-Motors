@@ -1834,7 +1834,7 @@ function buildWeeklyEarnings(input: WeeklyBuildInput): WeeklyEarningsData {
     auction_submissions: titles.filter((title) => title.title_transaction_type === "auction_dealer_acquisition").length,
     dealer_transfer_submissions: titles.filter((title) => title.title_transaction_type === "dealer_to_dealer_transfer").length,
     duplicate_submissions: titles.filter((title) => title.title_transaction_type === "duplicate_title_application").length,
-    other_submissions: titles.filter((title) => title.title_transaction_type === "other_title_transaction" || !title.title_transaction_type).length,
+    other_submissions: titles.filter((title) => title.title_transaction_type === "other_title_transaction" || title.title_transaction_type === "insurance_total_loss" || !title.title_transaction_type).length,
     adjusted_titles: titles.filter((title) => round2(Number(title.adjustments) || 0) !== 0).length,
   };
   // Count only the active allocation rows that belong to this work week. A

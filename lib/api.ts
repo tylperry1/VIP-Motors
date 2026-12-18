@@ -29,11 +29,51 @@ export function jsonError(
   return NextResponse.json({ ...(details ?? {}), error: message, fields }, { status });
 }
 
+function moduleForPath(pathname: string): string {
+  if (pathname.startsWith("/api/attachments") || pathname.startsWith("/api/documents")) return "documents";
+  if (pathname.startsWith("/api/bmv")) return "bmv_documents";
+  if (pathname.startsWith("/api/auth") || pathname.startsWith("/api/login")) return "authentication";
+  if (pathname.startsWith("/api/insurance")) return "insurance";
+  if (pathname.startsWith("/api/admin/email") || pathname.startsWith("/api/email")) return "email";
+  if (pathname.startsWith("/api/vehicles") || pathname.startsWith("/api/titles")) return "vehicles_titles";
+  if (pathname.startsWith("/api/customers")) return "customers";
+  if (pathname.startsWith("/api/earnings") || pathname.startsWith("/api/payments")) return "earnings";
+  if (pathname.includes("report")) return "reports";
+  return "application";
+}
+
+type ApiHandlerMeta = { request?: Request; module?: string };
+
 /** Wraps a route handler so validation and unexpected failures return safe JSON. */
-export async function apiHandler(fn: () => Promise<Response>): Promise<Response> {
+export async function apiHandler(fn: () => Promise<Response>, meta?: ApiHandlerMeta): Promise<Response> {
   try {
     return await fn();
   } catch (error) {
+    const status = error instanceof ApiError ? error.status : 500;
+    if (status >= 500) {
+      try {
+        const { recordApiError } = await import("./system-health");
+        let pathname = "api";
+        let method: string | null = null;
+        if (meta?.request) {
+          try {
+            pathname = new URL(meta.request.url).pathname;
+            method = meta.request.method;
+          } catch {
+            pathname = "api";
+          }
+        }
+        await recordApiError({
+          module: meta?.module ?? moduleForPath(pathname),
+          method,
+          path: pathname,
+          statusCode: status,
+          message: error instanceof Error ? error.message : "Server error",
+        });
+      } catch {
+        // Monitoring must never mask the response.
+      }
+    }
     if (error instanceof ApiError) {
       return jsonError(error.status, error.message, error.fields, error.details);
     }

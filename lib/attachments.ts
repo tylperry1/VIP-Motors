@@ -292,6 +292,8 @@ export type NewAttachmentInput = {
   size: number;
   userId: string;
   actorRole: string;
+  documentType?: unknown;
+  documentNotes?: unknown;
 };
 
 export async function createAttachment(input: NewAttachmentInput): Promise<Attachment> {
@@ -337,18 +339,54 @@ export async function createAttachment(input: NewAttachmentInput): Promise<Attac
     throw new ApiError(502, "The file could not be uploaded to storage. Try again.");
   }
 
+  const allowedDocTypes = [
+    "insurance_total_loss_determination", "settlement_letter", "claim_documentation", "original_title",
+    "power_of_attorney", "title_assignment", "odometer_disclosure", "bmv_application",
+    "supporting_correspondence", "other",
+  ];
+  const rawDocType = typeof input.documentType === "string" ? input.documentType.trim() : "";
+  const documentType = allowedDocTypes.includes(rawDocType) ? rawDocType : null;
+  const documentNotes = typeof input.documentNotes === "string" ? input.documentNotes.trim().slice(0, 1000) || null : null;
+
+  // Version increments per document type on the same title transaction.
+  let version = 1;
+  if (documentType) {
+    const versionRows = await query<{ next_version: number }>(
+      `SELECT COALESCE(MAX(version), 0) + 1 AS next_version FROM attachments
+        WHERE entity_type = $1 AND entity_id = $2 AND document_type = $3 AND deleted_at IS NULL`,
+      [entityType, entityId, documentType],
+    );
+    version = Number(versionRows[0]?.next_version ?? 1);
+  }
+
   const inserted = await query<Attachment>(
     `INSERT INTO attachments
-       (entity_type, entity_id, original_filename, storage_path, category, mime_type, file_size, uploaded_by)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+       (entity_type, entity_id, original_filename, storage_path, category, mime_type, file_size, uploaded_by,
+        document_type, version, document_notes)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
      RETURNING *`,
-    [entityType, entityId, originalFilename, stored.pathname, category, mimeType, input.size, input.userId],
+    [entityType, entityId, originalFilename, stored.pathname, category, mimeType, input.size, input.userId,
+      documentType, version, documentNotes],
   );
+
+  if (entityType === "title_transaction" && documentType) {
+    const insuranceRows = await query<{ id: string; vehicle_id: string }>(
+      "SELECT id, vehicle_id FROM insurance_total_loss_details WHERE title_transaction_id = $1 LIMIT 1",
+      [entityId],
+    );
+    if (insuranceRows[0]) {
+      await query(
+        `INSERT INTO insurance_activity (insurance_detail_id, vehicle_id, title_transaction_id, event_type, description, actor_id)
+         VALUES ($1,$2,$3,'document_uploaded',$4,$5)`,
+        [insuranceRows[0].id, insuranceRows[0].vehicle_id, entityId, `Document uploaded: ${originalFilename} (${documentType}, v${version}).`, input.userId],
+      ).catch(() => undefined);
+    }
+  }
 
   await recordAuditEvent({
     event_type: "attachment.uploaded",
     actorId: input.userId,
-    details: { entityType, entityId, filename: originalFilename, category },
+    details: { entityType, entityId, filename: originalFilename, category, documentType, version },
   });
 
   if (entityType === "customer") {

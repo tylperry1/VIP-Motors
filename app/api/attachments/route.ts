@@ -30,7 +30,7 @@ export async function GET(request: Request) {
     }
     const attachments = await listAttachments(entityType, entityId);
     return Response.json({ attachments });
-  });
+  }, { request, module: "documents" });
 }
 
 export async function POST(request: Request) {
@@ -69,7 +69,9 @@ export async function POST(request: Request) {
       size: data.length,
       userId: user.id,
       actorRole: user.role,
+      documentType: form.get("documentType"),
+      documentNotes: form.get("documentNotes"),
     });
     return Response.json({ attachment }, { status: 201 });
-  });
+  }, { request, module: "documents" });
 }

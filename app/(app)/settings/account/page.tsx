@@ -1,8 +1,10 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { AlertIcon, UserIcon } from "@/components/Icons";
+import { NotificationPreferencesForm } from "@/components/NotificationPreferencesForm";
 import { requirePageUser } from "@/lib/auth";
 import { getCurrentCompensationRate } from "@/lib/earnings";
+import { getNotificationPreferences } from "@/lib/email";
 import { formatDate, formatMoney } from "@/lib/format";
 import { roleLabel } from "@/lib/roles";
 
@@ -11,7 +13,10 @@ export const metadata: Metadata = { title: "Account Settings" };
 
 export default async function AccountSettingsPage() {
   const user = await requirePageUser();
-  const currentRate = await getCurrentCompensationRate(user.id);
+  const [currentRate, notificationPreferences] = await Promise.all([
+    getCurrentCompensationRate(user.id),
+    getNotificationPreferences(user.id),
+  ]);
 
   return (
     <div className="mx-auto max-w-3xl">
@@ -82,13 +87,22 @@ export default async function AccountSettingsPage() {
       </section>
 
       <section className="card mt-5 p-5">
+        <h2 className="text-base font-semibold text-slate-900">Email Notifications</h2>
+        <p className="mt-2 text-sm text-slate-600">
+          Choose which noncritical operational emails you receive. Security and account emails are always sent.
+        </p>
+        <NotificationPreferencesForm initial={notificationPreferences} />
+      </section>
+
+      <section className="card mt-5 p-5">
         <h2 className="text-base font-semibold text-slate-900">Password</h2>
         <p className="mt-2 text-sm text-slate-600">
-          Passwords are managed by VIP Motors administrators. Ask an administrator to create a single-use reset link
-          from Administration → Users, or use{" "}
+          Use{" "}
           <Link href="/forgot-password" className="inline-flex min-h-[44px] items-center font-semibold text-brand-700 hover:text-brand-600">
             Forgot your password?
-          </Link>
+          </Link>{" "}
+          to request a single-use reset link by email. You can also ask a VIP Motors administrator to issue a recovery
+          link from User Management. Reset links expire after 60 minutes and sign out all existing sessions.
         </p>
       </section>
     </div>

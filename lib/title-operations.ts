@@ -124,7 +124,7 @@ export type TitleChecklistItem = {
 
 export type TitleOperationHistoryItem = {
   id: string;
-  kind: "transaction" | "movement" | "exception" | "stage" | "bmv";
+  kind: "transaction" | "movement" | "exception" | "stage" | "bmv" | "insurance";
   title: string;
   detail: string;
   occurred_at: string;
@@ -473,6 +473,10 @@ export async function getTitleOperationsBundle(
     "SELECT id, from_status, to_status, changed_by_name, changed_at, note FROM title_processing_history WHERE vehicle_id = $1 ORDER BY changed_at DESC LIMIT 100",
     [vehicleId],
   );
+  const insuranceHistory = await query<{ id: string; event_type: string; description: string; actor_name: string | null; created_at: string }>(
+    "SELECT id, event_type, description, actor_name, created_at FROM insurance_activity WHERE vehicle_id = $1 ORDER BY created_at DESC LIMIT 150",
+    [vehicleId],
+  ).catch(() => []);
 
   const history: TitleOperationHistoryItem[] = [
     ...transactions.map((row) => ({
@@ -512,6 +516,14 @@ export async function getTitleOperationsBundle(
       detail: `${TITLE_PROCESSING_STATUSES.label(row.from_status)} → ${TITLE_PROCESSING_STATUSES.label(row.to_status)}${row.note ? ` · ${row.note}` : ""}`,
       occurred_at: iso(row.changed_at) as string,
       actor: row.changed_by_name,
+    })),
+    ...insuranceHistory.map((row) => ({
+      id: row.id,
+      kind: "insurance" as const,
+      title: `Insurance total loss · ${row.event_type.replace(/_/g, " ")}`,
+      detail: row.description,
+      occurred_at: iso(row.created_at) as string,
+      actor: row.actor_name,
     })),
     ...submissions.map((row) => ({
       id: String(row.id),
@@ -1346,8 +1358,16 @@ export async function listTitleOperationsSearch(
 }
 
 const DASHBOARD_STATUS_GROUPS: Record<string, string[]> = {
-  processing: ["awaiting_original_title", "title_received", "awaiting_documents", "ready_for_processing", "in_progress"],
-  awaiting_processing: ["awaiting_original_title", "title_received", "awaiting_documents", "ready_for_processing"],
+  processing: [
+    "total_loss_reported", "insurance_claim_opened", "settlement_pending", "settlement_approved",
+    "disposition_confirmed", "title_documents_requested", "awaiting_original_title", "title_received",
+    "awaiting_documents", "ready_for_processing", "in_progress", "final_disposition_recorded",
+  ],
+  awaiting_processing: [
+    "total_loss_reported", "insurance_claim_opened", "settlement_pending", "settlement_approved",
+    "disposition_confirmed", "title_documents_requested", "awaiting_original_title", "title_received",
+    "awaiting_documents", "ready_for_processing", "final_disposition_recorded",
+  ],
   in_progress: ["in_progress"],
   ready_for_bmv: ["ready_for_bmv"],
   submitted_to_bmv: ["submitted_to_bmv", "bmv_pending", "bmv_approved"],

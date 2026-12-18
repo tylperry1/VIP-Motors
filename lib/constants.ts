@@ -105,14 +105,82 @@ export const TITLE_TRANSACTION_CATEGORIES = optionList([
   { value: "customer_title_transaction", label: "Customer Title Transaction", tone: "green" },
   { value: "auction_dealer_acquisition", label: "Auction / Dealer Acquisition", tone: "blue" },
   { value: "dealer_to_dealer_transfer", label: "Dealer-to-Dealer Transfer", tone: "purple" },
+  { value: "insurance_total_loss", label: "Insurance Total Loss", tone: "red" },
   { value: "duplicate_title_application", label: "Duplicate Title Application", tone: "yellow" },
   { value: "other_title_transaction", label: "Other Title Transaction", tone: "slate" },
 ] as const);
 
 export const TITLE_TRANSACTION_CATEGORY_VALUES = TITLE_TRANSACTION_CATEGORIES.values;
 
+export const INSURANCE_SETTLEMENT_STATUSES = optionList([
+  { value: "pending", label: "Settlement Pending", tone: "yellow" },
+  { value: "under_review", label: "Under Review", tone: "blue" },
+  { value: "approved", label: "Settlement Approved", tone: "green" },
+  { value: "paid", label: "Settlement Paid", tone: "green" },
+  { value: "denied", label: "Denied", tone: "red" },
+  { value: "not_applicable", label: "Not Applicable", tone: "slate" },
+] as const);
+
+export const INSURANCE_VEHICLE_DISPOSITIONS = optionList([
+  { value: "owner_retains", label: "Owner Retains Vehicle", tone: "blue" },
+  { value: "insurer_acquires", label: "Insurer Acquires Vehicle", tone: "purple" },
+  { value: "salvage_yard", label: "Salvage Yard", tone: "yellow" },
+  { value: "repair", label: "Repair", tone: "green" },
+  { value: "other", label: "Other", tone: "slate" },
+] as const);
+
+export const TITLE_BRAND_VALUES = optionList([
+  { value: "pending_determination", label: "Pending Determination", tone: "yellow" },
+  { value: "clean", label: "Clean", tone: "green" },
+  { value: "salvage", label: "Salvage", tone: "red" },
+  { value: "rebuilt", label: "Rebuilt", tone: "blue" },
+  { value: "nonrepairable", label: "Nonrepairable", tone: "red" },
+  { value: "junk", label: "Junk", tone: "red" },
+  { value: "other", label: "Other", tone: "slate" },
+] as const);
+
+export const TITLE_BRAND_VERIFICATION_STATUSES = optionList([
+  { value: "unverified", label: "Unverified", tone: "red" },
+  { value: "pending", label: "Pending Verification", tone: "yellow" },
+  { value: "verified", label: "Verified", tone: "green" },
+  { value: "rejected", label: "Rejected", tone: "red" },
+] as const);
+
+export const INSURANCE_DOCUMENT_TYPES = optionList([
+  { value: "insurance_total_loss_determination", label: "Insurance Total-Loss Determination", tone: "red" },
+  { value: "settlement_letter", label: "Settlement Letter", tone: "green" },
+  { value: "claim_documentation", label: "Claim Documentation", tone: "blue" },
+  { value: "original_title", label: "Original Title", tone: "green" },
+  { value: "power_of_attorney", label: "Power of Attorney", tone: "purple" },
+  { value: "title_assignment", label: "Title Assignment", tone: "blue" },
+  { value: "odometer_disclosure", label: "Odometer Disclosure", tone: "blue" },
+  { value: "bmv_application", label: "BMV Application", tone: "purple" },
+  { value: "supporting_correspondence", label: "Supporting Correspondence", tone: "slate" },
+  { value: "other", label: "Other Supporting Document", tone: "slate" },
+] as const);
+
+export const INSURANCE_VIEWS = optionList([
+  { value: "all", label: "All Insurance Transactions" },
+  { value: "open", label: "Open Claims" },
+  { value: "settlement_pending", label: "Settlement Pending" },
+  { value: "awaiting_original_title", label: "Awaiting Original Title" },
+  { value: "awaiting_documents", label: "Awaiting Documents" },
+  { value: "ready_for_bmv", label: "Ready for BMV" },
+  { value: "submitted", label: "Submitted" },
+  { value: "bmv_rejected", label: "BMV Rejected" },
+  { value: "completed", label: "Completed" },
+  { value: "exceptions", label: "Exceptions" },
+] as const);
+
 /** Internal title processing lifecycle. Public title_status remains supported. */
 export const TITLE_PROCESSING_STATUSES = optionList([
+  { value: "total_loss_reported", label: "Total Loss Reported", tone: "red" },
+  { value: "insurance_claim_opened", label: "Insurance Claim Opened", tone: "blue" },
+  { value: "settlement_pending", label: "Settlement Pending", tone: "yellow" },
+  { value: "settlement_approved", label: "Settlement Approved", tone: "green" },
+  { value: "disposition_confirmed", label: "Vehicle Disposition Confirmed", tone: "blue" },
+  { value: "title_documents_requested", label: "Title Documentation Requested", tone: "yellow" },
+  { value: "final_disposition_recorded", label: "Final Disposition Recorded", tone: "purple" },
   { value: "awaiting_original_title", label: "Awaiting Original Title", tone: "yellow" },
   { value: "title_received", label: "Title Received", tone: "green" },
   { value: "awaiting_documents", label: "Awaiting Documents", tone: "yellow" },

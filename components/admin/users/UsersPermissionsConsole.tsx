@@ -32,6 +32,8 @@ type ManagedUser = {
   last_login_at?: string | null;
   invitation_sent_at?: string | null;
   invitation_pending?: boolean;
+  invitation_expires_at?: string | null;
+  invitation_delivery_status?: string | null;
   all_locations?: boolean;
   locations?: Array<{ id: string; name: string }>;
 };
@@ -236,7 +238,7 @@ export function UsersPermissionsConsole({
   async function runAction(user: ManagedUser, action: string, extra: Record<string, unknown> = {}) {
     setBusy(true);
     setError(null);
-    const result = await api<{ user?: ManagedUser; url?: string }>(`/api/admin/users/${user.id}/actions`, {
+    const result = await api<{ user?: ManagedUser; url?: string; emailStatus?: string }>(`/api/admin/users/${user.id}/actions`, {
       method: "POST",
       body: JSON.stringify({ action, ...extra }),
     });
@@ -252,10 +254,12 @@ export function UsersPermissionsConsole({
         : action === "activate"
           ? `${user.name} activated.`
           : action === "resend_invitation"
-            ? "Invitation link regenerated."
+            ? `Invitation regenerated. Email status: ${result.data.emailStatus ?? "queued"}.`
             : action === "initiate_recovery"
-              ? "Password recovery link created."
-              : "Done.",
+              ? `Password recovery link created. Email status: ${result.data.emailStatus ?? "queued"}.`
+              : action === "revoke_invitation"
+                ? "Unused invitation and recovery links revoked."
+                : "Done.",
     );
     await refresh();
   }
@@ -444,7 +448,7 @@ export function UsersPermissionsConsole({
                   <dt className="text-slate-400">Status</dt>
                   <dd className={user.is_active ? "font-semibold text-emerald-700" : "font-semibold text-rose-700"}>
                     {user.is_active ? "Active" : "Deactivated"}
-                    {user.invitation_pending ? <span className="ml-1 font-normal text-amber-700">· Invite pending</span> : null}
+                    {user.invitation_pending ? <span className="ml-1 font-normal text-amber-700">· Invite pending{user.invitation_delivery_status ? ` · Email ${user.invitation_delivery_status}` : ""}</span> : null}
                   </dd>
                   <dt className="text-slate-400">Last login</dt>
                   <dd className="text-slate-700">{user.last_login_at ? formatDateTime(user.last_login_at) : "Never"}</dd>
@@ -503,7 +507,7 @@ export function UsersPermissionsConsole({
                       <span className={user.is_active ? "font-semibold text-emerald-700" : "font-semibold text-rose-700"}>
                         {user.is_active ? "Active" : "Deactivated"}
                       </span>
-                      {user.invitation_pending ? <p className="text-[11px] text-amber-700">Invite pending</p> : null}
+                      {user.invitation_pending ? <p className="text-[11px] text-amber-700">Invite pending{user.invitation_delivery_status ? ` · Email ${user.invitation_delivery_status}` : ""}</p> : null}
                     </td>
                     <td className="px-4 py-3 text-xs text-slate-600">{user.last_login_at ? formatDateTime(user.last_login_at) : "Never"}</td>
                     <td className="px-4 py-3 text-xs text-slate-600">{formatDateTime(user.created_at)}</td>
@@ -851,6 +855,11 @@ function UserActions({
               <button type="button" className={buttonClass} disabled={busy} onClick={() => onAction("initiate_recovery")}>
                 Reset Password
               </button>
+              {user.invitation_pending ? (
+                <button type="button" className={dangerButtonClass} disabled={busy} onClick={() => onAction("revoke_invitation")}>
+                  Revoke Invitation
+                </button>
+              ) : null}
             </>
           ) : null}
           <button type="button" className={buttonClass} onClick={onActivity}>
