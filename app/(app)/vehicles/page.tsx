@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Badge } from "@/components/Badge";
 import { BulkActionBar, BulkSelectCell, BulkSelectCheckbox, BulkSelectHeader, BulkSelectionProvider } from "@/components/BulkSelection";
-import { PlusIcon, SearchIcon } from "@/components/Icons";
+import { PlusIcon, SearchIcon, UploadIcon } from "@/components/Icons";
 import { RecordLocationFilter } from "@/components/RecordLocationFilter";
 import { requirePageUser } from "@/lib/auth";
 import { canBulkArchive, canBulkPermanentDelete } from "@/lib/bulk-action-types";
@@ -97,9 +97,12 @@ export default async function VehiclesPage({ searchParams }: { searchParams: Sea
             originating deal; vehicle and title locations are filtered separately.
           </p>
         </div>
-        <div className="grid w-full grid-cols-1 gap-2 min-[420px]:grid-cols-2 sm:flex sm:w-auto">
+        <div className="grid w-full grid-cols-1 gap-2 min-[420px]:grid-cols-3 sm:flex sm:w-auto">
           <Link href="/title-records" className="btn-secondary w-full sm:w-auto">
             Title Records
+          </Link>
+          <Link href="/vehicles/import" className="btn-secondary w-full sm:w-auto">
+            <UploadIcon className="h-4 w-4" /> Bulk VIN Import
           </Link>
           <Link href="/vehicles/new" className="btn-primary w-full sm:w-auto">
             <PlusIcon className="h-4 w-4" /> Add Vehicle
