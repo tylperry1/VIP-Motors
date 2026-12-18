@@ -5,9 +5,12 @@ import { isUuid, text } from "@/lib/validation";
 import {
   acknowledgeTitleMovement,
   createTitleException,
+  fileTitle,
   getTitleOperationsBundle,
   overrideDocumentRequirement,
+  receiveTitle,
   recordTitleMovement,
+  recordTitleReturn,
   resolveTitleException,
   updateSubmissionProof,
   updateTitleOperations,
@@ -59,6 +62,18 @@ export async function POST(request: Request, { params }: Params) {
     if (action === "movement") {
       const movement = await recordTitleMovement(id, user, body, scope);
       return Response.json({ ok: true, movement, bundle: await loadBundle() }, { status: 201 });
+    }
+    if (action === "receive_title") {
+      await receiveTitle(id, user, body, scope);
+      return Response.json({ ok: true, bundle: await loadBundle() });
+    }
+    if (action === "record_title_return") {
+      await recordTitleReturn(id, user, body, scope);
+      return Response.json({ ok: true, bundle: await loadBundle() });
+    }
+    if (action === "file_title") {
+      await fileTitle(id, user, body, scope);
+      return Response.json({ ok: true, bundle: await loadBundle() });
     }
     if (action === "acknowledge_movement") {
       const movement = await acknowledgeTitleMovement(id, text(body.movement_id), user, body, scope);

@@ -172,6 +172,9 @@ export function PaymentHistoryList({
                       {formatMoney(payment.amount)}
                     </p>
                     {voided ? <Badge tone="red">Voided</Badge> : null}
+                    {!voided && (payment.unallocated_amount ?? 0) > 0.009 ? (
+                      <Badge tone="yellow">Unallocated {formatMoney(payment.unallocated_amount)}</Badge>
+                    ) : null}
                     <span className="font-mono text-[11px] text-slate-400">{payment.payment_number}</span>
                   </div>
                   <p className="mt-1 text-xs text-slate-500">
@@ -221,6 +224,30 @@ export function PaymentHistoryList({
                   </div>
                 ) : null}
               </dl>
+
+              {payment.allocations && payment.allocations.length > 0 ? (
+                <div className="mt-3 rounded-lg border border-slate-100 bg-slate-50 px-3 py-2">
+                  <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Payment allocations</p>
+                  <ul className="mt-1.5 space-y-1.5 text-xs text-slate-700">
+                    {payment.allocations.map((allocation) => (
+                      <li key={allocation.id} className={allocation.voided_at ? "text-slate-400 line-through" : ""}>
+                        <span className="font-semibold text-slate-900">{formatMoney(allocation.amount)}</span>
+                        {" → "}
+                        {allocation.earning_id
+                          ? `${allocation.vehicle_label || "Title earning"}${allocation.vin ? ` (${allocation.vin})` : ""}`
+                          : "Payroll week allocation"}
+                        {" · "}Week {formatDate(allocation.week_start)} – {formatDate(allocation.week_end)}
+                        {allocation.voided_at ? " · voided" : ""}
+                      </li>
+                    ))}
+                  </ul>
+                  {!voided && (payment.unallocated_amount ?? 0) > 0.009 ? (
+                    <p className="mt-1.5 text-xs font-medium text-amber-800">
+                      Unallocated payment amount: {formatMoney(payment.unallocated_amount)}. It is recorded as received but not applied to an earning or work week.
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
 
               {payment.proof_attachments.length > 0 || (canManage && !voided) ? (
                 <div className="mt-3 flex flex-wrap gap-2">

@@ -14,8 +14,9 @@ import { addDays, currentWeekStart, mondayOf, weekEndFor } from "./weeks";
  * Employee earnings and pay tracking.
  * Rates are effective-dated and append-only. Weekly earnings are calculated
  * from counted time entries and unique qualifying BMV submissions using the
- * rate that applied on each work/submission date. Payments are permanent rows
- * with one allocation per payment (payment_allocations.payment_id is UNIQUE).
+ * rate that applied on each work/submission date. Payments are permanent rows.
+ * Each payment can allocate its amount to individual title earnings and/or
+ * payroll weeks. Any remainder stays visible as unallocated.
  */
 
 const TZ = BUSINESS_TIMEZONE;
@@ -84,6 +85,20 @@ export type PaymentAudit = {
   new_values: Record<string, unknown> | null;
 };
 
+export type PaymentAllocation = {
+  id: string;
+  earning_id: string | null;
+  week_start: string;
+  week_end: string;
+  amount: number;
+  voided_at: string | null;
+  vehicle_label: string | null;
+  vin: string | null;
+  submission_date: string | null;
+  title_transaction_type: string | null;
+  earning_amount: number | null;
+};
+
 export type PaymentItem = {
   id: string;
   payment_number: string;
@@ -106,6 +121,9 @@ export type PaymentItem = {
   void_reason: string | null;
   proof_attachments: PaymentProof[];
   audits: PaymentAudit[];
+  allocations: PaymentAllocation[];
+  allocated_amount: number;
+  unallocated_amount: number;
 };
 
 export type WeeklyEarningsRateUsage = {
@@ -1074,7 +1092,7 @@ type RawPayment = {
 async function hydratePayments(rows: RawPayment[]): Promise<PaymentItem[]> {
   if (rows.length === 0) return [];
   const ids = rows.map((row) => row.id);
-  const [proofRows, auditRows] = await Promise.all([
+  const [proofRows, auditRows, allocationRows] = await Promise.all([
     query<{
       id: string;
       entity_id: string;
@@ -1105,6 +1123,32 @@ async function hydratePayments(rows: RawPayment[]): Promise<PaymentItem[]> {
         ORDER BY changed_at DESC, id DESC`,
       [ids],
     ),
+    query<{
+      id: string;
+      payment_id: string;
+      earning_id: string | null;
+      week_start: string;
+      week_end: string;
+      amount: number | string;
+      voided_at: unknown;
+      vehicle_label: string | null;
+      vin: string | null;
+      submission_date: string | null;
+      title_transaction_type: string | null;
+      earning_amount: number | string | null;
+    }>(
+      `SELECT pa.id, pa.payment_id, pa.earning_id, pa.week_start::text AS week_start,
+              pa.week_end::text AS week_end, pa.amount, pa.voided_at,
+              e.title_transaction_type, e.submission_date::text AS submission_date,
+              e.amount AS earning_amount, v.vin,
+              concat_ws(' ', v.year, v.make, v.model) AS vehicle_label
+         FROM payment_allocations pa
+         LEFT JOIN employee_title_earnings e ON e.id = pa.earning_id
+         LEFT JOIN vehicles v ON v.id = e.vehicle_id
+        WHERE pa.payment_id = ANY($1::uuid[])
+        ORDER BY pa.created_at ASC, pa.id ASC`,
+      [ids],
+    ),
   ]);
   const proofsByPayment = new Map<string, PaymentProof[]>();
   for (const proof of proofRows) {
@@ -1132,28 +1176,56 @@ async function hydratePayments(rows: RawPayment[]): Promise<PaymentItem[]> {
     });
     auditsByPayment.set(audit.payment_id, list);
   }
-  return rows.map((row) => ({
-    id: row.id,
-    payment_number: row.payment_number,
-    user_id: row.user_id,
-    user_name: row.user_name,
-    amount: round2(Number(row.amount) || 0),
-    date_received: row.date_received,
-    payment_method: row.payment_method,
-    payment_method_label: EARNINGS_PAYMENT_METHODS.label(row.payment_method),
-    week_start: row.allocation_week_start,
-    week_end: row.allocation_week_end,
-    reference_number: row.reference_number ?? null,
-    notes: row.notes ?? null,
-    recorded_by_name: row.created_by_name ?? null,
-    created_at: isoString(row.created_at),
-    updated_by_name: row.updated_by_name ?? null,
-    updated_at: isoString(row.updated_at),
-    voided_at: row.voided_at || row.allocation_voided_at ? isoString(row.voided_at ?? row.allocation_voided_at) : null,
-    void_reason: row.void_reason ?? null,
-    proof_attachments: proofsByPayment.get(row.id) ?? [],
-    audits: auditsByPayment.get(row.id) ?? [],
-  }));
+  const allocationsByPayment = new Map<string, PaymentAllocation[]>();
+  for (const allocation of allocationRows) {
+    const list = allocationsByPayment.get(allocation.payment_id) ?? [];
+    list.push({
+      id: allocation.id,
+      earning_id: allocation.earning_id,
+      week_start: allocation.week_start,
+      week_end: allocation.week_end,
+      amount: round2(Number(allocation.amount) || 0),
+      voided_at: isoString(allocation.voided_at),
+      vehicle_label: allocation.vehicle_label ?? null,
+      vin: allocation.vin ?? null,
+      submission_date: allocation.submission_date ?? null,
+      title_transaction_type: allocation.title_transaction_type ?? null,
+      earning_amount: allocation.earning_amount === null ? null : round2(Number(allocation.earning_amount) || 0),
+    });
+    allocationsByPayment.set(allocation.payment_id, list);
+  }
+  return rows.map((row) => {
+    const allocations = allocationsByPayment.get(row.id) ?? [];
+    const activeAllocations = allocations.filter((allocation) => !allocation.voided_at);
+    const allocated = round2(activeAllocations.reduce((sum, allocation) => sum + allocation.amount, 0));
+    const amount = round2(Number(row.amount) || 0);
+    const firstAllocation = activeAllocations[0] ?? allocations[0];
+    return {
+      id: row.id,
+      payment_number: row.payment_number,
+      user_id: row.user_id,
+      user_name: row.user_name,
+      amount,
+      date_received: row.date_received,
+      payment_method: row.payment_method,
+      payment_method_label: EARNINGS_PAYMENT_METHODS.label(row.payment_method),
+      week_start: firstAllocation?.week_start ?? row.allocation_week_start,
+      week_end: firstAllocation?.week_end ?? row.allocation_week_end,
+      reference_number: row.reference_number ?? null,
+      notes: row.notes ?? null,
+      recorded_by_name: row.created_by_name ?? null,
+      created_at: isoString(row.created_at),
+      updated_by_name: row.updated_by_name ?? null,
+      updated_at: isoString(row.updated_at),
+      voided_at: row.voided_at || row.allocation_voided_at ? isoString(row.voided_at ?? row.allocation_voided_at) : null,
+      void_reason: row.void_reason ?? null,
+      proof_attachments: proofsByPayment.get(row.id) ?? [],
+      audits: auditsByPayment.get(row.id) ?? [],
+      allocations,
+      allocated_amount: allocated,
+      unallocated_amount: round2(amount - allocated),
+    };
+  });
 }
 
 const PAYMENT_SELECT = `
@@ -1163,7 +1235,13 @@ const PAYMENT_SELECT = `
          pa.week_start AS allocation_week_start, pa.week_end AS allocation_week_end,
          pa.voided_at AS allocation_voided_at
     FROM employee_payments p
-    JOIN payment_allocations pa ON pa.payment_id = p.id
+    LEFT JOIN LATERAL (
+      SELECT week_start, week_end, voided_at
+        FROM payment_allocations
+       WHERE payment_id = p.id
+       ORDER BY (voided_at IS NOT NULL), created_at ASC, id ASC
+       LIMIT 1
+    ) pa ON TRUE
     JOIN users u ON u.id = p.user_id
 `;
 
@@ -1190,17 +1268,23 @@ export async function listPayments(params: {
   if (params.weekStart) {
     if (!validDateString(params.weekStart)) return [];
     values.push(mondayOf(params.weekStart));
-    where.push(`pa.week_start = $${values.length}`);
+    where.push(
+      `EXISTS (SELECT 1 FROM payment_allocations pa WHERE pa.payment_id = p.id AND pa.voided_at IS NULL AND pa.week_start = $${values.length})`,
+    );
   }
   if (params.weekFrom) {
     if (!validDateString(params.weekFrom)) return [];
     values.push(mondayOf(params.weekFrom));
-    where.push(`pa.week_start >= $${values.length}`);
+    where.push(
+      `EXISTS (SELECT 1 FROM payment_allocations pa WHERE pa.payment_id = p.id AND pa.voided_at IS NULL AND pa.week_start >= $${values.length})`,
+    );
   }
   if (params.weekTo) {
     if (!validDateString(params.weekTo)) return [];
     values.push(mondayOf(params.weekTo));
-    where.push(`pa.week_start <= $${values.length}`);
+    where.push(
+      `EXISTS (SELECT 1 FROM payment_allocations pa WHERE pa.payment_id = p.id AND pa.voided_at IS NULL AND pa.week_start <= $${values.length})`,
+    );
   }
   const limit = Math.min(Math.max(params.limit ?? 500, 1), 2000);
   values.push(limit);
@@ -1297,6 +1381,7 @@ export async function recordPayment(
     throw new ApiError(400, "Please correct the highlighted fields.", errors);
   }
 
+  const rawAllocations = Array.isArray(input.allocations) ? input.allocations : [];
   const result = await withTransaction(async (client) => {
     const employee = await client.query<{ id: string; name: string; email: string }>(
       "SELECT id, name, email FROM users WHERE id = $1 LIMIT 1",
@@ -1305,6 +1390,81 @@ export async function recordPayment(
     if (!employee.rows[0]) {
       throw new ApiError(404, "Employee not found.", { user_id: "Employee not found." });
     }
+
+    type PlannedAllocation = {
+      earningId: string | null;
+      weekStart: string;
+      weekEnd: string;
+      amount: number;
+    };
+    const planned: PlannedAllocation[] = [];
+    const seenEarnings = new Set<string>();
+    const seenWeeks = new Set<string>();
+    for (const raw of rawAllocations) {
+      if (!raw || typeof raw !== "object") {
+        throw new ApiError(400, "Payment allocation is not valid.", { allocations: "Enter valid allocations." });
+      }
+      const entry = raw as Record<string, unknown>;
+      const allocationAmount = round2(Number(entry.amount));
+      if (!Number.isFinite(allocationAmount) || allocationAmount <= 0) {
+        throw new ApiError(400, "Enter a valid allocation amount.", { allocations: "Allocation amounts must be greater than zero." });
+      }
+      const earningId = optionalText(entry.earningId ?? entry.earning_id);
+      if (earningId) {
+        if (!isUuid(earningId)) throw new ApiError(400, "Select a valid earnings record.");
+        if (seenEarnings.has(earningId)) throw new ApiError(400, "An earning can only be allocated once in a payment.");
+        seenEarnings.add(earningId);
+        const earningRows = await client.query<{
+          id: string;
+          user_id: string;
+          amount: number | string;
+          adjustment_total: number | string;
+          week_start: string;
+          week_end: string;
+          status: string;
+        }>(
+          `SELECT id, user_id, amount, COALESCE(adjustment_total, 0) AS adjustment_total,
+                  week_start::text AS week_start, week_end::text AS week_end, status
+             FROM employee_title_earnings WHERE id = $1 FOR UPDATE`,
+          [earningId],
+        );
+        const earning = earningRows.rows[0];
+        if (!earning || earning.status !== "active") throw new ApiError(404, "Earnings record not found or not active.");
+        if (earning.user_id !== userId) throw new ApiError(400, "The earnings record belongs to a different employee.");
+        const allocatedRows = await client.query<{ allocated: number | string }>(
+          `SELECT COALESCE(SUM(amount), 0) AS allocated FROM payment_allocations
+            WHERE earning_id = $1 AND voided_at IS NULL`,
+          [earningId],
+        );
+        const net = round2(Number(earning.amount) + Number(earning.adjustment_total));
+        const already = round2(Number(allocatedRows.rows[0]?.allocated) || 0);
+        const remaining = round2(net - already);
+        if (allocationAmount > remaining + 0.005) {
+          throw new ApiError(400, `Allocation exceeds the unpaid amount (${remaining.toFixed(2)}) for this earning.`, {
+            allocations: "Allocation exceeds the unpaid amount for an earning.",
+          });
+        }
+        planned.push({ earningId, weekStart: earning.week_start, weekEnd: earning.week_end, amount: allocationAmount });
+      } else {
+        const rawWeek = text(entry.week_start ?? entry.weekStart ?? entry.week);
+        if (!validDateString(rawWeek)) throw new ApiError(400, "Select a valid payroll week for each allocation.");
+        const weekStart = mondayOf(rawWeek);
+        if (seenWeeks.has(weekStart)) throw new ApiError(400, "A payroll week can only be allocated once in a payment.");
+        seenWeeks.add(weekStart);
+        planned.push({ earningId: null, weekStart, weekEnd: weekEndFor(weekStart), amount: allocationAmount });
+      }
+    }
+    const totalAllocated = round2(planned.reduce((sum, item) => sum + item.amount, 0));
+    if (planned.length > 0 && totalAllocated > fields.amount + 0.005) {
+      throw new ApiError(400, "Allocated amounts cannot exceed the payment amount.", {
+        allocations: "Allocated amounts cannot exceed the payment amount.",
+      });
+    }
+    if (planned.length === 0) {
+      // Legacy behavior: one week allocation for the full payment amount.
+      planned.push({ earningId: null, weekStart: fields.weekStart, weekEnd: fields.weekEnd, amount: fields.amount });
+    }
+
     const inserted = await client.query<{ id: string; payment_number: string }>(
       `INSERT INTO employee_payments
          (user_id, amount, date_received, payment_method, week_start, week_end,
@@ -1325,13 +1485,23 @@ export async function recordPayment(
       ],
     );
     const paymentId = inserted.rows[0].id;
-    // UNIQUE(payment_id) guarantees a payment is allocated only once.
-    await client.query(
-      `INSERT INTO payment_allocations
-         (payment_id, user_id, week_start, week_end, amount, created_by, created_by_name)
-       VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-      [paymentId, userId, fields.weekStart, fields.weekEnd, fields.amount, actor.id, actor.name],
-    );
+    for (const allocation of planned) {
+      await client.query(
+        `INSERT INTO payment_allocations
+           (payment_id, user_id, earning_id, week_start, week_end, amount, created_by, created_by_name)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+        [
+          paymentId,
+          userId,
+          allocation.earningId,
+          allocation.weekStart,
+          allocation.weekEnd,
+          allocation.amount,
+          actor.id,
+          actor.name,
+        ],
+      );
+    }
     await client.query(
       `INSERT INTO payment_audits (payment_id, action, changed_by, changed_by_name, new_values)
        VALUES ($1, 'created', $2, $3, $4::jsonb)`,
@@ -1348,6 +1518,8 @@ export async function recordPayment(
           reference_number: fields.referenceNumber,
           notes: fields.notes,
           payment_number: inserted.rows[0].payment_number,
+          allocations: planned,
+          unallocated_amount: round2(fields.amount - totalAllocated),
         }),
       ],
     );
@@ -1403,17 +1575,34 @@ export async function correctPayment(
       allocation_week_start: string;
       allocation_week_end: string;
     }>(
-      `SELECT p.*, pa.week_start AS allocation_week_start, pa.week_end AS allocation_week_end
+      `SELECT p.*,
+              (SELECT week_start::text FROM payment_allocations WHERE payment_id = p.id ORDER BY created_at ASC LIMIT 1) AS allocation_week_start,
+              (SELECT week_end::text FROM payment_allocations WHERE payment_id = p.id ORDER BY created_at ASC LIMIT 1) AS allocation_week_end
          FROM employee_payments p
-         JOIN payment_allocations pa ON pa.payment_id = p.id
         WHERE p.id = $1
         LIMIT 1
-        FOR UPDATE OF p, pa`,
+        FOR UPDATE OF p`,
       [paymentId],
     );
     const existing = existingRows.rows[0];
     if (!existing) throw new ApiError(404, "Payment not found.");
     if (existing.voided_at) throw new ApiError(409, "Voided payments cannot be corrected.");
+    const allocationRows = await client.query<{
+      id: string;
+      earning_id: string | null;
+      week_start: string;
+      week_end: string;
+      amount: number | string;
+    }>(
+      `SELECT id, earning_id, week_start::text AS week_start, week_end::text AS week_end, amount
+         FROM payment_allocations
+        WHERE payment_id = $1 AND voided_at IS NULL
+        ORDER BY created_at ASC
+        FOR UPDATE`,
+      [paymentId],
+    );
+    const activeAllocations = allocationRows.rows;
+    const allocatedTotal = round2(activeAllocations.reduce((sum, row) => sum + Number(row.amount), 0));
 
     const merged: Record<string, unknown> = {
       amount: input.amount ?? input.payment_amount ?? existing.amount,
@@ -1437,6 +1626,12 @@ export async function correctPayment(
     });
     if (Object.keys(errors).length > 0) {
       throw new ApiError(400, "Please correct the highlighted fields.", errors);
+    }
+    const isLegacySingleWeekAllocation = activeAllocations.length === 1 && !activeAllocations[0].earning_id;
+    if (!isLegacySingleWeekAllocation && activeAllocations.length > 0 && fields.amount < allocatedTotal - 0.005) {
+      throw new ApiError(400, "Payment amount cannot be less than the amount already allocated to earnings or weeks.", {
+        amount: "Payment amount is below the allocated total.",
+      });
     }
 
     await client.query(
@@ -1465,17 +1660,22 @@ export async function correctPayment(
         actor.name,
       ],
     );
-    await client.query(
-      `INSERT INTO payment_allocations
-         (payment_id, user_id, week_start, week_end, amount, created_by, created_by_name)
-       VALUES ($1,$2,$3,$4,$5,$6,$7)
-       ON CONFLICT (payment_id) DO UPDATE
-          SET week_start = EXCLUDED.week_start,
-              week_end = EXCLUDED.week_end,
-              amount = EXCLUDED.amount,
-              updated_at = now()`,
-      [paymentId, existing.user_id, fields.weekStart, fields.weekEnd, fields.amount, actor.id, actor.name],
-    );
+    if (isLegacySingleWeekAllocation) {
+      // Legacy single week allocation: keep it in step with the corrected payment.
+      await client.query(
+        `UPDATE payment_allocations
+            SET week_start = $2, week_end = $3, amount = $4, updated_at = now()
+          WHERE id = $1`,
+        [activeAllocations[0].id, fields.weekStart, fields.weekEnd, fields.amount],
+      );
+    } else if (activeAllocations.length === 0) {
+      await client.query(
+        `INSERT INTO payment_allocations
+           (payment_id, user_id, week_start, week_end, amount, created_by, created_by_name)
+         VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+        [paymentId, existing.user_id, fields.weekStart, fields.weekEnd, fields.amount, actor.id, actor.name],
+      );
+    }
 
     const previous = {
       amount: round2(Number(existing.amount) || 0),
@@ -1547,12 +1747,12 @@ export async function voidPayment(
       allocation_week_end: string;
     }>(
       `SELECT p.id, p.payment_number, p.user_id, p.amount, p.date_received, p.payment_method, p.voided_at,
-              pa.week_start AS allocation_week_start, pa.week_end AS allocation_week_end
+              (SELECT week_start::text FROM payment_allocations WHERE payment_id = p.id ORDER BY created_at ASC LIMIT 1) AS allocation_week_start,
+              (SELECT week_end::text FROM payment_allocations WHERE payment_id = p.id ORDER BY created_at ASC LIMIT 1) AS allocation_week_end
          FROM employee_payments p
-         JOIN payment_allocations pa ON pa.payment_id = p.id
         WHERE p.id = $1
         LIMIT 1
-        FOR UPDATE OF p, pa`,
+        FOR UPDATE OF p`,
       [paymentId],
     );
     const existing = rows.rows[0];
@@ -1637,8 +1837,17 @@ function buildWeeklyEarnings(input: WeeklyBuildInput): WeeklyEarningsData {
     other_submissions: titles.filter((title) => title.title_transaction_type === "other_title_transaction" || !title.title_transaction_type).length,
     adjusted_titles: titles.filter((title) => round2(Number(title.adjustments) || 0) !== 0).length,
   };
-  const payments = input.payments.filter((payment) => payment.week_start === input.weekStart);
-  const activePayments = payments.filter((payment) => !payment.voided_at);
+  // Count only the active allocation rows that belong to this work week. A
+  // payment may cover several weeks or individual title earnings.
+  const weekAllocationAmount = (payment: PaymentItem): number =>
+    round2(
+      (payment.allocations ?? [])
+        .filter((allocation) => !allocation.voided_at && allocation.week_start === input.weekStart)
+        .reduce((sum, allocation) => sum + allocation.amount, 0),
+    );
+  const payments = input.payments.filter(
+    (payment) => !payment.voided_at && weekAllocationAmount(payment) > 0,
+  );
 
   type UsageAccum = {
     rate: CompensationRate | null;
@@ -1728,7 +1937,7 @@ function buildWeeklyEarnings(input: WeeklyBuildInput): WeeklyEarningsData {
   const hourlyEarnings = centsToMoney(hourlyCents);
   const titleEarnings = centsToMoney(titleCents);
   const totalExpected = round2(hourlyEarnings + titleEarnings);
-  const receivedCents = activePayments.reduce((sum, payment) => sum + toCents(payment.amount), 0);
+  const receivedCents = payments.reduce((sum, payment) => sum + toCents(weekAllocationAmount(payment)), 0);
   const paymentsReceived = centsToMoney(receivedCents);
   const remainingUnpaid = round2(totalExpected - paymentsReceived);
   const status = paymentStatusFor(totalExpected, paymentsReceived);

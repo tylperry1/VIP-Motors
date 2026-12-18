@@ -14,6 +14,7 @@ import { locationScopeClause, type LocationScope } from "./location-filter";
 import { isAdminRole, type UserRole } from "./roles";
 import { isUuid, optionalText, text, validDateString } from "./validation";
 import { createTitleTransaction } from "./titles";
+import { businessDateIso } from "./timezone";
 
 export type TitleOpsActor = {
   id: string;
@@ -812,6 +813,173 @@ export async function recordTitleMovement(
   return { ...rows[0], moved_at: iso(rows[0].moved_at) as string, acknowledged_at: iso(rows[0].acknowledged_at) };
 }
 
+type StageTransitionConfig = {
+  stage: string;
+  legacyStatus: string;
+  dateColumn: "date_received" | "date_returned" | "filed_at";
+  reason: string;
+  defaultLocation?: string;
+  recordFiling?: boolean;
+};
+
+/**
+ * One transactional title-stage action: processing stage, legacy title status,
+ * physical location and custodian, movement record and processing history are
+ * committed together. A failure rolls back every part.
+ */
+async function completeTitleStageAction(
+  vehicleId: string,
+  actor: TitleOpsActor,
+  input: Record<string, unknown>,
+  scope: LocationScope,
+  config: StageTransitionConfig,
+): Promise<TitleOperationsBundle> {
+  const current = await assertVehicleOps(vehicleId, scope);
+  const rawLocation = optionalText(input.new_location ?? input.location ?? input.physical_location) || config.defaultLocation || "";
+  if (!rawLocation) throw new ApiError(400, "Select the physical title location.", { new_location: "Location is required." });
+  const rawDate = optionalText(input.date ?? input.received_date ?? input.return_date ?? input.filing_date) || businessDateIso();
+  if (!validDateString(rawDate)) throw new ApiError(400, "Enter a valid date.", { date: "Enter a valid date." });
+  let receivedByUser: { id: string; name: string } | null = null;
+  if (input.received_by_user_id) {
+    receivedByUser = await userById(input.received_by_user_id);
+    if (!receivedByUser) throw new ApiError(400, "Select a valid receiving employee.", { received_by_user_id: "Employee not found." });
+  }
+  const rawCustodian = optionalText(input.new_custodian);
+  const newCustodian = rawCustodian || receivedByUser?.name || actor.name;
+  const notes = optionalText(input.notes)?.slice(0, 2000) ?? null;
+  const finalDisposition = optionalText(input.final_disposition)?.slice(0, 1000) ?? null;
+
+  await withTransaction(async (client) => {
+    const lockedRows = await client.query<{
+      processing_status: string;
+      title_status: string;
+      physical_location: string | null;
+      physical_custodian: string | null;
+    }>(
+      "SELECT processing_status, title_status, physical_location, physical_custodian FROM title_records WHERE id = $1 FOR UPDATE",
+      [current.title_record_id],
+    );
+    const locked = lockedRows.rows[0];
+    if (!locked) throw new ApiError(404, "Title record not found.");
+    const locationName = await resolveCustodyLocation(rawLocation, client);
+
+    const filingSet = config.recordFiling
+      ? `, filed_at = $5::date, final_disposition = COALESCE($6::text, final_disposition)`
+      : config.dateColumn === "date_received"
+        ? `, date_received = $5::date`
+        : `, date_returned = $5::date`;
+    await client.query(
+      `UPDATE title_records
+          SET processing_status = $2,
+              title_status = $3,
+              previous_physical_location = physical_location,
+              previous_physical_custodian = physical_custodian,
+              physical_location = $4,
+              physical_custodian = $7,
+              physical_custodian_user_id = $8,
+              physical_location_verified = true,
+              physical_location_updated_at = now(),
+              updated_at = now()${filingSet}
+        WHERE id = $1`,
+      [
+        current.title_record_id,
+        config.stage,
+        config.legacyStatus,
+        locationName,
+        rawDate,
+        finalDisposition,
+        newCustodian,
+        receivedByUser?.id ?? null,
+      ],
+    );
+
+    if (locked.processing_status !== config.stage) {
+      await client.query(
+        `UPDATE title_processing_history
+            SET changed_by = $4, changed_by_name = $5, note = COALESCE($6::text, note)
+          WHERE id = (
+            SELECT id FROM title_processing_history
+             WHERE vehicle_id = $1 AND from_status = $2 AND to_status = $3 AND changed_by IS NULL
+             ORDER BY changed_at DESC LIMIT 1
+          )`,
+        [vehicleId, locked.processing_status, config.stage, actor.id, actor.name, notes || config.reason],
+      );
+    }
+
+    await client.query(
+      `INSERT INTO title_movements
+         (vehicle_id, title_record_id, vin, previous_location, new_location, previous_custodian,
+          new_custodian, released_by_user_id, released_by_name, received_by_user_id, received_by_name,
+          moved_at, reason, notes, dealership_location_id, created_by, created_by_name)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::date,$13,$14,$15,$16,$17)`,
+      [
+        vehicleId,
+        current.title_record_id,
+        current.vin,
+        locked.physical_location || "Unknown / Needs Verification",
+        locationName,
+        locked.physical_custodian,
+        newCustodian,
+        actor.id,
+        actor.name,
+        receivedByUser?.id ?? null,
+        receivedByUser?.name ?? newCustodian,
+        rawDate,
+        config.reason,
+        notes,
+        current.dealership_location_id,
+        actor.id,
+        actor.name,
+      ],
+    );
+  });
+  return getTitleOperationsBundle(vehicleId, scope);
+}
+
+export async function receiveTitle(
+  vehicleId: string,
+  actor: TitleOpsActor,
+  input: Record<string, unknown>,
+  scope: LocationScope = { mode: "all" },
+): Promise<TitleOperationsBundle> {
+  return completeTitleStageAction(vehicleId, actor, input, scope, {
+    stage: "title_received",
+    legacyStatus: "in_house",
+    dateColumn: "date_received",
+    reason: "Title received",
+  });
+}
+
+export async function recordTitleReturn(
+  vehicleId: string,
+  actor: TitleOpsActor,
+  input: Record<string, unknown>,
+  scope: LocationScope = { mode: "all" },
+): Promise<TitleOperationsBundle> {
+  return completeTitleStageAction(vehicleId, actor, input, scope, {
+    stage: "returned_to_dealership",
+    legacyStatus: "in_house",
+    dateColumn: "date_returned",
+    reason: "Title returned from BMV",
+  });
+}
+
+export async function fileTitle(
+  vehicleId: string,
+  actor: TitleOpsActor,
+  input: Record<string, unknown>,
+  scope: LocationScope = { mode: "all" },
+): Promise<TitleOperationsBundle> {
+  return completeTitleStageAction(vehicleId, actor, input, scope, {
+    stage: "filed_stored",
+    legacyStatus: "in_house",
+    dateColumn: "filed_at",
+    reason: "Title filed",
+    defaultLocation: "Filing Cabinet / Storage",
+    recordFiling: true,
+  });
+}
+
 export async function acknowledgeTitleMovement(
   vehicleId: string,
   movementId: string,
@@ -1178,6 +1346,7 @@ export async function listTitleOperationsSearch(
 }
 
 const DASHBOARD_STATUS_GROUPS: Record<string, string[]> = {
+  processing: ["awaiting_original_title", "title_received", "awaiting_documents", "ready_for_processing", "in_progress"],
   awaiting_processing: ["awaiting_original_title", "title_received", "awaiting_documents", "ready_for_processing"],
   in_progress: ["in_progress"],
   ready_for_bmv: ["ready_for_bmv"],
