@@ -289,7 +289,7 @@ export function BmvStartWorkflowForm({
               initialLabel={vehicleLabel}
               initialSublabel={vin}
               onChange={chooseVehicle}
-              placeholder="Search by VIN, year, make or model…"
+              placeholder="Search vehicles…"
             />
             {fieldErrors.vehicle_id ? <p className="field-error">{fieldErrors.vehicle_id}</p> : null}
           </div>
@@ -375,7 +375,7 @@ export function BmvStartWorkflowForm({
               locations={options.bmvLocations}
               value={bmvLocationId}
               onChange={setBmvLocationId}
-              placeholder="Search BMV office by name, city, state or ZIP…"
+              placeholder="Search BMV offices…"
               emptyLabel="Not selected yet"
             />
             <p className="mt-1 text-xs text-slate-500">
@@ -393,7 +393,7 @@ export function BmvStartWorkflowForm({
               options={options.dealershipLocations.map((location) => ({ value: location.id, label: location.name }))}
               value={dealershipLocationId}
               onChange={setDealershipLocationId}
-              placeholder="Select dealership location…"
+              placeholder="Select location…"
               emptyLabel="Auto from vehicle / customer"
             />
             {fieldErrors.dealership_location_id ? <p className="field-error">{fieldErrors.dealership_location_id}</p> : null}

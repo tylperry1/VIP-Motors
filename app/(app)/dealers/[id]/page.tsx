@@ -109,7 +109,7 @@ export default async function DealerProfilePage({ params }: { params: Params }) 
             {vehicles.map((vehicle) => (
               <li key={vehicle.id} className="flex flex-wrap items-center justify-between gap-2 px-5 py-3">
                 <div className="min-w-0">
-                  <Link href={`/vehicles/${vehicle.id}`} className="font-semibold text-brand-700 hover:text-brand-600">
+                  <Link href={`/vehicles/${vehicle.id}`} className="inline-flex min-h-[44px] items-center break-words font-semibold text-brand-700 hover:text-brand-600">
                     {vehicle.vehicle_label || "Vehicle"}
                   </Link>
                   <p className="mt-0.5 font-mono text-xs text-slate-500">{vehicle.vin}</p>
@@ -142,7 +142,7 @@ export default async function DealerProfilePage({ params }: { params: Params }) 
               <li key={handoff.id} className="px-5 py-3">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <Link href={`/vehicles/${handoff.vehicle_id}`} className="text-sm font-semibold text-brand-700 hover:text-brand-600">
+                    <Link href={`/vehicles/${handoff.vehicle_id}`} className="inline-flex min-h-[44px] items-center break-words text-sm font-semibold text-brand-700 hover:text-brand-600">
                       {handoff.vehicle_label || "Vehicle"}
                     </Link>
                     <p className="mt-0.5 font-mono text-xs text-slate-500">{handoff.vin}</p>
@@ -176,7 +176,7 @@ export default async function DealerProfilePage({ params }: { params: Params }) 
           <ul className="divide-y divide-slate-100">
             {wholesale.map((item) => (
               <li key={item.id} className="px-5 py-3">
-                <Link href={`/vehicles/${item.vehicle_id}`} className="text-sm font-semibold text-brand-700 hover:text-brand-600">
+                <Link href={`/vehicles/${item.vehicle_id}`} className="inline-flex min-h-[44px] items-center break-words text-sm font-semibold text-brand-700 hover:text-brand-600">
                   {item.vehicle_label || "Vehicle"}
                 </Link>
                 <p className="mt-0.5 font-mono text-xs text-slate-500">{item.vin}</p>

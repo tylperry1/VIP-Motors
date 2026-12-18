@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { DropdownMenu, DropdownTrigger, useDropdownKeyboard } from "./Dropdown";
 import { PlusIcon } from "./Icons";
 import { LocationSelect, type LocationOption } from "./LocationSelect";
@@ -59,7 +60,7 @@ export function CustomerPicker({
     const timer = setTimeout(async () => {
       setLoading(true);
       try {
-        const response = await fetch(`/api/customers?search=${encodeURIComponent(query.trim())}`, {
+        const response = await fetch(`/api/customers?status=all&search=${encodeURIComponent(query.trim())}`, {
           cache: "no-store",
           signal: controller.signal,
         });
@@ -289,17 +290,25 @@ export function CustomerPicker({
                           <p>
                             {match.name} ({match.customer_number}) — {match.reasons.join(" and ")}
                             {match.roles.length > 0 ? ` · ${match.roles.join(" / ")}` : ""}
+                            {match.archived_at ? " · inactive" : ""}
                           </p>
-                          {match.contact_id ? (
-                            <button
-                              type="button"
-                              className="btn-secondary btn-sm mt-1"
-                              disabled={creating}
-                              onClick={() => void useExistingContact(match)}
-                            >
-                              {match.customer_id ? "Use existing customer" : "Use contact + add Customer role"}
-                            </button>
-                          ) : null}
+                          <div className="mt-1 flex flex-wrap gap-2">
+                            {match.contact_id ? (
+                              <button
+                                type="button"
+                                className="btn-secondary btn-sm"
+                                disabled={creating}
+                                onClick={() => void useExistingContact(match)}
+                              >
+                                {match.customer_id ? "Use existing customer" : "Use contact + add Customer role"}
+                              </button>
+                            ) : null}
+                            {match.customer_id ? (
+                              <Link href={`/customers/${match.customer_id}`} className="btn-tertiary btn-sm">
+                                Open customer record
+                              </Link>
+                            ) : null}
+                          </div>
                         </div>
                       ))}
                     </div>
@@ -360,7 +369,13 @@ export function CustomerPicker({
                 >
                   <span className="dropdown-option-title">{customer.name || customer.customer_number}</span>
                   <span className="dropdown-option-subtitle">
-                    {[customer.customer_number, customer.phone, customer.email, customer.dealership_location]
+                    {[
+                      customer.customer_number,
+                      customer.archived_at ? "Archived" : null,
+                      customer.phone,
+                      customer.email,
+                      customer.dealership_location,
+                    ]
                       .filter(Boolean)
                       .join(" · ")}
                   </span>

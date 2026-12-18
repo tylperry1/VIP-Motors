@@ -421,7 +421,7 @@ export function BmvWorkflowDetail({
           </Field>
           <Field label="Customer">
             {workflow.customer_id ? (
-              <Link href={`/customers/${workflow.customer_id}`} className="text-brand-700 hover:text-brand-600">
+              <Link href={`/customers/${workflow.customer_id}`} className="inline-flex min-h-[44px] items-center break-words text-brand-700 hover:text-brand-600">
                 {workflow.customer_name || "Open customer"}
               </Link>
             ) : (
@@ -563,7 +563,7 @@ export function BmvWorkflowDetail({
               value={bmvLocationId}
               onChange={setBmvLocationId}
               locations={detail.bmv_locations}
-              placeholder="Search BMV office by name, city, state or ZIP…"
+              placeholder="Search BMV offices…"
               emptyLabel="Not recorded"
               selectedLabel={
                 bmvLocationId === (workflow.bmv_location_id ?? "") ? snapshotBmvLabel : null

@@ -380,7 +380,7 @@ export function AppShell({
               role="dialog"
               aria-modal="true"
               aria-label="More navigation"
-              className="absolute inset-x-0 bottom-0 max-h-[88vh] overflow-y-auto overscroll-contain rounded-t-2xl border-t border-slate-200 bg-white px-4 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-3 shadow-2xl"
+              className="more-sheet absolute inset-x-0 bottom-0 max-h-[88vh] overflow-y-auto overscroll-contain rounded-t-2xl border-t border-slate-200 bg-white pb-[calc(1rem+env(safe-area-inset-bottom))] pt-3 shadow-2xl"
             >
               <div className="mx-auto mb-2 h-1.5 w-12 rounded-full bg-slate-300" aria-hidden="true" />
               <div className="flex items-center justify-between gap-3 pb-2">
@@ -421,14 +421,18 @@ export function AppShell({
         ) : null}
 
         <div className={`min-w-0 transition-[padding] duration-200 ${collapsed ? "lg:pl-[72px]" : "lg:pl-[248px]"}`}>
-          <header className="sticky top-0 z-20 border-b border-slate-200 bg-white px-3 pt-[env(safe-area-inset-top)] sm:px-6 lg:px-8">
-            <div className="flex flex-col gap-1.5 py-1.5 sm:min-h-16 sm:flex-row sm:items-center sm:gap-3 sm:py-0">
-              <div className="flex items-center justify-between gap-2 sm:contents">
-              <Link href="/dashboard" className="order-1 flex min-h-[44px] min-w-0 shrink-0 items-center gap-2 whitespace-nowrap lg:hidden">
+          <header className="app-header sticky top-0 z-20 border-b border-slate-200 bg-white pt-[env(safe-area-inset-top)]">
+            <div className="flex min-h-14 items-center justify-between gap-2 sm:min-h-16 lg:gap-3">
+              <Link href="/dashboard" className="flex min-h-[44px] min-w-0 items-center gap-2 whitespace-nowrap lg:hidden">
                 <span className="text-[15px] font-extrabold tracking-tight text-navy-900 min-[380px]:text-base">VIP Motors</span>
                 <span className="hidden text-[10px] font-semibold uppercase tracking-[0.18em] text-brand-600 min-[520px]:inline">Title Tracker</span>
               </Link>
-              <div className="order-4 relative shrink-0">
+              <div className="hidden min-w-0 items-center gap-3 lg:flex">
+                <span className="text-sm font-medium text-slate-500">VIP Motors</span>
+              </div>
+              <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
+                <RefreshButton />
+                <div className="relative shrink-0">
                 <button
                   type="button"
                   onClick={() => setMenuOpen((open) => !open)}
@@ -458,28 +462,24 @@ export function AppShell({
                     </div>
                   </>
                 ) : null}
-              </div>
-              </div>
-              <div className="order-1 hidden min-w-0 items-center gap-3 lg:flex">
-                <span className="text-sm font-medium text-slate-500">VIP Motors</span>
-              </div>
-              <div className="flex min-w-0 items-center gap-2 sm:contents">
-                <div className="order-2 min-w-0 flex-1 lg:hidden">
-                  <GlobalLocationSelector variant="header" />
                 </div>
-                <div className="order-3 flex shrink-0 items-center gap-2 sm:ml-auto">
-                  <RefreshButton />
-                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 pb-2 lg:hidden">
+              <MapPinIcon className="h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" />
+              <div className="min-w-0 flex-1">
+                <GlobalLocationSelector variant="header" />
               </div>
             </div>
           </header>
 
-          <main className="min-w-0 px-3 pb-[calc(6rem+env(safe-area-inset-bottom))] pt-4 sm:px-6 sm:pt-6 lg:px-8 lg:pb-[calc(2rem+env(safe-area-inset-bottom))] lg:pt-8">
+          <main className="app-main min-w-0 pb-[calc(6rem+env(safe-area-inset-bottom))] pt-4 sm:pt-6 lg:pb-[calc(2rem+env(safe-area-inset-bottom))] lg:pt-8">
             {children}
           </main>
         </div>
 
-        <nav aria-label="Mobile navigation" className="no-print fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white/95 pb-[env(safe-area-inset-bottom)] shadow-[0_-4px_18px_rgba(15,23,42,0.08)] backdrop-blur lg:hidden">
+        <nav aria-label="Mobile navigation"         className="mobile-bottom-nav no-print fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white/95 pb-[env(safe-area-inset-bottom)] shadow-[0_-4px_18px_rgba(15,23,42,0.08)] backdrop-blur lg:hidden">
           <div className="mx-auto grid max-w-2xl grid-cols-5">
             {mobilePrimary.map((item) => {
               const Icon = item.icon;

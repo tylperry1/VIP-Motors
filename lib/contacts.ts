@@ -31,6 +31,7 @@ export type Contact = {
   updated_at: string;
   roles: ContactRole[];
   customer_profile_id: string | null;
+  customer_archived_at: string | null;
   dealer_profile_id: string | null;
 };
 
@@ -68,6 +69,7 @@ const CONTACT_SELECT = `
            ARRAY[]::text[]
          ) AS roles,
          (SELECT c.id FROM public.customers c WHERE c.contact_id = ct.id LIMIT 1) AS customer_profile_id,
+         (SELECT c.archived_at FROM public.customers c WHERE c.contact_id = ct.id LIMIT 1) AS customer_archived_at,
          (SELECT d.id FROM public.dealers d WHERE d.contact_id = ct.id LIMIT 1) AS dealer_profile_id
     FROM public.contacts ct
     LEFT JOIN public.locations l ON l.id = ct.dealership_location_id
@@ -543,6 +545,7 @@ export type ContactDuplicate = {
   email: string | null;
   roles: ContactRole[];
   customer_profile_id: string | null;
+  customer_archived_at: string | null;
   dealer_profile_id: string | null;
   is_active: boolean;
   reasons: string[];
@@ -627,6 +630,7 @@ export async function checkContactDuplicates(input: {
       email: row.email,
       roles: row.roles,
       customer_profile_id: row.customer_profile_id,
+      customer_archived_at: row.customer_archived_at ?? null,
       dealer_profile_id: row.dealer_profile_id,
       is_active: row.is_active,
       reasons: reasons.length > 0 ? reasons : ["Possible match"],

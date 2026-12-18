@@ -57,7 +57,7 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 
 function Tabs({ active, onChange }: { active: TabKey; onChange: (tab: TabKey) => void }) {
   return (
-    <div role="tablist" aria-label="Title record sections" className="flex gap-1 overflow-x-auto border-b border-slate-200 pb-px">
+    <div role="tablist" aria-label="Title record sections" className="flex flex-wrap gap-1 border-b border-slate-200 pb-px">
       {TABS.map((tab) => (
         <button
           key={tab.key}
@@ -67,7 +67,7 @@ function Tabs({ active, onChange }: { active: TabKey; onChange: (tab: TabKey) =>
           aria-controls={`title-tab-${tab.key}`}
           id={`title-tab-button-${tab.key}`}
           onClick={() => onChange(tab.key)}
-          className={`shrink-0 rounded-t-lg border-b-2 px-3 py-2 text-xs font-semibold transition-colors ${
+          className={`min-h-[44px] shrink-0 rounded-t-lg border-b-2 px-3 py-2 text-xs font-semibold transition-colors lg:min-h-[36px] ${
             active === tab.key
               ? "border-brand-600 bg-brand-50/60 text-brand-800"
               : "border-transparent text-slate-500 hover:bg-slate-50 hover:text-slate-800"

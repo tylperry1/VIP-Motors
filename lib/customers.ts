@@ -307,7 +307,7 @@ export async function findDuplicateCustomers(input: {
     name: match.name,
     phone: match.phone,
     email: match.email,
-    archived_at: match.is_active ? null : "inactive",
+    archived_at: match.customer_archived_at ?? (match.is_active ? null : "inactive"),
     reasons: match.reasons,
   }));
 }
@@ -568,7 +568,7 @@ export type CustomerProfileVehicle = {
   status: string;
   customer_id: string | null;
   is_current_customer: boolean;
-  title_status: string;
+  title_status: string | null;
   title_location: string | null;
 };
 
@@ -682,9 +682,9 @@ export async function getCustomerProfile(
               (v.customer_id = $1) AS is_current_customer,
               t.title_status, t.title_location
          FROM vehicles v
-         JOIN title_records t ON t.vehicle_id = v.id
+         LEFT JOIN title_records t ON t.vehicle_id = v.id AND t.deleted_at IS NULL
         WHERE v.id IN (${associatedVehicleIds})
-          AND v.deleted_at IS NULL AND t.deleted_at IS NULL
+          AND v.deleted_at IS NULL
           AND ${vehicleScope.sql}
         ORDER BY v.created_at DESC`,
       [id, ...vehicleScope.params],

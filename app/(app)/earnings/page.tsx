@@ -45,10 +45,10 @@ function DashboardCard({
   hint?: string;
 }) {
   return (
-    <div className="card p-4">
-      <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">{label}</p>
-      <p className="mt-1 text-2xl font-extrabold tracking-tight text-slate-900">{value}</p>
-      {hint ? <p className="mt-1 text-xs text-slate-500">{hint}</p> : null}
+    <div className="card flex min-h-[120px] min-w-0 flex-col p-4">
+      <p className="break-words text-[11px] font-semibold uppercase leading-tight tracking-wide text-slate-400">{label}</p>
+      <p className="mt-1 text-2xl font-extrabold leading-tight tracking-tight text-slate-900">{value}</p>
+      {hint ? <p className="mt-1 text-xs leading-snug text-slate-500">{hint}</p> : null}
     </div>
   );
 }
@@ -257,7 +257,7 @@ export default async function EarningsPage({ searchParams }: { searchParams: Sea
         </p>
       </section>
 
-      <section className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4" aria-label="Earnings dashboard cards">
+      <section className="mt-5 grid auto-rows-fr grid-cols-1 gap-3 min-[360px]:grid-cols-2 sm:grid-cols-3 xl:grid-cols-4" aria-label="Earnings dashboard cards">
         <DashboardCard
           label="Titles Submitted This Week"
           value={String(weekPayrollRow?.titles ?? 0)}
@@ -360,7 +360,7 @@ export default async function EarningsPage({ searchParams }: { searchParams: Sea
           </div>
           <Badge tone={paymentStatusTone(dashboard.period.status)}>{dashboard.period.status_label}</Badge>
         </div>
-        <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+        <div className="mt-4 grid auto-rows-fr grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
           <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
             <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Expected Earnings</p>
             <p className="mt-1 text-lg font-extrabold text-slate-900">{formatMoney(dashboard.period.expected)}</p>

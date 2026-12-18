@@ -139,7 +139,7 @@ export default async function VehiclesPage({ searchParams }: { searchParams: Sea
             originating deal; vehicle and title locations are filtered separately.
           </p>
         </div>
-        <div className="grid w-full shrink-0 grid-cols-1 gap-2 min-[420px]:flex min-[420px]:flex-nowrap min-[420px]:justify-end sm:w-auto">
+        <div className="grid w-full shrink-0 grid-cols-1 gap-2 min-[420px]:flex min-[420px]:flex-wrap min-[420px]:justify-end sm:w-auto">
           <Link href="/title-records" className="btn-secondary w-full min-[420px]:w-auto">
             <FileIcon /> Title Records
           </Link>
@@ -344,9 +344,13 @@ export default async function VehiclesPage({ searchParams }: { searchParams: Sea
                       {TITLE_PROCESSING_STATUSES.label(vehicle.processing_status)}
                     </Badge>
                   ) : null}
-                  <Badge tone={TITLE_STATUSES.tone(vehicle.title_status)}>
-                    {TITLE_STATUSES.label(vehicle.title_status)}
-                  </Badge>
+                  {vehicle.title_status ? (
+                    <Badge tone={TITLE_STATUSES.tone(vehicle.title_status)}>
+                      {TITLE_STATUSES.label(vehicle.title_status)}
+                    </Badge>
+                  ) : (
+                    <Badge tone="slate">No title record</Badge>
+                  )}
                 </div>
               </div>
 
@@ -460,9 +464,13 @@ export default async function VehiclesPage({ searchParams }: { searchParams: Sea
                     <td className="px-4 py-3 text-slate-600">{vehicle.title_holder || "—"}</td>
                     <td className="px-4 py-3 text-slate-600">{vehicle.title_location || "—"}</td>
                     <td className="px-4 py-3">
-                      <Badge tone={TITLE_STATUSES.tone(vehicle.title_status)}>
-                        {TITLE_STATUSES.label(vehicle.title_status)}
-                      </Badge>
+                      {vehicle.title_status ? (
+                        <Badge tone={TITLE_STATUSES.tone(vehicle.title_status)}>
+                          {TITLE_STATUSES.label(vehicle.title_status)}
+                        </Badge>
+                      ) : (
+                        <Badge tone="slate">No title record</Badge>
+                      )}
                     </td>
                     <td className="px-4 py-3 text-slate-600">{formatDate(vehicle.created_at)}</td>
                   </tr>

@@ -86,7 +86,7 @@ export default async function AccountSettingsPage() {
         <p className="mt-2 text-sm text-slate-600">
           Passwords are managed by VIP Motors administrators. Ask an administrator to create a single-use reset link
           from Administration → Users, or use{" "}
-          <Link href="/forgot-password" className="font-semibold text-brand-700 hover:text-brand-600">
+          <Link href="/forgot-password" className="inline-flex min-h-[44px] items-center font-semibold text-brand-700 hover:text-brand-600">
             Forgot your password?
           </Link>
         </p>

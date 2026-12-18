@@ -196,7 +196,7 @@ export function WeeklySubmitPanel({
             role="dialog"
             aria-modal="true"
             aria-label="Final weekly report review"
-            className="w-full max-w-xl rounded-xl border border-slate-200 bg-white p-4 shadow-2xl sm:p-6"
+            className="max-h-[calc(100dvh-3rem)] w-full max-w-xl overflow-y-auto overscroll-contain rounded-xl border border-slate-200 bg-white p-4 shadow-2xl sm:p-6"
           >
             {success ? (
               <div>

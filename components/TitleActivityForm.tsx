@@ -628,7 +628,7 @@ export function TitleActivityForm({
                 value={bmvLocationId}
                 onChange={setBmvLocationId}
                 allowClear={false}
-                placeholder="Search BMV office by name, city, state or ZIP…"
+                placeholder="Search BMV offices…"
               />
               <p className="mt-1 text-xs text-slate-500">
                 The specific BMV office handling this activity. This stays separate from the dealership, vehicle and title
@@ -1021,7 +1021,7 @@ export function TitleActivityForm({
                   setCustomerId(customer?.id ?? "");
                   setCustomerLabel(customer?.name ?? "");
                 }}
-                placeholder="Search customers or add a new one…"
+                placeholder="Search customers…"
               />
               {fieldErrors.customer_id ? <p className="field-error">{fieldErrors.customer_id}</p> : null}
             </div>

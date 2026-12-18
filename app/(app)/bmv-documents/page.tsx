@@ -123,15 +123,15 @@ export default async function BmvDocumentsOverviewPage({ searchParams }: { searc
         </Link>
       </form>
 
-      <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+      <div className="mt-4 grid auto-rows-fr grid-cols-1 gap-3 min-[360px]:grid-cols-2 sm:grid-cols-3 lg:grid-cols-5">
         {cards.map((card) => (
           <Link
             key={card.label}
             href={card.href}
-            className="card flex min-h-[112px] flex-col justify-between p-4 transition-colors hover:border-brand-300 hover:bg-brand-50/30"
+            className="card flex min-h-[112px] min-w-0 flex-col justify-between p-4 transition-colors hover:border-brand-300 hover:bg-brand-50/30"
           >
-            <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{card.label}</p>
-            <p className="mt-2 text-3xl font-extrabold tracking-tight text-slate-900">{card.value}</p>
+            <p className="break-words text-[11px] font-semibold uppercase leading-tight tracking-wide text-slate-500">{card.label}</p>
+            <p className="mt-2 text-3xl font-extrabold leading-none tracking-tight text-slate-900">{card.value}</p>
             <p className="mt-1 text-[11px] leading-snug text-slate-500">{card.hint}</p>
           </Link>
         ))}

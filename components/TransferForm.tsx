@@ -269,7 +269,7 @@ export function TransferForm({
             value={customerId}
             initialLabel={customerLabel}
             onChange={selectCustomer}
-            placeholder="Search customers or add a new one without leaving this form…"
+            placeholder="Search customers…"
           />
           {fieldErrors.customer_id ? <p className="field-error">{fieldErrors.customer_id}</p> : null}
         </div>
@@ -282,11 +282,7 @@ export function TransferForm({
             initialSublabel={vehicleSublabel}
             onChange={selectVehicle}
             customerId={customerId || undefined}
-            placeholder={
-              customerId
-                ? `Search vehicles associated with ${customerLabel || "the selected customer"}…`
-                : "Search by VIN, year, make or model (select a customer to filter)…"
-            }
+            placeholder={customerId ? "Search customer vehicles…" : "Search vehicles…"}
           />
           {customerId ? (
             <p className="mt-1 text-xs text-slate-500">
@@ -315,7 +311,7 @@ export function TransferForm({
             value={dealershipLocationId}
             onChange={(event) => setDealershipLocationId(event.target.value)}
           >
-            <option value="">Use vehicle&apos;s dealership location</option>
+            <option value="">Use vehicle location</option>
             {locations.map((location) => (
               <option key={location.id} value={location.id}>
                 {location.name}
@@ -418,13 +414,13 @@ export function TransferForm({
               onChange={(event) => changeTagType(event.target.value)}
               disabled={!purchaseState}
             >
-              {!purchaseState ? <option value="">Select a purchase state first</option> : null}
+              {!purchaseState ? <option value="">Select type…</option> : null}
               {stateRules.map((rule) => (
                 <option key={rule.id} value={rule.id}>
                   {rule.tag_type_label} — {ruleValidityLabel(rule)} from {ruleStartEventLabel(rule.start_event)}
                 </option>
               ))}
-              <option value="__unknown__">Not sure / rule not configured (enter actual expiration)</option>
+              <option value="__unknown__">Not sure (enter expiration)</option>
             </select>
             {fieldErrors.tag_type || fieldErrors.tag_rule_id ? (
               <p className="field-error">{fieldErrors.tag_type ?? fieldErrors.tag_rule_id}</p>
