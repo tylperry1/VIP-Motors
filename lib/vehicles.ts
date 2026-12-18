@@ -174,6 +174,7 @@ function buildWhere(filters: VehicleFilters) {
   };
   if (filters.processingStatus) add("t.processing_status = $?", filters.processingStatus);
   const groupMap: Record<string, string[]> = {
+    processing: ["awaiting_original_title", "title_received", "awaiting_documents", "ready_for_processing", "in_progress"],
     awaiting_processing: ["awaiting_original_title", "title_received", "awaiting_documents", "ready_for_processing"],
     in_progress: ["in_progress"],
     ready_for_bmv: ["ready_for_bmv"],

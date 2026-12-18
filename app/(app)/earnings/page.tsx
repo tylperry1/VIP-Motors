@@ -531,7 +531,7 @@ export default async function EarningsPage({ searchParams }: { searchParams: Sea
         </section>
       ) : null}
 
-      <section className="card mt-5 p-4 sm:p-5" aria-label="Payment history and reconciliation">
+      <section id="payments" className="card mt-5 scroll-mt-24 p-4 sm:p-5" aria-label="Payment history and reconciliation">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div>
             <h2 className="text-base font-semibold text-slate-900">Payment History &amp; Reconciliation</h2>

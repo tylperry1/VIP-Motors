@@ -59,10 +59,12 @@ export function QuickClock({
   onChanged,
   locations = [],
   defaultLocationId = null,
+  framed = true,
 }: {
   initialActive?: QuickClockEntry | null;
   serverNowIso: string;
   variant?: "page" | "widget";
+  framed?: boolean;
   allowDetails?: boolean;
   weeklyHours?: number;
   onChanged?: () => void;
@@ -205,7 +207,7 @@ export function QuickClock({
 
   return (
     <section
-      className={`card overflow-hidden ${isWidget ? "" : "shadow-md"}`}
+      className={`overflow-hidden ${framed ? `card ${isWidget ? "" : "shadow-md"}` : ""}`}
       aria-label="Quick time clock"
       data-clock-status={isWorking ? "working" : "not-clocked-in"}
     >
@@ -214,7 +216,7 @@ export function QuickClock({
           isWorking
             ? "bg-gradient-to-br from-emerald-50 via-white to-white"
             : "bg-gradient-to-br from-slate-50 via-white to-white"
-        } ${isWidget ? (isWorking ? "p-3" : "p-4") : "p-4 sm:p-6"}`}
+        } ${framed ? (isWidget ? (isWorking ? "p-3" : "p-4") : "p-4 sm:p-6") : "px-3 py-3 sm:px-4"}`}
       >
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">

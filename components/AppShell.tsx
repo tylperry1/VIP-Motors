@@ -422,21 +422,13 @@ export function AppShell({
 
         <div className={`min-w-0 transition-[padding] duration-200 ${collapsed ? "lg:pl-[72px]" : "lg:pl-[248px]"}`}>
           <header className="sticky top-0 z-20 border-b border-slate-200 bg-white px-3 pt-[env(safe-area-inset-top)] sm:px-6 lg:px-8">
-            <div className="flex min-h-14 items-center justify-between gap-3 sm:min-h-16">
-              <Link href="/dashboard" className="flex min-h-[44px] min-w-0 shrink-0 items-center gap-2 whitespace-nowrap lg:hidden">
+            <div className="flex flex-col gap-1.5 py-1.5 sm:min-h-16 sm:flex-row sm:items-center sm:gap-3 sm:py-0">
+              <div className="flex items-center justify-between gap-2 sm:contents">
+              <Link href="/dashboard" className="order-1 flex min-h-[44px] min-w-0 shrink-0 items-center gap-2 whitespace-nowrap lg:hidden">
                 <span className="text-[15px] font-extrabold tracking-tight text-navy-900 min-[380px]:text-base">VIP Motors</span>
                 <span className="hidden text-[10px] font-semibold uppercase tracking-[0.18em] text-brand-600 min-[520px]:inline">Title Tracker</span>
               </Link>
-              <div className="hidden min-w-0 items-center gap-3 lg:flex">
-                <span className="text-sm font-medium text-slate-500">VIP Motors</span>
-              </div>
-              <div className="min-w-0 lg:hidden">
-                <GlobalLocationSelector variant="header" />
-              </div>
-              <div className="ml-auto flex shrink-0 items-center gap-2">
-                <RefreshButton />
-              </div>
-              <div className="relative shrink-0">
+              <div className="order-4 relative shrink-0">
                 <button
                   type="button"
                   onClick={() => setMenuOpen((open) => !open)}
@@ -466,6 +458,18 @@ export function AppShell({
                     </div>
                   </>
                 ) : null}
+              </div>
+              </div>
+              <div className="order-1 hidden min-w-0 items-center gap-3 lg:flex">
+                <span className="text-sm font-medium text-slate-500">VIP Motors</span>
+              </div>
+              <div className="flex min-w-0 items-center gap-2 sm:contents">
+                <div className="order-2 min-w-0 flex-1 lg:hidden">
+                  <GlobalLocationSelector variant="header" />
+                </div>
+                <div className="order-3 flex shrink-0 items-center gap-2 sm:ml-auto">
+                  <RefreshButton />
+                </div>
               </div>
             </div>
           </header>
