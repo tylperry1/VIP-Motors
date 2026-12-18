@@ -182,7 +182,7 @@ export function WeeklyReportView({
           <div>
             <h2 className="text-base font-semibold text-slate-900">Title Processing Report</h2>
             <p className="mt-1 text-xs text-slate-500">
-              Title activity dated in this week. Completed titles count unique vehicles, so multiple activities on the
+              Title activity dated in this week. BMV submissions count unique vehicles, so multiple activities on the
               same vehicle count once.
             </p>
           </div>

@@ -2,15 +2,9 @@ import { ApiError, apiHandler, readJson } from "@/lib/api";
 import { requireAdmin } from "@/lib/auth";
 import { clientIp } from "@/lib/audit";
 import { createManagedUser, listManagedUsers } from "@/lib/user-management";
+import { appOrigin } from "@/lib/app-origin";
 
 export const dynamic = "force-dynamic";
-
-function originFor(request: Request): string {
-  const url = new URL(request.url);
-  const host = request.headers.get("x-forwarded-host") ?? url.host;
-  const proto = request.headers.get("x-forwarded-proto") ?? url.protocol.replace(":", "");
-  return `${proto}://${host}`;
-}
 
 /** Users & Permissions center: employee list and role definitions. */
 export async function GET() {
@@ -33,7 +27,7 @@ export async function POST(request: Request) {
       throw new ApiError(400, "Passwords cannot be set by administrators. Use the invitation flow.");
     }
     if (!actor) throw new ApiError(401, "You must be signed in.");
-    const result = await createManagedUser(actor, body, originFor(request), clientIp(request));
+    const result = await createManagedUser(actor, body, appOrigin(request), clientIp(request));
     return Response.json(result, { status: 201 });
   });
 }

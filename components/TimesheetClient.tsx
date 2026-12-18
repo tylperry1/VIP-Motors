@@ -321,6 +321,7 @@ export function TimesheetClient({
   const exportParams = new URLSearchParams({ userId: selectedUserId, from, to });
   for (const token of locationTokens) exportParams.append("locations", token);
   const exportHref = `/api/export/timesheet?${exportParams.toString()}`;
+  const exportPdfHref = `/api/export/timesheet?format=pdf&${exportParams.toString()}`;
 
   return (
     <BulkSelectionProvider
@@ -485,9 +486,14 @@ export function TimesheetClient({
               </DropdownMenu>
             </div>
           </div>
-          <a href={exportHref} className="btn-secondary w-full sm:w-auto">
-            <DownloadIcon className="h-4 w-4" /> Export Excel
-          </a>
+          <div className="grid w-full grid-cols-2 gap-2 sm:w-auto">
+            <a href={exportHref} className="btn-secondary w-full">
+              <DownloadIcon className="h-4 w-4" /> Export Excel
+            </a>
+            <a href={exportPdfHref} className="btn-secondary w-full">
+              <DownloadIcon className="h-4 w-4" /> Export PDF
+            </a>
+          </div>
         </div>
         <p className="mt-2 text-xs text-slate-500">Global location view: {scopeLabel}</p>
       </section>

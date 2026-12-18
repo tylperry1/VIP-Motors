@@ -387,3 +387,25 @@ Full task list with IDs, dependencies and acceptance criteria is in `VIP_MOTORS_
 | Documentation updated | `PLATFORM.md`, `VIP_MOTORS_QA_SECURITY_AUDIT.md`, `VIP_MOTORS_COMPLETION_ROADMAP.md` | Reviewed against executed tests and code paths |
 
 Only `AUD-001`, `AUD-002`, `AUD-003` security fixes were implemented during this audit. No feature modules were redesigned, no business rules were invented, and no production data or deployment was touched.
+
+---
+
+## Platform Completion Addendum (2026-12-17)
+
+All previously open findings were addressed on branch `feature/platform-completion` (baseline `b6484f9`):
+
+| Finding | Resolution | Verification |
+| --- | --- | --- |
+| `AUD-004` Location authorization | Per-user `user_locations` + explicit `all_locations` permission; server-side scope on APIs, pages, exports, attachments, dashboard, reports and search; cookie filter is preference only and cannot grant access | location filter 85/85, BMV location/directory 75/75, platform completion, security suite |
+| `AUD-005` User lifecycle | Admin user management APIs/UI support create/edit name/email, role change, dealership assignments, activate/deactivate/reactivate, reset links, MFA reset, activity review, session-version revocation; escalation/last-master protections and audit records | RBAC 136/136, security 94/94, platform completion |
+| `AUD-006` Attachment authorization | Parent-record location check on upload/list/download; delete requires uploader or supervisor/admin + permission; payment proofs cannot be deleted directly; audited events | platform completion, security suite |
+| `AUD-007` Durable rate limiting | PostgreSQL `rate_limit_counters` table (migration `039`); shared limiter for login/reset/VIN/sensitive endpoints; fails closed 503 on DB error; existing DB MFA lockout preserved | security 94/94, platform completion |
+| `AUD-008` Reset link origin | Canonical origin helper prefers `APP_URL`, then Vercel deployment URL, then request origin; ignores untrusted forwarded host; reset/invite links use canonical origin | security 94/94, platform completion (spoofed `X-Forwarded-Host` ignored) |
+| `AUD-009` Timing-safe recovery-code comparison | Recovery codes compared with `crypto.timingSafeEqual` and length-safe handling | security suite |
+| `AUD-010` CSRF/origin validation | Middleware validates Origin and `Sec-Fetch-Site` for state-changing `/api/*` requests; foreign origins rejected; non-browser requests without headers remain compatible | security 94/94, platform completion |
+
+Additional hardening verified: BMV shared library create/edit/archive restricted to `bmv:manage`; expense detail route enforces record location; weekly summary and transaction history honor location scope; role escalation returns 403; per-title earnings require a saved BMV submission and duplicate resubmission is rejected; rate corrections preserve historical per-title earnings and never rewrite submitted weekly snapshots.
+
+**Final verification:** 966 QA checks passed, 0 failed across 11 suites (security 94, date-audit 20, contacts/timeclock 50, BMV documents 116, BMV location/directory 75, title deadlines 80, location filter 85, bulk actions 118, RBAC/earnings 136, platform completion 101, earnings 91); `tsc --noEmit` passed; production build passed. Full matrix and remaining external blockers are in `VIP_MOTORS_COMPLETION_REPORT.md`.
+
+**Verdict: CONDITIONALLY READY** — local QA is green; production Neon migration/backup drill, safe nonproduction Vercel Blob verification, interactive browser/mobile visual review and deploy authorization remain outstanding. No production data or deployment was touched.

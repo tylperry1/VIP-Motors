@@ -38,6 +38,7 @@ export async function PATCH(request: Request, { params }: Params) {
 
 export async function DELETE(_request: Request, { params }: Params) {
   return apiHandler(async () => {
+    await requireAccess("bmv:manage", "Only administrators can archive shared BMV library forms.");
     const user = await requireUser();
     const { id } = await params;
     await archiveBmvLibraryForm(id, true, user);

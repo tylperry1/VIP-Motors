@@ -128,6 +128,11 @@ async function login(email, password) {
   return { status: response.status, data, cookie, setCookies };
 }
 
+async function acceptInvite(url, password) {
+  const token = url ? new URL(url).searchParams.get("token") : "";
+  return request("", "POST", "/api/auth/reset-password", { token: token ?? "", password });
+}
+
 async function cleanup() {
   try {
     if (seeded.attachmentIds.length) {
@@ -160,6 +165,9 @@ async function main() {
     throw new Error("Set QA_ADMIN_EMAIL, QA_ADMIN_PASSWORD, QA_STAFF_EMAIL and QA_STAFF_PASSWORD.");
   }
 
+  // Reset durable rate-limit windows so repeated QA runs from the same host
+  // are not throttled by earlier runs' login, invite and reset attempts.
+  await pool.query("DELETE FROM rate_limit_counters").catch(() => undefined);
   const adminLogin = await login(ADMIN_EMAIL, ADMIN_PASSWORD);
   const staffLogin = await login(STAFF_EMAIL, STAFF_PASSWORD);
   const managerLogin = await login(MANAGER_EMAIL, MANAGER_PASSWORD);
@@ -243,49 +251,51 @@ async function main() {
   const tempPassword = "QaPassw0rd!234";
   const tempAdminEmail = `qa.audit.admin.${suffix}@vipmotors.test`;
   const tempUserEmail = `qa.audit.user.${suffix}@vipmotors.test`;
-  const tempAdminCreate = await request(adminCookie, "POST", "/api/users", {
-    name: "QA Audit Admin",
+  const tempAdminCreate = await request(adminCookie, "POST", "/api/admin/users", {
+    first_name: "QA", last_name: "Audit Admin",
     email: tempAdminEmail,
-    password: tempPassword,
     role: "admin",
   });
-  must("Master Admin creates temporary administrator", tempAdminCreate.status === 201 && Boolean(tempAdminCreate.data?.id), `${tempAdminCreate.status} ${tempAdminCreate.text}`);
-  seeded.userIds.push(tempAdminCreate.data.id);
+  must("Master Admin creates temporary administrator", tempAdminCreate.status === 201 && Boolean(tempAdminCreate.data?.user?.id), `${tempAdminCreate.status} ${tempAdminCreate.text}`);
+  seeded.userIds.push(tempAdminCreate.data.user.id);
+  const tempAdminInvite = await acceptInvite(tempAdminCreate.data.invitationUrl, tempPassword);
+  must("Temporary administrator sets password through invitation", tempAdminInvite.status === 200, `${tempAdminInvite.status} ${tempAdminInvite.text}`);
 
   const tempAdminLogin = await login(tempAdminEmail, tempPassword);
   must("Temporary administrator can sign in", tempAdminLogin.status === 200);
-  const tempAdminId = tempAdminCreate.data.id;
+  const tempAdminId = tempAdminCreate.data.user.id;
   const tempAdminCookie = tempAdminLogin.cookie;
 
-  const tempUserCreate = await request(tempAdminCookie, "POST", "/api/users", {
-    name: "QA Audit User",
+  const tempUserCreate = await request(tempAdminCookie, "POST", "/api/admin/users", {
+    first_name: "QA", last_name: "Audit User",
     email: tempUserEmail,
-    password: tempPassword,
-    role: "user",
+    role: "employee",
   });
-  must("Administrator creates temporary staff user", tempUserCreate.status === 201 && Boolean(tempUserCreate.data?.id), `${tempUserCreate.status} ${tempUserCreate.text}`);
-  seeded.userIds.push(tempUserCreate.data.id);
-  const tempUserId = tempUserCreate.data.id;
+  must("Administrator creates temporary staff user", tempUserCreate.status === 201 && Boolean(tempUserCreate.data?.user?.id), `${tempUserCreate.status} ${tempUserCreate.text}`);
+  seeded.userIds.push(tempUserCreate.data.user.id);
+  const tempUserId = tempUserCreate.data.user.id;
+  const tempUserInvite = await acceptInvite(tempUserCreate.data.invitationUrl, tempPassword);
+  must("Temporary staff user sets password through invitation", tempUserInvite.status === 200, `${tempUserInvite.status} ${tempUserInvite.text}`);
 
   const tempUserLogin = await login(tempUserEmail, tempPassword);
   must("Temporary staff user can sign in", tempUserLogin.status === 200);
   const tempUserCookieBefore = tempUserLogin.cookie;
 
   // Role administration boundaries.
-  const staffCreateUser = await request(staffCookie, "POST", "/api/users", {
-    name: "Forbidden", email: `forbidden.${suffix}@vipmotors.test`, password: tempPassword, role: "user",
+  const staffCreateUser = await request(staffCookie, "POST", "/api/admin/users", {
+    first_name: "Forbidden", last_name: "Staff", email: `forbidden.${suffix}@vipmotors.test`, role: "employee",
   });
   check("Staff cannot create users (403)", staffCreateUser.status === 403, `status ${staffCreateUser.status}`);
-  const managerCreateUser = await request(managerCookie, "POST", "/api/users", {
-    name: "Forbidden", email: `forbidden.mgr.${suffix}@vipmotors.test`, password: tempPassword, role: "user",
+  const managerCreateUser = await request(managerCookie, "POST", "/api/admin/users", {
+    first_name: "Forbidden", last_name: "Manager", email: `forbidden.mgr.${suffix}@vipmotors.test`, role: "employee",
   });
   check("Manager cannot create users (403)", managerCreateUser.status === 403, `status ${managerCreateUser.status}`);
-  const adminCreateAdmin = await request(tempAdminCookie, "POST", "/api/users", {
-    name: "Forbidden Admin", email: `forbidden.admin.${suffix}@vipmotors.test`, password: tempPassword, role: "admin",
+  const adminCreateAdmin = await request(tempAdminCookie, "POST", "/api/admin/users", {
+    first_name: "Forbidden", last_name: "Admin", email: `forbidden.admin.${suffix}@vipmotors.test`, role: "admin",
   });
   check("Administrator cannot create another administrator (403)", adminCreateAdmin.status === 403, `status ${adminCreateAdmin.status}`);
-  const adminCreateMaster = await request(tempAdminCookie, "POST", "/api/users", {
-    name: "Forbidden Master", email: `forbidden.master.${suffix}@vipmotors.test`, password: tempPassword, role: "master_admin", promoteToMasterAdmin: true,
+  const adminCreateMaster = await request(tempAdminCookie, "POST", "/api/admin/users", {
+    first_name: "Forbidden", last_name: "Master", email: `forbidden.master.${suffix}@vipmotors.test`, role: "master_admin",
   });
   check("Administrator cannot create a Master Admin (403)", adminCreateMaster.status === 403, `status ${adminCreateMaster.status}`);
 
@@ -381,14 +391,15 @@ async function main() {
 
   // Full two-factor enrolment and sign-in flow on a temporary account.
   const tempMfaEmail = `qa.audit.mfa.${suffix}@vipmotors.test`;
-  const tempMfaCreate = await request(adminCookie, "POST", "/api/users", {
-    name: "QA Audit MFA",
+  const tempMfaCreate = await request(adminCookie, "POST", "/api/admin/users", {
+    first_name: "QA", last_name: "Audit MFA",
     email: tempMfaEmail,
-    password: tempPassword,
-    role: "user",
+    role: "employee",
   });
-  must("Master Admin creates temporary MFA user", tempMfaCreate.status === 201 && Boolean(tempMfaCreate.data?.id));
-  seeded.userIds.push(tempMfaCreate.data.id);
+  must("Master Admin creates temporary MFA user", tempMfaCreate.status === 201 && Boolean(tempMfaCreate.data?.user?.id));
+  seeded.userIds.push(tempMfaCreate.data.user.id);
+  const tempMfaInvite = await acceptInvite(tempMfaCreate.data.invitationUrl, tempPassword);
+  must("Temporary MFA user sets password through invitation", tempMfaInvite.status === 200, `${tempMfaInvite.status} ${tempMfaInvite.text}`);
   const mfaLoginBefore = await login(tempMfaEmail, tempPassword);
   must("Temporary MFA user signs in before enrolment", mfaLoginBefore.status === 200);
   const twoFactorStart = await request(mfaLoginBefore.cookie, "POST", "/api/account/2fa/start", { password: tempPassword });
@@ -483,11 +494,14 @@ async function main() {
   check("File response has nosniff and private no-store headers", adminFile.headers.get("x-content-type-options") === "nosniff" && /no-store/i.test(adminFile.headers.get("cache-control") ?? "") && /private/i.test(adminFile.headers.get("cache-control") ?? ""), JSON.stringify(Object.fromEntries(adminFile.headers)));
   check("File response uses the PDF MIME type and safe filename", adminFile.headers.get("content-type") === "application/pdf" && (adminFile.headers.get("content-disposition") ?? "").includes("qa-audit.pdf"), `${adminFile.headers.get("content-type")} ${adminFile.headers.get("content-disposition")}`);
 
-  // Verified behavior (documented as a medium finding, not changed during this audit):
+  // AUD-006 resolution: attachment access follows the parent record's location
+  // scope, and deletion requires uploader ownership or administrative rights.
   const managerFile = await fetch(`${BASE_URL}/api/attachments/${attachmentId}/file`, { headers: { Cookie: managerCookie } });
-  check("Any authenticated user can download a vehicle attachment (documented IDOR finding)", managerFile.status === 200, `status ${managerFile.status}`);
+  check("Manager with location access can download a vehicle attachment in scope", managerFile.status === 200, `status ${managerFile.status}`);
   const managerDelete = await request(managerCookie, "DELETE", `/api/attachments/${attachmentId}`);
-  check("Any authenticated user can delete another user's vehicle attachment (documented finding)", managerDelete.status === 200, `status ${managerDelete.status}`);
+  check("Manager without documents:delete cannot delete a staff attachment (403)", managerDelete.status === 403, `status ${managerDelete.status}`);
+  const adminDelete = await request(adminCookie, "DELETE", `/api/attachments/${attachmentId}`);
+  check("Administrator can delete a staff attachment after authorization checks (200)", adminDelete.status === 200, `status ${adminDelete.status}`);
   const fileAfterDelete = await fetch(`${BASE_URL}/api/attachments/${attachmentId}/file`, { headers: { Cookie: adminCookie } });
   check("Deleted attachment is no longer downloadable (404)", fileAfterDelete.status === 404, `status ${fileAfterDelete.status}`);
 

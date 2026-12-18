@@ -219,8 +219,13 @@ async function main() {
     return row;
   }
 
-  // ---------------------------------------------------------------- 1: add offices via shared API (staff inline path)
-  const officeARes = await request(staffCookie, "POST", "/api/bmv-locations", {
+  // ---------------------------------------------------------------- 1: add offices via shared API (admin-managed directory)
+  const staffOfficeDenied = await request(staffCookie, "POST", "/api/bmv-locations", {
+    name: `Forbidden ${officeName}`,
+    state: "OH",
+  });
+  check("Staff cannot add shared BMV offices (admin-managed directory)", staffOfficeDenied.status === 403, `status ${staffOfficeDenied.status}`);
+  const officeARes = await request(adminCookie, "POST", "/api/bmv-locations", {
     name: `  ${officeName}  `,
     state: "OH",
     street_address: officeAddress,
@@ -231,7 +236,7 @@ async function main() {
     active: true,
   });
   must(
-    "1. Staff adds a new BMV office inline to the shared directory",
+    "1. Admin adds a new BMV office inline to the shared directory",
     officeARes.status === 201 && officeARes.data?.created === true && officeARes.data?.location?.id,
     JSON.stringify(officeARes.data).slice(0, 300),
   );
@@ -250,7 +255,7 @@ async function main() {
     JSON.stringify(officeA),
   );
 
-  const duplicateName = await request(staffCookie, "POST", "/api/bmv-locations", {
+  const duplicateName = await request(adminCookie, "POST", "/api/bmv-locations", {
     name: `cincinnati-bmv qa ${suffix.toLowerCase()}`,
     state: "OH",
     street_address: "77 Different Way",
@@ -263,7 +268,7 @@ async function main() {
     duplicateName.status === 200 && duplicateName.data?.created === false && duplicateName.data?.location?.id === officeA.id,
     `status ${duplicateName.status} ${JSON.stringify(duplicateName.data).slice(0, 240)}`,
   );
-  const duplicateAddress = await request(staffCookie, "POST", "/api/bmv-locations", {
+  const duplicateAddress = await request(adminCookie, "POST", "/api/bmv-locations", {
     name: `Address Twin QA ${suffix}`,
     state: "OH",
     street_address: "123 TEST AVE.",
@@ -277,7 +282,7 @@ async function main() {
     `status ${duplicateAddress.status} ${JSON.stringify(duplicateAddress.data).slice(0, 240)}`,
   );
 
-  const officeBRes = await request(staffCookie, "POST", "/api/bmv-locations", {
+  const officeBRes = await request(adminCookie, "POST", "/api/bmv-locations", {
     name: `Indianapolis Return BMV QA ${suffix}`,
     state: "IN",
     street_address: "456 Return Rd",
@@ -294,7 +299,7 @@ async function main() {
   const officeB = officeBRes.data.location;
   seeded.officeIds.push(officeB.id);
 
-  const officeCRes = await request(staffCookie, "POST", "/api/bmv-locations", {
+  const officeCRes = await request(adminCookie, "POST", "/api/bmv-locations", {
     name: officeName,
     state: "IN",
     street_address: "789 Unused Rd",
@@ -380,7 +385,8 @@ async function main() {
     "other_bmv",
   ];
   for (const type of bmvTypes) {
-    const missing = await request(adminCookie, "POST", `/api/vehicles/${vehicleA.id}/transactions`, {
+    const path = type === "bmv_submission" ? "bmv-submission" : "transactions";
+    const missing = await request(adminCookie, "POST", `/api/vehicles/${vehicleA.id}/${path}`, {
       transaction_type: type,
       transaction_date: today,
       notes: `Missing BMV check ${type}`,
@@ -405,8 +411,7 @@ async function main() {
   // ---------------------------------------------------------------- full BMV submission on vehicle A
   const receiptNumber = `RCPT-${suffix}`;
   const trackingNumber = `TRK-${suffix}`;
-  const submissionRes = await request(adminCookie, "POST", `/api/vehicles/${vehicleA.id}/transactions`, {
-    transaction_type: "bmv_submission",
+  const submissionRes = await request(adminCookie, "POST", `/api/vehicles/${vehicleA.id}/bmv-submission`, {
     transaction_date: today,
     bmv_location_id: officeA.id,
     submission_date: today,
@@ -537,8 +542,7 @@ async function main() {
   );
 
   // ---------------------------------------------------------------- BMV submission then BMV return on vehicle B
-  const returnVehicleSubmission = await request(adminCookie, "POST", `/api/vehicles/${vehicleB.id}/transactions`, {
-    transaction_type: "bmv_submission",
+  const returnVehicleSubmission = await request(adminCookie, "POST", `/api/vehicles/${vehicleB.id}/bmv-submission`, {
     transaction_date: today,
     bmv_location_id: officeA.id,
     submission_date: today,

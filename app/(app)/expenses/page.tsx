@@ -75,6 +75,7 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Sea
   if (filters.paymentMethod) exportParams.set("payment_method", filters.paymentMethod);
   for (const token of location.pageTokens) exportParams.append("locations", token);
   const exportHref = `/api/export/expenses?${exportParams.toString()}`;
+  const exportPdfHref = `/api/export/expenses?format=pdf&${exportParams.toString()}`;
 
   function queryHref(overrides: Record<string, string>) {
     const query = new URLSearchParams();
@@ -123,12 +124,15 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Sea
             {location.label}.
           </p>
         </div>
-        <div className="grid grid-cols-1 gap-2 min-[420px]:grid-cols-2">
+        <div className="grid grid-cols-1 gap-2 min-[420px]:grid-cols-3">
           <Link href="/expenses/new" className="btn-primary min-h-[52px] w-full text-base">
             <PlusIcon className="h-5 w-5" /> Add Expense
           </Link>
           <a href={exportHref} className="btn-secondary w-full">
             <DownloadIcon className="h-4 w-4" /> Export Excel
+          </a>
+          <a href={exportPdfHref} className="btn-secondary w-full">
+            <DownloadIcon className="h-4 w-4" /> Export PDF
           </a>
         </div>
       </div>

@@ -2,17 +2,11 @@ import { ApiError, apiHandler, readJson } from "@/lib/api";
 import { requireAdmin } from "@/lib/auth";
 import { clientIp } from "@/lib/audit";
 import { createRecoveryLink, resendInvitation } from "@/lib/user-management";
+import { appOrigin } from "@/lib/app-origin";
 
 export const dynamic = "force-dynamic";
 
 type Params = { params: Promise<{ id: string }> };
-
-function originFor(request: Request): string {
-  const url = new URL(request.url);
-  const host = request.headers.get("x-forwarded-host") ?? url.host;
-  const proto = request.headers.get("x-forwarded-proto") ?? url.protocol.replace(":", "");
-  return `${proto}://${host}`;
-}
 
 /**
  * Actions:
@@ -47,12 +41,12 @@ export async function POST(request: Request, { params }: Params) {
     }
     if (action === "resend_invitation") {
       if (actor.id === id) throw new ApiError(400, "You cannot resend your own invitation.");
-      const invitation = await resendInvitation(actor, id, originFor(request), clientIp(request));
+      const invitation = await resendInvitation(actor, id, appOrigin(request), clientIp(request));
       return Response.json(invitation);
     }
     if (action === "initiate_recovery") {
       if (actor.id === id) throw new ApiError(400, "Use Account Security to change your own password.");
-      const invitation = await createRecoveryLink(actor, id, originFor(request), clientIp(request));
+      const invitation = await createRecoveryLink(actor, id, appOrigin(request), clientIp(request));
       return Response.json(invitation);
     }
     throw new ApiError(400, "Choose a valid action.");

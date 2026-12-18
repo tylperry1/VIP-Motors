@@ -141,7 +141,7 @@ export default async function WeeklyReportSnapshotPage({
             ? ` Timesheet, title activity and expense details are narrowed to ${location.label}; stored snapshots without location metadata remain available under All Locations. Earnings and payments are employee-level full-week figures and are not split by location.`
             : ""}
           {revision && bmvLocationId
-            ? ` Title activities are narrowed to ${bmvOffice?.name ?? "the selected BMV office"}; hours, expenses, earnings and completed title counts are unchanged.`
+            ? ` Title activities are narrowed to ${bmvOffice?.name ?? "the selected BMV office"}; hours, expenses, earnings and BMV submission counts are unchanged.`
             : ""}
         </p>
       </section>
@@ -150,7 +150,7 @@ export default async function WeeklyReportSnapshotPage({
         <section className="mt-4 rounded-lg border border-amber-300 bg-amber-50 px-3 py-3 text-sm text-amber-950 no-print" aria-label="Submitted report review flags">
           <p className="font-bold">This submitted snapshot is flagged for review</p>
           <p className="mt-0.5 text-xs text-amber-900">
-            A compensation rate or title completion affecting this week was corrected after submission. The snapshot
+            A compensation rate or BMV submission affecting this week was corrected after submission. The snapshot
             below is preserved unchanged. Open the week and correct/resubmit the report to resolve the flag.
           </p>
           <ul className="mt-2 space-y-1.5 text-xs">

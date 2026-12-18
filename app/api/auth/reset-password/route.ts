@@ -13,7 +13,7 @@ export const runtime = "nodejs";
 
 export async function POST(request: Request) {
   return apiHandler(async () => {
-    checkRateLimit(clientKey(request, "reset-password"), 10, 15 * 60 * 1000);
+    await checkRateLimit(clientKey(request, "reset-password"), 10, 15 * 60 * 1000);
 
     const body = await readJson(request);
     const token = typeof body.token === "string" ? body.token : "";

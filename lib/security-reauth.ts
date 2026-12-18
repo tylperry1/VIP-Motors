@@ -1,3 +1,4 @@
+import { timingSafeEqual } from "node:crypto";
 import { ApiError } from "./api";
 import { query } from "./db";
 import { verifyPassword } from "./password";
@@ -51,7 +52,11 @@ export async function requireActorReauth(
       "SELECT id, code_hash FROM user_recovery_codes WHERE user_id = $1 AND used_at IS NULL",
       [actorId],
     );
-    const match = codes.find((entry) => entry.code_hash === hash);
+    const submitted = Buffer.from(hash, "hex");
+    const match = codes.find((entry) => {
+      const stored = Buffer.from(entry.code_hash, "hex");
+      return stored.length === submitted.length && timingSafeEqual(stored, submitted);
+    });
     if (!match) throw new ApiError(403, "That recovery code is not valid.");
     await query("UPDATE user_recovery_codes SET used_at = now() WHERE id = $1", [match.id]);
     return;

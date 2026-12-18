@@ -28,7 +28,7 @@ export async function POST(request: Request) {
     }
 
     const key = clientKey(request, `login:${email}`);
-    checkRateLimit(key, 10, 15 * 60 * 1000);
+    await checkRateLimit(key, 10, 15 * 60 * 1000);
 
     const rows = await query<UserRow>(
       "SELECT id, email, password_hash, is_active, role, two_factor_enabled_at FROM users WHERE lower(email) = $1 LIMIT 1",
@@ -58,11 +58,11 @@ export async function POST(request: Request) {
 
     // The password was correct, so clear the attempt counter; the second factor
     // has its own limiter and database-backed lockout.
-    resetRateLimit(key);
+    await resetRateLimit(key);
 
     // Second factor: hand back a single-use challenge instead of a session.
     if (user.two_factor_enabled_at) {
-      resetRateLimit(key);
+      await resetRateLimit(key);
       const challenge = await query<{ id: string }>(
         `INSERT INTO auth_challenges (user_id, purpose, expires_at)
          VALUES ($1, 'login_mfa', now() + interval '10 minutes')

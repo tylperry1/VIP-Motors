@@ -174,7 +174,7 @@ export default async function EarningsHistoryPage({ searchParams }: { searchPara
             <div>
               <h2 className="text-base font-semibold text-slate-900">Associated Weekly Earnings Periods</h2>
               <p className="mt-0.5 text-xs text-slate-500">
-                Monday–Sunday work weeks with hours, completed titles, earnings or payments for {selected.name}. Each
+                Monday–Sunday work weeks with hours, BMV submissions, earnings or payments for {selected.name}. Each
                 week shows the exact rates used for the work performed in that week.
               </p>
             </div>
@@ -196,7 +196,7 @@ export default async function EarningsHistoryPage({ searchParams }: { searchPara
                           {formatLongDate(period.week_start)} – {formatLongDate(period.week_end)}
                         </Link>
                         <p className="text-xs text-slate-500">
-                          {formatHours(period.total_hours)} hours · {period.completed_titles} completed {period.completed_titles === 1 ? "title" : "titles"}
+                          {formatHours(period.total_hours)} hours · {period.completed_titles} BMV {period.completed_titles === 1 ? "submission" : "submissions"}
                         </p>
                       </div>
                       <Badge tone={paymentStatusTone(period.payment_status)}>{period.payment_status_label}</Badge>
@@ -238,13 +238,13 @@ export default async function EarningsHistoryPage({ searchParams }: { searchPara
                                   </span>{" "}
                                   (effective {formatDate(usage.effective_start_date)} –{" "}
                                   {usage.effective_end_date ? formatDate(usage.effective_end_date) : "present"}) ·{" "}
-                                  {formatHours(usage.hours)} hrs · {usage.completed_titles}{" "}
-                                  {usage.completed_titles === 1 ? "title" : "titles"}
+                                  {formatHours(usage.hours)} hrs · {usage.completed_titles} BMV{" "}
+                                  {usage.completed_titles === 1 ? "submission" : "submissions"}
                                 </>
                               ) : (
                                 <span className="font-semibold text-amber-800">
-                                  No compensation rate configured ({formatHours(usage.hours)} hrs · {usage.completed_titles}{" "}
-                                  {usage.completed_titles === 1 ? "title" : "titles"})
+                                  No compensation rate configured ({formatHours(usage.hours)} hrs · {usage.completed_titles} BMV{" "}
+                                  {usage.completed_titles === 1 ? "submission" : "submissions"})
                                 </span>
                               )}
                             </li>

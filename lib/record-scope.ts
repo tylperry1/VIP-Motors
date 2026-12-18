@@ -16,9 +16,9 @@ export type ScopedRecordType =
 const SQL: Record<ScopedRecordType, { from: string; column: string; extra?: string }> = {
   customer: { from: "customers c", column: "c.dealership_location_id" },
   vehicle: { from: "vehicles c", column: "c.dealership_location_id", extra: "c.deleted_at IS NULL" },
-  transfer: { from: "customer_transfers c", column: "COALESCE(c.dealership_location_id, v.dealership_location_id)", extra: "c.deleted_at IS NULL" },
+  transfer: { from: "customer_transfers c LEFT JOIN vehicles v ON v.id = c.vehicle_id", column: "COALESCE(c.dealership_location_id, v.dealership_location_id)", extra: "c.deleted_at IS NULL" },
   expense: { from: "expenses c LEFT JOIN vehicles v ON v.id = c.vehicle_id", column: "COALESCE(c.dealership_location_id, v.dealership_location_id)", extra: "c.deleted_at IS NULL" },
-  bmv_workflow: { from: "bmv_workflows c", column: "c.dealership_location_id", extra: "c.archived_at IS NULL" },
+  bmv_workflow: { from: "bmv_workflows c", column: "c.dealership_location_id" },
   time_entry: { from: "time_entries c", column: "c.location_id", extra: "c.deleted_at IS NULL" },
   title_transaction: { from: "title_transactions c LEFT JOIN vehicles v ON v.id = c.vehicle_id", column: "COALESCE(c.dealership_location_id, v.dealership_location_id)", extra: "c.deleted_at IS NULL" },
 };

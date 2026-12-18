@@ -5,7 +5,7 @@ import { hashPassword, validatePasswordStrength } from "@/lib/password";
 
 export async function POST(request: Request) {
   return apiHandler(async () => {
-    checkRateLimit(clientKey(request, "setup"), 5, 60 * 60 * 1000);
+    await checkRateLimit(clientKey(request, "setup"), 5, 60 * 60 * 1000);
 
     const body = await readJson(request);
     const name = typeof body.name === "string" ? body.name.trim() : "";

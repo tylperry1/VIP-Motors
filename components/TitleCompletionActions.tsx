@@ -5,11 +5,11 @@ import { useRouter } from "next/navigation";
 import { XIcon } from "./Icons";
 
 export function TitleCompletionActions({
-  completionId,
+  submissionId,
   action,
   label,
 }: {
-  completionId: string;
+  submissionId: string;
   action: "exclude" | "restore";
   label: string;
 }) {
@@ -25,22 +25,22 @@ export function TitleCompletionActions({
     setError(null);
     setSubmitting(true);
     try {
-      const response = await fetch(`/api/earnings/title-completions/${completionId}`, {
+      const response = await fetch("/api/earnings/submissions", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action, reason }),
+        body: JSON.stringify({ action: action === "exclude" ? "reverse" : "restore", submissionId, reason }),
       });
       const payload = (await response.json().catch(() => ({}))) as {
         error?: string;
         fields?: Record<string, string>;
       };
       if (!response.ok) {
-        throw new Error((payload.fields && Object.values(payload.fields)[0]) || payload.error || "Could not update the title completion.");
+        throw new Error((payload.fields && Object.values(payload.fields)[0]) || payload.error || "Could not update the BMV submission.");
       }
       router.refresh();
       setOpen(false);
     } catch (submitError) {
-      setError(submitError instanceof Error ? submitError.message : "Could not update the title completion.");
+      setError(submitError instanceof Error ? submitError.message : "Could not update the BMV submission.");
     } finally {
       setSubmitting(false);
     }
@@ -63,7 +63,7 @@ export function TitleCompletionActions({
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 p-0 sm:items-center sm:p-4">
           <button
             type="button"
-            aria-label="Close title completion correction form"
+            aria-label="Close BMV submission correction form"
             className="absolute inset-0 cursor-default"
             onClick={() => {
               if (!submitting) setOpen(false);
@@ -78,12 +78,12 @@ export function TitleCompletionActions({
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h2 id="title-correction-title" className="text-lg font-bold text-slate-900">
-                  {action === "exclude" ? "Exclude Title Completion" : "Restore Title Completion"}
+                  {action === "exclude" ? "Exclude BMV Submission" : "Restore BMV Submission"}
                 </h2>
                 <p className="mt-0.5 text-xs text-slate-500">
                   {action === "exclude"
-                    ? "The completion stays on record for audit and is removed from title earnings. Submitted weeks are flagged for review."
-                    : "The completion is counted toward title earnings again. Submitted weeks are flagged for review."}
+                    ? "The submission stays on record for audit and is removed from per-title earnings. Submitted weeks are flagged for review."
+                    : "The submission is counted toward per-title earnings again. Submitted weeks are flagged for review."}
                 </p>
               </div>
               <button type="button" className="icon-button shrink-0" aria-label="Close" onClick={() => setOpen(false)} disabled={submitting}>
@@ -105,8 +105,8 @@ export function TitleCompletionActions({
                   maxLength={2000}
                   placeholder={
                     action === "exclude"
-                      ? "For example: title was marked complete by mistake"
-                      : "For example: completion was excluded by mistake"
+                      ? "For example: submission was recorded by mistake"
+                      : "For example: submission was excluded by mistake"
                   }
                 />
               </div>
@@ -120,7 +120,7 @@ export function TitleCompletionActions({
                   Cancel
                 </button>
                 <button type="submit" className={action === "exclude" ? "btn-danger w-full min-[420px]:w-auto" : "btn-primary w-full min-[420px]:w-auto"} disabled={submitting}>
-                  {submitting ? "Saving…" : action === "exclude" ? "Exclude Completion" : "Restore Completion"}
+                  {submitting ? "Saving…" : action === "exclude" ? "Exclude Submission" : "Restore Submission"}
                 </button>
               </div>
             </form>

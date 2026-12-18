@@ -5,6 +5,8 @@ import { EXPENSE_CATEGORIES, PAYMENT_METHODS } from "@/lib/constants";
 import { getExpenseTotals, listExpensesForExport } from "@/lib/expenses";
 import { resolveLocationFilter } from "@/lib/location-filter";
 import { requireAccess } from "@/lib/access";
+import { formatDate, formatMoney } from "@/lib/format";
+import { buildTablePdf, reportFilename } from "@/lib/report-export";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -30,6 +32,48 @@ export async function GET(request: Request) {
       customerId: url.searchParams.get("customerId") ?? "",
     };
     const [rows, totals] = await Promise.all([listExpensesForExport(filters), getExpenseTotals(scope)]);
+    const format = (url.searchParams.get("format") ?? "xlsx").toLowerCase();
+    const filteredTotal = rows.reduce((sum, row) => sum + Number(row.amount), 0);
+
+    if (format === "pdf") {
+      const buffer = buildTablePdf({
+        headerTitle: "EXPENSE REPORT",
+        footerLabel: "expense report",
+        title: "Expense Report",
+        subtitle: `Filtered expenses (${rows.length}) · Generated ${formatDate(new Date().toISOString().slice(0, 10))}`,
+        columns: [
+          { label: "Date", width: 58 },
+          { label: "Description", width: 118 },
+          { label: "Category", width: 62 },
+          { label: "Amount", width: 56, align: "right" },
+          { label: "Payment", width: 64 },
+          { label: "VIN", width: 78 },
+          { label: "Receipts", width: 40, align: "right" },
+          { label: "Notes", width: 60 },
+        ],
+        rows: rows.map((row) => [
+          formatDate(row.expense_date),
+          row.description,
+          EXPENSE_CATEGORIES.label(row.category),
+          formatMoney(Number(row.amount)),
+          row.payment_method ? PAYMENT_METHODS.label(row.payment_method) : "",
+          row.vehicle_vin ?? row.vin_text ?? "",
+          String(row.receipt_count),
+          row.notes ?? "",
+        ]),
+        summary: [
+          `Filtered total (${rows.length} expenses): ${formatMoney(filteredTotal)}`,
+          `This month: ${formatMoney(totals.monthTotal)} · Year to date: ${formatMoney(totals.ytdTotal)}`,
+        ],
+      });
+      return new Response(new Uint8Array(buffer), {
+        headers: {
+          "Content-Type": "application/pdf",
+          "Content-Disposition": `attachment; filename="${reportFilename("expenses", "pdf")}"`,
+          "Cache-Control": "private, no-store, max-age=0",
+        },
+      });
+    }
 
     const workbook = new ExcelJS.Workbook();
     workbook.creator = "VIP Motors Title Tracker";

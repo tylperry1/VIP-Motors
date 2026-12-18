@@ -118,7 +118,7 @@ export function PayRateForm({
         </div>
         <div>
           <label htmlFor="rate-pay-per-title" className="label">
-            Pay Per Title ($ per completed title)
+            Pay Per Title ($ per BMV submission)
           </label>
           <div className="relative">
             <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm font-semibold text-slate-500">$</span>

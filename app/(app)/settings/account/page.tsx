@@ -41,7 +41,7 @@ export default async function AccountSettingsPage() {
       <section className="card mt-5 p-5">
         <h2 className="text-base font-semibold text-slate-900">Earnings &amp; Pay</h2>
         <p className="mt-2 text-sm text-slate-600">
-          Review your expected earnings, completed titles, recorded payments and remaining unpaid balance. Your
+          Review your expected earnings, BMV submissions, recorded payments and remaining unpaid balance. Your
           compensation rates are configured by an administrator and keep their effective dates for historical weeks.
         </p>
         {currentRate ? (

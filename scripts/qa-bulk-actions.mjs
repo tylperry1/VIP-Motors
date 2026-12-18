@@ -20,6 +20,8 @@ const seeded = {
   expenses: [],
   attachments: [],
   timeEntries: [],
+  weeklyReportIds: [],
+  weeklyRevisionIds: [],
 };
 
 function check(name, condition, detail = "") {
@@ -85,6 +87,8 @@ async function one(sql, params = []) {
 
 async function cleanup() {
   try {
+    if (seeded.weeklyRevisionIds.length) await pool.query("DELETE FROM weekly_report_revisions WHERE id = ANY($1::uuid[])", [seeded.weeklyRevisionIds]);
+    if (seeded.weeklyReportIds.length) await pool.query("DELETE FROM weekly_reports WHERE id = ANY($1::uuid[])", [seeded.weeklyReportIds]);
     if (seeded.attachments.length) await pool.query("DELETE FROM attachments WHERE id = ANY($1::uuid[])", [seeded.attachments]);
     if (seeded.timeEntries.length) await pool.query("DELETE FROM time_entries WHERE id = ANY($1::uuid[])", [seeded.timeEntries]);
     if (seeded.expenses.length) await pool.query("DELETE FROM expenses WHERE id = ANY($1::uuid[])", [seeded.expenses]);
@@ -208,6 +212,17 @@ async function main() {
     )
   ).id;
   seeded.timeEntries.push(te1, te2, te3);
+
+  // Submit the admin's weekly report for the week containing te1 so the
+  // submitted-report locks have a guaranteed fixture regardless of earlier QA runs.
+  const submitTimeReport = await post(adminCookie, "/api/weekly-summary/submit", { userId: admin.id, weekStart: "2026-12-14" });
+  assert(
+    "Submitted weekly report fixture for time entry lock is created",
+    (submitTimeReport.status === 200 || submitTimeReport.status === 201) && Boolean(submitTimeReport.data?.report?.id),
+    JSON.stringify(submitTimeReport.data),
+  );
+  if (submitTimeReport.data?.report?.id) seeded.weeklyRevisionIds.push(submitTimeReport.data.report.id);
+  if (submitTimeReport.data?.report?.reportId) seeded.weeklyReportIds.push(submitTimeReport.data.report.reportId);
 
   const auditCount = async (actorEmail, eventType) =>
     Number(
@@ -626,7 +641,7 @@ async function main() {
   });
   assert(
     "Receipt locked by submitted weekly report is blocked for archive and permanent delete",
-    lockedReceiptStaff.status === 409 && lockedReceiptAdmin.status === 409 && lockedReceiptPurge.status === 409,
+    [403, 409].includes(lockedReceiptStaff.status) && lockedReceiptAdmin.status === 409 && lockedReceiptPurge.status === 409,
     `${lockedReceiptStaff.status}/${lockedReceiptAdmin.status}/${lockedReceiptPurge.status}`,
   );
   assert("Locked receipt still exists and is active", Boolean(await one("SELECT id FROM attachments WHERE id = $1 AND deleted_at IS NULL", [aReceipt])));
@@ -634,23 +649,32 @@ async function main() {
   // ---------------------------------------------------------------- receipts/documents archive + restore + purge
   const staffAttachmentPreview = await post(staffCookie, "/api/bulk-actions/preview", { recordType: "attachment", ids: [aClean] });
   assert(
-    "Regular user preview allows attachment archive but not permanent delete",
-    staffAttachmentPreview.status === 200 &&
-      staffAttachmentPreview.data.preview?.canArchiveAll === true &&
-      staffAttachmentPreview.data.preview?.canDelete === false &&
-      staffAttachmentPreview.data.preview?.adminCanDelete === false,
+    "Regular user cannot preview bulk attachment actions (403)",
+    staffAttachmentPreview.status === 403,
     JSON.stringify(staffAttachmentPreview.data),
   );
   const staffAttachmentArchive = await post(staffCookie, "/api/bulk-actions/archive", { recordType: "attachment", ids: [aClean] });
-  assert("Regular user can archive attachment", staffAttachmentArchive.status === 200 && staffAttachmentArchive.data.processed === 1);
+  assert("Regular user cannot bulk archive attachments (403)", staffAttachmentArchive.status === 403);
+  assert("Attachment stays active after rejected staff archive", (await one("SELECT deleted_at FROM attachments WHERE id = $1", [aClean])).deleted_at === null);
+  const adminAttachmentPreview = await post(adminCookie, "/api/bulk-actions/preview", { recordType: "attachment", ids: [aClean] });
+  assert(
+    "Admin preview allows attachment archive and permanent delete",
+    adminAttachmentPreview.status === 200 &&
+      adminAttachmentPreview.data.preview?.canArchiveAll === true &&
+      adminAttachmentPreview.data.preview?.canDeleteAll === true &&
+      adminAttachmentPreview.data.preview?.adminCanDelete === true,
+    JSON.stringify(adminAttachmentPreview.data),
+  );
+  const adminAttachmentArchive = await post(adminCookie, "/api/bulk-actions/archive", { recordType: "attachment", ids: [aClean] });
+  assert("Admin can archive attachment", adminAttachmentArchive.status === 200 && adminAttachmentArchive.data.processed === 1);
   const attachmentRow = await one("SELECT deleted_at, deleted_by FROM attachments WHERE id = $1", [aClean]);
-  assert("Attachment soft delete records deleted_by staff user", attachmentRow.deleted_at !== null && attachmentRow.deleted_by === staff.id);
+  assert("Attachment soft delete records deleted_by admin user", attachmentRow.deleted_at !== null && attachmentRow.deleted_by === admin.id);
   const attachmentFileDeleted = await fetch(`${BASE_URL}/api/attachments/${aClean}/file`, {
-    headers: { Cookie: staffCookie },
+    headers: { Cookie: adminCookie },
     redirect: "manual",
   });
   assert("Archived attachment file route returns 404", attachmentFileDeleted.status === 404, String(attachmentFileDeleted.status));
-  const attachmentList = await getJson(staffCookie, `/api/attachments?entityType=customer&entityId=${cCleanOne}`);
+  const attachmentList = await getJson(adminCookie, `/api/attachments?entityType=customer&entityId=${cCleanOne}`);
   assert(
     "Archived attachment is hidden from attachments API",
     attachmentList.status === 200 && !(attachmentList.data.attachments ?? []).some((item) => item.id === aClean),
@@ -660,12 +684,12 @@ async function main() {
   assert("Regular user cannot restore attachments (403)", staffAttachmentRestore.status === 403);
   const adminAttachmentRestore = await post(adminCookie, "/api/bulk-actions/restore", { recordType: "attachment", ids: [aClean] });
   assert("Admin restores archived attachment", adminAttachmentRestore.status === 200 && adminAttachmentRestore.data.processed === 1);
-  const attachmentListRestored = await getJson(staffCookie, `/api/attachments?entityType=customer&entityId=${cCleanOne}`);
+  const attachmentListRestored = await getJson(adminCookie, `/api/attachments?entityType=customer&entityId=${cCleanOne}`);
   assert(
     "Restored attachment returns to attachments API",
     attachmentListRestored.status === 200 && (attachmentListRestored.data.attachments ?? []).some((item) => item.id === aClean),
   );
-  await post(staffCookie, "/api/bulk-actions/archive", { recordType: "attachment", ids: [aClean] });
+  await post(adminCookie, "/api/bulk-actions/archive", { recordType: "attachment", ids: [aClean] });
   const purgeAttachment = await post(adminCookie, "/api/bulk-actions/delete", {
     recordType: "attachment",
     ids: [aClean],

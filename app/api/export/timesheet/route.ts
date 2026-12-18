@@ -6,6 +6,8 @@ import { canSupervise } from "@/lib/roles";
 import { getTimesheetSummary, listEntries } from "@/lib/timesheet";
 import { isUuid } from "@/lib/validation";
 import { requireAccess } from "@/lib/access";
+import { formatDate } from "@/lib/format";
+import { buildTablePdf, reportFilename } from "@/lib/report-export";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -42,6 +44,43 @@ export async function GET(request: Request) {
       listEntries({ userId, from, to, locationScope: scope }),
       getTimesheetSummary({ userId, from, to, locationScope: scope }),
     ]);
+    const format = (url.searchParams.get("format") ?? "xlsx").toLowerCase();
+    if (format === "pdf") {
+      const buffer = buildTablePdf({
+        headerTitle: "TIME REPORT",
+        footerLabel: "time report",
+        title: "Employee Time Report",
+        subtitle: `${entries[0]?.user_name ?? "Employee"} · ${from || "Start"} to ${to || "Today"}`,
+        columns: [
+          { label: "Date", width: 64 },
+          { label: "Employee", width: 86 },
+          { label: "Clock In", width: 96 },
+          { label: "Break (min)", width: 52, align: "right" },
+          { label: "Hours", width: 44, align: "right" },
+          { label: "Location", width: 90 },
+          { label: "Notes", width: 104 },
+        ],
+        rows: entries.map((entry) => [
+          formatDate(entry.work_date),
+          entry.user_name ?? "",
+          formatStamp(entry.clock_in),
+          String(entry.break_minutes),
+          entry.total_hours === null ? "" : Number(entry.total_hours).toFixed(2),
+          entry.location_name ?? "Unassigned",
+          entry.notes ?? "",
+        ]),
+        summary: [
+          `Selected range: ${Number(summary.range.toFixed(2))} hours · Today: ${Number(summary.today.toFixed(2))} · This week: ${Number(summary.week.toFixed(2))} · This month: ${Number(summary.month.toFixed(2))}`,
+        ],
+      });
+      return new Response(new Uint8Array(buffer), {
+        headers: {
+          "Content-Type": "application/pdf",
+          "Content-Disposition": `attachment; filename="${reportFilename("timesheet", "pdf")}"`,
+          "Cache-Control": "private, no-store, max-age=0",
+        },
+      });
+    }
 
     const workbook = new ExcelJS.Workbook();
     workbook.creator = "VIP Motors Title Tracker";

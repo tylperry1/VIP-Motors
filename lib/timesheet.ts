@@ -14,6 +14,7 @@ export type TimeEntry = {
   clock_in: string;
   clock_out: string | null;
   break_minutes: number;
+  break_started_at?: string | null;
   total_hours: number | null;
   notes: string | null;
   original_clock_in: string;
@@ -293,23 +294,83 @@ export async function clockOut(
   }
   const notes = optionalText(input.notes);
   return withTransaction(async (client) => {
-    const active = await client.query<{ id: string }>(
-      "SELECT id FROM time_entries WHERE user_id = $1 AND clock_out IS NULL AND deleted_at IS NULL FOR UPDATE",
+    const active = await client.query<{ id: string; break_minutes: number; break_started_at: string | null }>(
+      "SELECT id, break_minutes, break_started_at FROM time_entries WHERE user_id = $1 AND clock_out IS NULL AND deleted_at IS NULL FOR UPDATE",
       [userId],
     );
     if (!active.rows[0]) {
       throw new ApiError(409, "You are not clocked in.");
+    }
+    const ongoingBreakMinutes = active.rows[0].break_started_at
+      ? Math.max(0, Math.round((Date.now() - new Date(active.rows[0].break_started_at).getTime()) / 60_000))
+      : 0;
+    const totalBreakMinutes = Math.max(0, Math.round(Number(active.rows[0].break_minutes ?? 0) + breakMinutes + ongoingBreakMinutes));
+    if (totalBreakMinutes > 1440) {
+      throw new ApiError(400, "Break minutes must be between 0 and 1440.", {
+        break_minutes: "Total break time cannot exceed 1440 minutes.",
+      });
     }
     const updated = await client.query<RawTimeEntry>(
       `UPDATE time_entries
           SET clock_out = now(),
               original_clock_out = COALESCE(original_clock_out, now()),
               break_minutes = $2::int,
+              break_started_at = NULL,
               total_hours = ROUND(GREATEST(0, EXTRACT(EPOCH FROM (now() - clock_in)) / 3600.0 - $2::numeric / 60.0)::numeric, 2),
               notes = COALESCE($3, notes)
         WHERE id = $1
         RETURNING *, (clock_in AT TIME ZONE '${TIMEZONE}')::date::text AS work_date`,
-      [active.rows[0].id, Math.round(breakMinutes), notes],
+      [active.rows[0].id, totalBreakMinutes, notes],
+    );
+    return completeEntry(updated.rows[0], client);
+  });
+}
+
+/** Starts an unpaid break on the employee's active shift. */
+export async function startBreak(userId: string): Promise<TimeEntry> {
+  return withTransaction(async (client) => {
+    const active = await client.query<{ id: string; break_started_at: string | null }>(
+      "SELECT id, break_started_at FROM time_entries WHERE user_id = $1 AND clock_out IS NULL AND deleted_at IS NULL FOR UPDATE",
+      [userId],
+    );
+    if (!active.rows[0]) {
+      throw new ApiError(409, "Clock in before starting a break.");
+    }
+    if (active.rows[0].break_started_at) {
+      throw new ApiError(409, "A break is already in progress. End the current break first.");
+    }
+    const updated = await client.query<RawTimeEntry>(
+      `UPDATE time_entries
+          SET break_started_at = now()
+        WHERE id = $1
+        RETURNING *, (clock_in AT TIME ZONE '${TIMEZONE}')::date::text AS work_date`,
+      [active.rows[0].id],
+    );
+    return completeEntry(updated.rows[0], client);
+  });
+}
+
+/** Ends the active break and adds its minutes to the shift's break total. */
+export async function endBreak(userId: string): Promise<TimeEntry> {
+  return withTransaction(async (client) => {
+    const active = await client.query<{ id: string; break_started_at: string | null }>(
+      "SELECT id, break_started_at FROM time_entries WHERE user_id = $1 AND clock_out IS NULL AND deleted_at IS NULL FOR UPDATE",
+      [userId],
+    );
+    if (!active.rows[0]) {
+      throw new ApiError(409, "You are not clocked in.");
+    }
+    if (!active.rows[0].break_started_at) {
+      throw new ApiError(409, "You are not on a break.");
+    }
+    const minutes = Math.max(0, Math.round((Date.now() - new Date(active.rows[0].break_started_at).getTime()) / 60_000));
+    const updated = await client.query<RawTimeEntry>(
+      `UPDATE time_entries
+          SET break_minutes = break_minutes + $2::int,
+              break_started_at = NULL
+        WHERE id = $1
+        RETURNING *, (clock_in AT TIME ZONE '${TIMEZONE}')::date::text AS work_date`,
+      [active.rows[0].id, minutes],
     );
     return completeEntry(updated.rows[0], client);
   });

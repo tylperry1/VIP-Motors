@@ -360,7 +360,7 @@ export async function createManagedUser(
   if (employeeNotes && employeeNotes.length > 4000) errors.employee_notes = "Notes must be 4000 characters or fewer.";
   if (hireDate && !/^\d{4}-\d{2}-\d{2}$/.test(hireDate)) errors.hire_date = "Enter a valid hire date (YYYY-MM-DD).";
   if (role === "master_admin" && !isMasterAdminRole(actor.role)) {
-    errors.role = "Only a Master Administrator can create another Master Administrator.";
+    throw new ApiError(403, "Only a Master Administrator can create another Master Administrator.");
   }
   const roleRows = await query<{ id: string; key: string; is_system: boolean }>(
     "SELECT id, key, is_system FROM roles WHERE key = $1 LIMIT 1",
@@ -368,7 +368,7 @@ export async function createManagedUser(
   );
   if (!roleRows[0]) errors.role = "Select a valid role.";
   if (!isMasterAdminRole(actor.role) && ["master_admin", "admin"].includes(role)) {
-    errors.role = "You cannot assign that role.";
+    throw new ApiError(403, "You cannot assign that role.");
   }
 
   const rawLocationIds = Array.isArray(input.location_ids)
