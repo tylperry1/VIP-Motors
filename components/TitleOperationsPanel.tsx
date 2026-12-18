@@ -85,11 +85,17 @@ export function TitleOperationsPanel({
   initialBundle,
   earnings,
   canEdit,
+  overviewExtra,
+  documentsExtra,
+  activityExtra,
 }: {
   vehicleId: string;
   initialBundle: TitleOperationsBundle;
   earnings: EarningsRow[];
   canEdit: boolean;
+  overviewExtra?: React.ReactNode;
+  documentsExtra?: React.ReactNode;
+  activityExtra?: React.ReactNode;
 }) {
   const router = useRouter();
   const [bundle, setBundle] = useState(initialBundle);
@@ -149,17 +155,23 @@ export function TitleOperationsPanel({
   }
 
   function openTitleActivity() {
-    const section = document.getElementById("title-management");
-    section?.scrollIntoView({ block: "start" });
-    const button = document.querySelector<HTMLButtonElement>("[data-title-activity-button]");
-    button?.focus();
+    changeTab("overview");
+    window.setTimeout(() => {
+      const section = document.getElementById("title-management");
+      section?.scrollIntoView({ block: "start" });
+      const button = document.querySelector<HTMLButtonElement>("[data-title-activity-button]");
+      button?.focus();
+    }, 80);
   }
 
   function openTitleEdit() {
-    const section = document.getElementById("title-management");
-    section?.scrollIntoView({ block: "start" });
-    const button = document.querySelector<HTMLButtonElement>("[data-title-edit-button]");
-    button?.focus();
+    changeTab("overview");
+    window.setTimeout(() => {
+      const section = document.getElementById("title-management");
+      section?.scrollIntoView({ block: "start" });
+      const button = document.querySelector<HTMLButtonElement>("[data-title-edit-button]");
+      button?.focus();
+    }, 80);
   }
 
   async function refreshBundle() {
@@ -576,8 +588,13 @@ export function TitleOperationsPanel({
         </div>
       ) : null}
 
-      {tab === "overview" ? (
-        <div id="title-tab-overview" role="tabpanel" aria-labelledby="title-tab-button-overview" className="mt-4 space-y-4">
+      <div
+        id="title-tab-overview"
+        role="tabpanel"
+        aria-labelledby="title-tab-button-overview"
+        className="mt-4 space-y-4"
+        hidden={tab !== "overview"}
+      >
           <dl className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2 lg:grid-cols-4">
             <Field label="Vehicle"><span className="font-semibold">{v.vehicle_label}</span></Field>
             <Field label="VIN"><span className="font-mono text-xs">{v.vin}</span></Field>
@@ -731,11 +748,16 @@ export function TitleOperationsPanel({
               </form>
             ) : null}
           </div>
-        </div>
-      ) : null}
+          {overviewExtra ? <div className="border-t border-slate-200 pt-4">{overviewExtra}</div> : null}
+      </div>
 
-      {tab === "documents" ? (
-        <div id="title-tab-documents" role="tabpanel" aria-labelledby="title-tab-button-documents" className="mt-4 space-y-4">
+      <div
+        id="title-tab-documents"
+        role="tabpanel"
+        aria-labelledby="title-tab-button-documents"
+        className="mt-4 space-y-4"
+        hidden={tab !== "documents"}
+      >
           <div className={`rounded-lg border px-3 py-2 text-xs ${bundle.checklist.complete ? "border-emerald-200 bg-emerald-50 text-emerald-800" : "border-amber-200 bg-amber-50 text-amber-900"}`}>
             {bundle.checklist.required_count === 0
               ? `No configured document requirements for ${bundle.checklist.state_code || "this state"}${bundle.checklist.transaction_type ? ` / ${TITLE_TRANSACTION_CATEGORIES.label(bundle.checklist.transaction_type)}` : ""}.`
@@ -825,11 +847,16 @@ export function TitleOperationsPanel({
               </ul>
             )}
           </div>
-        </div>
-      ) : null}
+          {documentsExtra ? <div className="border-t border-slate-200 pt-4">{documentsExtra}</div> : null}
+      </div>
 
-      {tab === "activity" ? (
-        <div id="title-tab-movement" role="tabpanel" aria-labelledby="title-tab-button-activity" className="mt-4 space-y-4">
+      <div
+        id="title-tab-movement"
+        role="tabpanel"
+        aria-labelledby="title-tab-button-activity"
+        className="mt-4 space-y-4"
+        hidden={tab !== "activity"}
+      >
           <dl className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-3">
             <Field label="Current physical location">{v.physical_location || "Unknown / Needs Verification"}</Field>
             <Field label="Current custodian">{v.physical_custodian || "—"}</Field>
@@ -944,11 +971,15 @@ export function TitleOperationsPanel({
               </ol>
             )}
           </div>
-        </div>
-      ) : null}
+      </div>
 
-      {tab === "activity" ? (
-        <div id="title-tab-bmv" role="tabpanel" aria-labelledby="title-tab-button-activity" className="mt-4 space-y-4">
+      <div
+        id="title-tab-bmv"
+        role="tabpanel"
+        aria-labelledby="title-tab-button-activity"
+        className="mt-4 space-y-4"
+        hidden={tab !== "activity"}
+      >
           <div>
             <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-500">BMV submissions and proof</h4>
             {bundle.submissions.length === 0 ? (
@@ -1051,11 +1082,16 @@ export function TitleOperationsPanel({
               </ol>
             )}
           </div>
-        </div>
-      ) : null}
+          {activityExtra ? <div className="border-t border-slate-200 pt-4">{activityExtra}</div> : null}
+      </div>
 
-      {tab === "earnings" ? (
-        <div id="title-tab-earnings" role="tabpanel" aria-labelledby="title-tab-button-earnings" className="mt-4 space-y-3">
+      <div
+        id="title-tab-earnings"
+        role="tabpanel"
+        aria-labelledby="title-tab-button-earnings"
+        className="mt-4 space-y-3"
+        hidden={tab !== "earnings"}
+      >
           {earnings.length === 0 ? (
             <p className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-500">No compensation records are visible for this vehicle for your account.</p>
           ) : (
@@ -1093,8 +1129,7 @@ export function TitleOperationsPanel({
               );
             })
           )}
-        </div>
-      ) : null}
+      </div>
     </div>
   );
 }

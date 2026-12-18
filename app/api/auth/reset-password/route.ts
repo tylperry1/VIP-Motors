@@ -1,12 +1,17 @@
 import { createHash } from "node:crypto";
 import { ApiError, apiHandler, checkRateLimit, clientKey, readJson } from "@/lib/api";
 import { clientIp, recordAuditEvent } from "@/lib/audit";
-import { query } from "@/lib/db";
+import { query, withTransaction } from "@/lib/db";
 import { hashPassword, validatePasswordStrength } from "@/lib/password";
+import { appOrigin } from "@/lib/app-origin";
+import { emailDateTime, employeeEmailData, sendTemplateEmail } from "@/lib/email/service";
 
 type TokenRow = {
   id: string;
   user_id: string;
+  name: string;
+  email: string;
+  must_accept_invite: boolean;
 };
 
 export const runtime = "nodejs";
@@ -28,7 +33,7 @@ export async function POST(request: Request) {
 
     const tokenHash = createHash("sha256").update(token).digest("hex");
     const rows = await query<TokenRow>(
-      `SELECT t.id, t.user_id
+      `SELECT t.id, t.user_id, u.name, u.email, u.must_accept_invite
        FROM password_reset_tokens t
        JOIN users u ON u.id = t.user_id
        WHERE t.token_hash = $1
@@ -43,22 +48,56 @@ export async function POST(request: Request) {
 
     const passwordHash = await hashPassword(password);
 
-    await query(
-      "UPDATE users SET password_hash = $2, session_version = session_version + 1, must_accept_invite = false WHERE id = $1",
-      [record.user_id, passwordHash],
-    );
-    await query("UPDATE password_reset_tokens SET used_at = now() WHERE id = $1", [record.id]);
-    await query(
-      "UPDATE password_reset_tokens SET used_at = now() WHERE user_id = $1 AND used_at IS NULL",
-      [record.user_id],
-    );
+    await withTransaction(async (client) => {
+      const locked = await client.query<{ id: string; expires_at: string; used_at: string | null }>(
+        "SELECT id, expires_at, used_at FROM password_reset_tokens WHERE id = $1 FOR UPDATE",
+        [record.id],
+      );
+      const current = locked.rows[0];
+      if (!current || current.used_at || new Date(current.expires_at).getTime() <= Date.now()) {
+        throw new ApiError(400, "This reset link is invalid or has expired.");
+      }
+      const consumed = await client.query<{ id: string }>(
+        "UPDATE password_reset_tokens SET used_at = now() WHERE id = $1 AND used_at IS NULL RETURNING id",
+        [record.id],
+      );
+      if (!consumed.rows[0]) throw new ApiError(400, "This reset link is invalid or has expired.");
+      await client.query(
+        `UPDATE users
+            SET password_hash = $2, session_version = session_version + 1, must_accept_invite = false,
+                invitation_accepted_at = COALESCE(invitation_accepted_at, now()),
+                activated_at = COALESCE(activated_at, now())
+          WHERE id = $1`,
+        [record.user_id, passwordHash],
+      );
+      await client.query(
+        "UPDATE password_reset_tokens SET used_at = now() WHERE user_id = $1 AND used_at IS NULL",
+        [record.user_id],
+      );
+    });
     await recordAuditEvent({
       event_type: "auth.password_reset",
       actorId: record.user_id,
       targetUserId: record.user_id,
       ip: clientIp(request),
-      details: { sessionsRevoked: true },
+      details: { sessionsRevoked: true, invitationAccepted: Boolean(record.must_accept_invite) },
     });
+
+    const origin = appOrigin(request);
+    const changedAt = emailDateTime(new Date().toISOString());
+    const wasInvitation = Boolean(record.must_accept_invite);
+    await sendTemplateEmail({
+      key: wasInvitation ? "account_activated" : "password_changed",
+      to: { email: record.email, name: record.name },
+      origin,
+      actorId: record.user_id,
+      data: employeeEmailData({
+        recipientName: record.name,
+        actionUrl: `${origin}/login`,
+        details: wasInvitation ? [{ label: "Activation date", value: changedAt }] : undefined,
+        values: wasInvitation ? { activated_at: changedAt } : { changed_at: changedAt },
+      }),
+    }).catch(() => null);
 
     return Response.json({ ok: true });
   });

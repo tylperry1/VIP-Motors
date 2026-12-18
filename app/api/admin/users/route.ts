@@ -1,4 +1,4 @@
-import { ApiError, apiHandler, readJson } from "@/lib/api";
+import { ApiError, apiHandler, checkRateLimit, clientKey, readJson } from "@/lib/api";
 import { requireAdmin } from "@/lib/auth";
 import { clientIp } from "@/lib/audit";
 import { createManagedUser, listManagedUsers } from "@/lib/user-management";
@@ -27,6 +27,7 @@ export async function POST(request: Request) {
       throw new ApiError(400, "Passwords cannot be set by administrators. Use the invitation flow.");
     }
     if (!actor) throw new ApiError(401, "You must be signed in.");
+    await checkRateLimit(clientKey(request, `users:create:${actor.id}`), 30, 15 * 60 * 1000);
     const result = await createManagedUser(actor, body, appOrigin(request), clientIp(request));
     return Response.json(result, { status: 201 });
   });

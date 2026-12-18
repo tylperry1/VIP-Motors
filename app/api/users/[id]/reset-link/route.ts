@@ -1,9 +1,7 @@
-import { createHash, randomBytes } from "node:crypto";
-import { ApiError, apiHandler } from "@/lib/api";
+import { ApiError, apiHandler, checkRateLimit, clientKey } from "@/lib/api";
 import { requireAdmin } from "@/lib/auth";
 import { clientIp, recordAuditEvent } from "@/lib/audit";
-import { query } from "@/lib/db";
-import { canManageRole, type UserRole } from "@/lib/roles";
+import { createRecoveryLink } from "@/lib/user-management";
 import { isUuid } from "@/lib/validation";
 import { appOrigin } from "@/lib/app-origin";
 
@@ -11,46 +9,22 @@ type Params = { params: Promise<{ id: string }> };
 
 export const runtime = "nodejs";
 
+/** Generates a single-use recovery link. Earlier unused links are revoked. */
 export async function POST(request: Request, { params }: Params) {
   return apiHandler(async () => {
     const admin = await requireAdmin();
     const { id } = await params;
     if (!isUuid(id)) throw new ApiError(404, "User not found.");
-
-    const rows = await query<{ id: string; email: string; role: UserRole; is_active: boolean }>(
-      "SELECT id, email, role, is_active FROM users WHERE id = $1 LIMIT 1",
-      [id],
-    );
-    const user = rows[0];
-    if (!user) throw new ApiError(404, "User not found.");
-    if (!user.is_active) throw new ApiError(400, "This user is deactivated.");
-
-    // Administrators cannot reset accounts they are not allowed to manage
-    // (other administrators and Master Admins). They may reset their own link.
-    if (user.id !== admin.id && !canManageRole(admin.role, user.role)) {
-      throw new ApiError(403, "You cannot generate a password reset link for this account.");
-    }
-
-    const token = randomBytes(32).toString("hex");
-    const tokenHash = createHash("sha256").update(token).digest("hex");
-    const expiresAt = new Date(Date.now() + 60 * 60 * 1000);
-
-    await query(
-      `INSERT INTO password_reset_tokens (user_id, token_hash, expires_at, created_by)
-       VALUES ($1, $2, $3, $4)`,
-      [user.id, tokenHash, expiresAt.toISOString(), admin.id],
-    );
-
+    await checkRateLimit(clientKey(request, `users:reset-link:${admin.id}:${id}`), 10, 15 * 60 * 1000);
+    const link = await createRecoveryLink(admin, id, appOrigin(request), clientIp(request));
     await recordAuditEvent({
       event_type: "user.password_reset_link_created",
       actorId: admin.id,
       actorEmail: admin.email,
-      targetUserId: user.id,
-      targetEmail: user.email,
+      targetUserId: id,
       ip: clientIp(request),
-      details: { expiresAt: expiresAt.toISOString() },
+      details: { expiresAt: link.expiresAt },
     });
-
-    return Response.json({ url: `${appOrigin(request)}/reset-password?token=${token}`, expiresAt: expiresAt.toISOString() });
+    return Response.json({ url: link.url, expiresAt: link.expiresAt });
   });
 }

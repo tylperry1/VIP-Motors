@@ -31,7 +31,7 @@ export function UsersManager({
   const [role, setRole] = useState<UserRole>("user");
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [resetLink, setResetLink] = useState<{ userId: string; url: string } | null>(null);
+  const [resetLink, setResetLink] = useState<{ userId: string; userName: string; userEmail: string; url: string; expiresAt: string; notice?: string } | null>(null);
   const [copied, setCopied] = useState(false);
   const [generatingFor, setGeneratingFor] = useState<string | null>(null);
 
@@ -68,12 +68,19 @@ export function UsersManager({
     setError(null);
     try {
       const response = await fetch(`/api/users/${user.id}/reset-link`, { method: "POST" });
-      const payload = (await response.json().catch(() => ({}))) as { url?: string; error?: string };
+      const payload = (await response.json().catch(() => ({}))) as { url?: string; expiresAt?: string; error?: string };
       if (!response.ok || !payload.url) {
         setError(payload.error ?? "Unable to generate a reset link.");
         return;
       }
-      setResetLink({ userId: user.id, url: payload.url });
+      setResetLink({
+        userId: user.id,
+        userName: user.name,
+        userEmail: user.email,
+        url: payload.url,
+        expiresAt: payload.expiresAt ?? new Date(Date.now() + 3600 * 1000).toISOString(),
+        notice: resetLink ? "A new password reset link was generated. The previous link has been invalidated." : undefined,
+      });
       setCopied(false);
     } catch {
       setError("Network error. Please try again.");
@@ -105,24 +112,47 @@ export function UsersManager({
       ) : null}
 
       {resetLink ? (
-        <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-4">
+        <div className="mb-4 rounded-xl border border-brand-200 bg-white p-4 shadow-sm" data-secure-link-panel="recovery">
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
-              <p className="text-sm font-semibold text-amber-900">Password reset link generated</p>
-              <p className="mt-1 text-xs text-amber-800">
-                Share this link with the user. It expires in 60 minutes and can be used once.
+              <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-brand-700">PASSWORD RESET LINK</p>
+              <dl className="mt-1.5 grid grid-cols-1 gap-x-6 gap-y-0.5 text-xs sm:grid-cols-2">
+                <div className="flex gap-1.5"><dt className="text-slate-500">Employee:</dt><dd className="truncate font-semibold text-slate-900">{resetLink.userName}</dd></div>
+                <div className="flex gap-1.5"><dt className="text-slate-500">Email:</dt><dd className="truncate text-slate-700">{resetLink.userEmail}</dd></div>
+                <div className="flex gap-1.5"><dt className="text-slate-500">Status:</dt><dd className="font-semibold text-emerald-700">Active</dd></div>
+                <div className="flex gap-1.5"><dt className="text-slate-500">Expires:</dt><dd className="font-medium text-slate-800">{formatDateTime(resetLink.expiresAt)}</dd></div>
+              </dl>
+              <p className="mt-1.5 text-[11px] text-slate-500">
+                For security the link is hidden. It is single-use and validated on the server.
               </p>
-              <code className="mt-2 block break-all rounded bg-white px-2 py-1.5 text-xs text-slate-700">
-                {resetLink.url}
-              </code>
             </div>
             <button type="button" className="icon-button shrink-0" onClick={() => setResetLink(null)} aria-label="Dismiss">
               <XIcon className="h-4 w-4" />
             </button>
           </div>
-          <button type="button" className="btn-secondary btn-sm mt-3" onClick={copyLink}>
-            {copied ? "Copied" : "Copy link"}
-          </button>
+          {resetLink.notice ? (
+            <p className="mt-2.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800" role="status">{resetLink.notice}</p>
+          ) : null}
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <button type="button" className="btn-primary btn-sm" onClick={copyLink}>
+              Copy Reset Link
+            </button>
+            <button type="button" className="btn-secondary btn-sm" onClick={() => window.open(resetLink.url, "_blank", "noopener,noreferrer")}>
+              Open Link
+            </button>
+            <button
+              type="button"
+              className="btn-secondary btn-sm"
+              disabled={generatingFor === resetLink.userId}
+              onClick={() => {
+                const target = users.find((item) => item.id === resetLink.userId);
+                if (target) void generateResetLink(target);
+              }}
+            >
+              {generatingFor === resetLink.userId ? "Generating…" : "Generate New Link"}
+            </button>
+            {copied ? <span className="text-xs font-semibold text-emerald-700" role="status">Copied to clipboard.</span> : null}
+          </div>
         </div>
       ) : null}
 

@@ -4,6 +4,8 @@ import { createTitleTransaction, getTitleRecord } from "@/lib/titles";
 import { query } from "@/lib/db";
 import { isUuid } from "@/lib/validation";
 import { assertLocationAllowed, requireVehicleInScope } from "@/lib/record-scope";
+import { appOrigin } from "@/lib/app-origin";
+import { emailDateTime, employeeEmailData, sendTemplateEmail } from "@/lib/email/service";
 
 export const dynamic = "force-dynamic";
 
@@ -125,6 +127,57 @@ export async function POST(request: Request, { params }: Params) {
         LIMIT 1`,
       [transaction ? (transaction as { id: string }).id : "", editingSubmissionId],
     );
+    const savedSubmission = submission[0] as Record<string, unknown> | undefined;
+    if (!replay && savedSubmission) {
+      try {
+        const contextRows = await query<{
+          year: number | string; make: string; model: string; vin: string;
+          recipient_name: string | null; recipient_email: string | null;
+        }>(
+          `SELECT v.year, v.make, v.model, v.vin,
+                  u.name AS recipient_name, u.email AS recipient_email
+             FROM vehicles v
+             LEFT JOIN title_records tr ON tr.vehicle_id = v.id AND tr.deleted_at IS NULL
+             LEFT JOIN users u ON u.id = COALESCE(tr.assigned_employee_id, $2::uuid)
+            WHERE v.id = $1 LIMIT 1`,
+          [id, user.id],
+        );
+        const ctx = contextRows[0];
+        if (ctx?.recipient_email) {
+          const origin = appOrigin(request);
+          const vehicleLabel = `${ctx.year} ${ctx.make} ${ctx.model}`;
+          const submissionType = String(body.transaction_description || body.title_transaction_type || "BMV submission").slice(0, 200);
+          const submittedAt = String(savedSubmission.submission_date ?? emailDateTime(new Date().toISOString()));
+          const recordedBy = String(savedSubmission.submitted_by_name ?? user.name ?? "VIP Motors");
+          const nextAction = "Monitor the BMV response and follow up if no update is received.";
+          await sendTemplateEmail({
+            key: "bmv_submission_recorded",
+            to: { email: ctx.recipient_email, name: ctx.recipient_name },
+            origin,
+            actorId: user.id,
+            data: employeeEmailData({
+              recipientName: ctx.recipient_name,
+              actionUrl: `${origin}/vehicles/${id}`,
+              details: [
+                { label: "Vehicle", value: vehicleLabel },
+                { label: "VIN", value: ctx.vin },
+                { label: "Submission type", value: submissionType },
+                { label: "Submitted on", value: submittedAt },
+                { label: "Recorded by", value: recordedBy },
+                { label: "Next required action", value: nextAction },
+              ],
+              values: {
+                year: String(ctx.year), make: ctx.make, model: ctx.model, vin: ctx.vin,
+                submission_type: submissionType, submitted_at: submittedAt,
+                recorded_by_name: recordedBy, next_action: nextAction,
+              },
+            }),
+          });
+        }
+      } catch (error) {
+        console.error("[bmv-submission-email] failed", error instanceof Error ? error.message : "error");
+      }
+    }
     return Response.json(
       {
         transaction,

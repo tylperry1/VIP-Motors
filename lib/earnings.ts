@@ -9,6 +9,7 @@ import { canSupervise, isAdminRole } from "./roles";
 import { BUSINESS_TIMEZONE, businessDateIso } from "./timezone";
 import { isUuid, optionalText, text, validDateString } from "./validation";
 import { addDays, currentWeekStart, mondayOf, weekEndFor } from "./weeks";
+import { emailDateTime, emailOrigin, employeeEmailData, sendTemplateEmail } from "./email/service";
 
 /*
  * Employee earnings and pay tracking.
@@ -1543,6 +1544,50 @@ export async function recordPayment(
       referenceNumber: fields.referenceNumber,
     },
   });
+
+  try {
+    const outstandingRows = await query<{ outstanding: number | string }>(
+      `SELECT COALESCE(SUM(GREATEST(COALESCE(e.amount, 0) + COALESCE(e.adjustment_total, 0) - COALESCE(a.allocated, 0), 0)), 0) AS outstanding
+         FROM employee_title_earnings e
+         LEFT JOIN (
+           SELECT earning_id, SUM(amount) AS allocated
+             FROM payment_allocations
+            WHERE voided_at IS NULL AND earning_id IS NOT NULL
+            GROUP BY earning_id
+         ) a ON a.earning_id = e.id
+        WHERE e.user_id = $1 AND e.status = 'active'`,
+      [userId],
+    );
+    const amountText = `$${Number(fields.amount).toFixed(2)}`;
+    const outstandingText = `$${Number(outstandingRows[0]?.outstanding ?? 0).toFixed(2)}`;
+    const paymentDate = emailDateTime(new Date().toISOString());
+    await sendTemplateEmail({
+      key: "employee_payment_recorded",
+      to: { email: result.employee.email, name: result.employee.name },
+      origin: emailOrigin(),
+      actorId: actor.id,
+      data: employeeEmailData({
+        recipientName: result.employee.name,
+        actionUrl: `${emailOrigin()}/earnings`,
+        details: [
+          { label: "Payment amount", value: amountText },
+          { label: "Payment date", value: fields.dateReceived },
+          { label: "Payment method", value: fields.paymentMethod },
+          { label: "Reference", value: result.paymentNumber },
+          { label: "Outstanding balance", value: outstandingText },
+        ],
+        values: {
+          payment_amount: amountText,
+          payment_date: fields.dateReceived,
+          payment_method: fields.paymentMethod,
+          reference_number: result.paymentNumber,
+          outstanding_balance: outstandingText,
+        },
+      }),
+    });
+  } catch (error) {
+    console.error("[payment-email] failed", error instanceof Error ? error.message : "error");
+  }
 
   return (await getPaymentById(result.paymentId)) as PaymentItem;
 }
@@ -3086,6 +3131,56 @@ export async function updateSubmissionBmvStatus(
     targetUserId: result.row.earnings_user ?? result.row.submitted_by,
     details: { submissionId, vehicleId: result.row.vehicle_id, bmvStatus, reason, reviewFlagged: result.reviewFlagged, flaggedReports: result.flaggedReports },
   });
+  if (bmvStatus === "rejected") {
+    try {
+      const contextRows = await query<{
+        year: number | string;
+        make: string;
+        model: string;
+        vin: string;
+        recipient_name: string | null;
+        recipient_email: string | null;
+      }>(
+        `SELECT v.year, v.make, v.model, v.vin,
+                u.name AS recipient_name, u.email AS recipient_email
+           FROM title_bmv_submissions s
+           JOIN vehicles v ON v.id = s.vehicle_id
+           LEFT JOIN title_records tr ON tr.vehicle_id = v.id AND tr.deleted_at IS NULL
+           LEFT JOIN users u ON u.id = COALESCE(tr.assigned_employee_id, s.submitted_by)
+          WHERE s.id = $1 LIMIT 1`,
+        [submissionId],
+      );
+      const ctx = contextRows[0];
+      if (ctx?.recipient_email) {
+        const vehicleLabel = `${ctx.year} ${ctx.make} ${ctx.model}`;
+        const correction = "Review the rejected submission, correct the listed issue, and submit the corrected information.";
+        const rejectedAt = emailDateTime(new Date().toISOString());
+        await sendTemplateEmail({
+          key: "bmv_rejection",
+          to: { email: ctx.recipient_email, name: ctx.recipient_name },
+          origin: emailOrigin(),
+          actorId: actor.id,
+          data: employeeEmailData({
+            recipientName: ctx.recipient_name,
+            actionUrl: `${emailOrigin()}/vehicles/${result.row.vehicle_id}`,
+            details: [
+              { label: "Vehicle", value: vehicleLabel },
+              { label: "VIN", value: ctx.vin },
+              { label: "Rejection reason", value: reason },
+              { label: "Required correction", value: correction },
+              { label: "Recorded on", value: rejectedAt },
+            ],
+            values: {
+              year: String(ctx.year), make: ctx.make, model: ctx.model, vin: ctx.vin,
+              rejection_reason: reason, required_correction: correction, rejected_at: rejectedAt,
+            },
+          }),
+        });
+      }
+    } catch (error) {
+      console.error("[bmv-rejection-email] failed", error instanceof Error ? error.message : "error");
+    }
+  }
   return { bmvStatus, reviewFlagged: result.reviewFlagged, flaggedReports: result.flaggedReports };
 }
 
