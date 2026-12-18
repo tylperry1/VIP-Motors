@@ -532,6 +532,7 @@ export async function createManagedUser(
       to: { email, name },
       origin,
       actorId: actor.id,
+      userId: result.userId,
       data: employeeEmailData({
         recipientName: name,
         actionUrl: invitationUrl,
@@ -603,7 +604,16 @@ export async function updateManagedUser(
   const nextRole = fieldProvided("role") ? text(input.role) : targetRoleKey;
   const nextActive = fieldProvided("is_active") ? input.is_active === true || input.is_active === "true" : target.is_active;
   const nextAllLocations = fieldProvided("all_locations") ? input.all_locations === true : target.all_locations;
+  const emailChanging = fieldProvided("email") && text(input.email).toLowerCase() !== target.email.toLowerCase();
+  const nextEmail = fieldProvided("email") ? text(input.email).toLowerCase() : target.email;
   if (!name) throw new ApiError(400, "Name is required.", { name: "Name is required." });
+  if (fieldProvided("email")) {
+    if (!EMAIL_RE.test(nextEmail)) throw new ApiError(400, "Enter a valid email address.", { email: "Enter a valid email address." });
+    if (emailChanging) {
+      const duplicate = await query<{ id: string }>("SELECT id FROM users WHERE lower(email) = $1 AND id <> $2 LIMIT 1", [nextEmail, userId]);
+      if (duplicate[0]) throw new ApiError(409, "An account with that email address already exists.", { email: "Email already in use." });
+    }
+  }
   if (hireDate && !/^\d{4}-\d{2}-\d{2}$/.test(hireDate)) throw new ApiError(400, "Enter a valid hire date (YYYY-MM-DD).", { hire_date: "Enter a valid hire date." });
   if (nextRole !== targetRoleKey) {
     const roleRows = await query<{ key: string }>("SELECT key FROM roles WHERE key = $1 LIMIT 1", [nextRole]);
@@ -617,13 +627,13 @@ export async function updateManagedUser(
     await client.query(
       `UPDATE users
           SET name = $2, first_name = $3, last_name = $4, phone = $5, job_title = $6, hire_date = $7,
-              employee_notes = $8, role = $9, role_key = $12, is_active = $10, all_locations = $11
+              employee_notes = $8, role = $9, role_key = $12, is_active = $10, all_locations = $11, email = $13
         WHERE id = $1`,
       [userId, name, first || null, last || null, phone, jobTitle, hireDate || null, notes,
-        isBaseRoleKey(nextRole) ? nextRole : "user", nextActive, isMasterAdminRole(nextRole) ? true : nextAllLocations, nextRole],
+        isBaseRoleKey(nextRole) ? nextRole : "user", nextActive, isMasterAdminRole(nextRole) ? true : nextAllLocations, nextRole, nextEmail],
     );
     // Role or deactivation changes revoke existing sessions so they take effect immediately.
-    if (nextRole !== targetRoleKey || nextActive !== target.is_active) {
+    if (nextRole !== targetRoleKey || nextActive !== target.is_active || emailChanging) {
       await client.query("UPDATE users SET session_version = session_version + 1 WHERE id = $1", [userId]);
     }
     if (nextActive && !target.is_active) {
@@ -664,12 +674,43 @@ export async function updateManagedUser(
     });
   }
 
+  if (emailChanging) {
+    const changedAt = emailDateTime(new Date().toISOString());
+    await logUserActivity({
+      actorId: actor.id, actorName: actor.name, actorEmail: actor.email,
+      affectedUserId: userId, affectedUserName: name,
+      actionType: "user.email_changed",
+      description: `Email address changed for ${name} from ${target.email} to ${nextEmail}.`,
+      previousValue: { email: target.email }, newValue: { email: nextEmail }, ip,
+    });
+    for (const recipient of [target.email, nextEmail]) {
+      await sendTemplateEmail({
+        key: "email_address_changed",
+        to: { email: recipient, name },
+        origin: emailOrigin(),
+        actorId: actor.id,
+        userId,
+        data: employeeEmailData({
+          recipientName: name,
+          actionUrl: `${emailOrigin()}/login`,
+          details: [
+            { label: "Previous email", value: target.email },
+            { label: "New email", value: nextEmail },
+            { label: "Changed on", value: changedAt },
+          ],
+          values: { previous_email: target.email, new_email: nextEmail, changed_at: changedAt },
+        }),
+      }).catch(() => null);
+    }
+  }
+
   if (nextActive !== target.is_active) {
     const changedAt = emailDateTime(new Date().toISOString());
     await sendTemplateEmail({
       key: nextActive ? "account_activated" : "account_deactivated",
-      to: { email: target.email, name },
+      to: { email: nextEmail, name },
       actorId: actor.id,
+      userId,
       data: employeeEmailData({
         recipientName: name,
         actionUrl: nextActive ? `${emailOrigin()}/login` : null,
@@ -923,6 +964,7 @@ export async function acceptInvitation(token: string, password: string): Promise
     await sendTemplateEmail({
       key: "account_activated",
       to: { email: account[0].email, name: account[0].name },
+      userId,
       data: employeeEmailData({
         recipientName: account[0].name,
         actionUrl: `${emailOrigin()}/login`,

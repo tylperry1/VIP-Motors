@@ -48,7 +48,7 @@ export async function PATCH(request: Request, { params }: Params) {
       user = await setUserLocations(actor, id, body.location_ids, body.all_locations, clientIp(request));
     }
     if (
-      body.first_name !== undefined || body.last_name !== undefined || body.name !== undefined ||
+      body.first_name !== undefined || body.last_name !== undefined || body.name !== undefined || body.email !== undefined ||
       body.phone !== undefined || body.job_title !== undefined || body.hire_date !== undefined ||
       body.employee_notes !== undefined || body.role !== undefined || body.is_active !== undefined ||
       body.all_locations !== undefined

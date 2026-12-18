@@ -51,6 +51,31 @@ export type EmailDeliveryResult = {
 
 type EmailTemplateWithMeta = EmailTemplateRow & { definition: EmailTemplateDefinition };
 
+const REMOTE_EMAIL_TYPES: Record<string, string> = {
+  employee_invitation: "employee_invitation",
+  password_reset: "password_reset",
+  account_activated: "account_activation",
+  account_deactivated: "account_deactivated",
+  password_changed: "password_changed",
+  email_address_changed: "email_changed",
+  security_alert: "security_alert",
+  title_assignment: "title_assigned",
+  title_reassignment: "title_assignment_changed",
+  bmv_submission_recorded: "bmv_submission_recorded",
+  bmv_rejection: "bmv_rejection",
+  missing_documents: "missing_document",
+  upcoming_deadline: "title_deadline_reminder",
+  title_returned: "title_returned",
+  processing_exception: "outstanding_exception",
+  employee_payment_recorded: "payment_recorded",
+  weekly_earnings_summary: "weekly_earnings_summary",
+  administrative_announcement: "administrative_announcement",
+};
+
+function isConsoleProvider(): boolean {
+  return (process.env.EMAIL_PROVIDER ?? "").trim().toLowerCase() === "console";
+}
+
 function iso(value: unknown): string {
   if (!value) return "";
   return new Date(value as string).toISOString();
@@ -352,6 +377,7 @@ async function logDelivery(input: {
   error?: string | null;
   isTest?: boolean;
   createdBy?: string | null;
+  userId?: string | null;
 }): Promise<void> {
   try {
     await query(
@@ -374,6 +400,95 @@ async function logDelivery(input: {
   } catch (error) {
     console.error("[email] failed to record delivery", input.templateKey, sanitizeError(error));
   }
+  // Mirror account/security deliveries into the shared delivery log so the
+  // Email & Communications console and System Health show one complete history.
+  if (
+    !input.isTest &&
+    input.userId &&
+    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.recipientEmail) &&
+    ["employee_invitation", "password_reset", "account_activated", "account_deactivated", "password_changed", "email_address_changed", "security_alert", "administrative_announcement"].includes(input.templateKey)
+  ) {
+    try {
+      const remoteType = REMOTE_EMAIL_TYPES[input.templateKey] ?? input.templateKey;
+      const remoteStatus = input.status === "sent" ? "sent" : input.status === "skipped" ? "suppressed" : "failed";
+      await query(
+        `INSERT INTO email_deliveries
+           (user_id, to_email, to_name, email_type, subject, template_version, payload, status, provider,
+            provider_message_id, failure_reason, retry_count, max_retries, next_attempt_at, last_attempt_at, sent_at)
+         VALUES ($1,$2,$3,$4,$5,1,'{}'::jsonb,$6,$7,$8,$9,0,0,now(),now(), CASE WHEN $6 = 'sent' THEN now() ELSE NULL END)`,
+        [
+          input.userId,
+          input.recipientEmail,
+          input.recipientName ?? null,
+          remoteType,
+          input.subject || "VIP Motors notification",
+          remoteStatus,
+          isConsoleProvider() ? "console" : "brevo",
+          input.providerMessageId ?? null,
+          input.error ?? null,
+        ],
+      );
+    } catch (error) {
+      console.error("[email] failed to mirror delivery log", input.templateKey, sanitizeError(error));
+    }
+  }
+  if (!input.isTest && input.status === "failed" && !SYSTEM_ALERT_TEMPLATE_KEYS.has(input.templateKey)) {
+    void notifyAdminsOfDeliveryFailure(input.templateKey, input.error || "Email delivery failed.");
+  }
+}
+
+const SYSTEM_ALERT_TEMPLATE_KEYS = new Set([
+  "email_delivery_failure",
+  "system_health_alert",
+  "database_connection_failure",
+  "document_storage_failure",
+  "backup_failure",
+  "system_recovery_notification",
+]);
+
+/** Best-effort notice to active Master Admins when a non-system email fails. */
+async function notifyAdminsOfDeliveryFailure(failedTemplateKey: string, failureReason: string): Promise<void> {
+  try {
+    const admins = await query<{ id: string; name: string; email: string }>(
+      "SELECT id, name, email FROM users WHERE role = 'master_admin' AND is_active = true ORDER BY created_at ASC LIMIT 5",
+    );
+    for (const admin of admins) {
+      const recent = await query<{ id: string }>(
+        `SELECT id FROM email_template_deliveries
+          WHERE template_key = 'email_delivery_failure' AND recipient_email = $1
+            AND created_at > now() - interval '1 hour' LIMIT 1`,
+        [admin.email],
+      );
+      if (recent[0]) continue;
+      const templateName = EMAIL_TEMPLATE_MAP[failedTemplateKey]?.name ?? failedTemplateKey;
+      const detectedAt = emailDateTime(new Date().toISOString());
+      await sendTemplateEmail({
+        key: "email_delivery_failure",
+        to: { email: admin.email, name: admin.name },
+        origin: defaultOrigin(),
+        userId: admin.id,
+        data: employeeEmailData({
+          recipientName: admin.name,
+          actionUrl: `${defaultOrigin()}/settings/admin/email`,
+          details: [
+            { label: "Affected system", value: "Email delivery (Brevo)" },
+            { label: "Template", value: templateName },
+            { label: "Failure reason", value: sanitizeError(failureReason) },
+            { label: "Detected at", value: detectedAt },
+            { label: "Recovery status", value: "Awaiting administrator review." },
+          ],
+          values: {
+            template_name: templateName,
+            failure_reason: sanitizeError(failureReason),
+            detected_at: detectedAt,
+            recovery_status: "Awaiting administrator review.",
+          },
+        }),
+      });
+    }
+  } catch {
+    // Never let an alert failure affect the original request.
+  }
 }
 
 export type SendTemplateInput = {
@@ -384,6 +499,7 @@ export type SendTemplateInput = {
   isTest?: boolean;
   allowInactive?: boolean;
   actorId?: string | null;
+  userId?: string | null;
 };
 
 /**
@@ -397,7 +513,7 @@ export async function sendTemplateEmail(input: SendTemplateInput): Promise<Email
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipientEmail)) {
     await logDelivery({
       templateKey: input.key, recipientEmail: recipientEmail || "unknown", recipientName,
-      subject: "", status: logStatus, error: "Recipient email address is invalid.", isTest: input.isTest, createdBy: input.actorId,
+      subject: "", status: logStatus, error: "Recipient email address is invalid.", isTest: input.isTest, createdBy: input.actorId, userId: input.userId,
     });
     return { ok: false, status: "failed", error: "Recipient email address is invalid." };
   }
@@ -409,7 +525,7 @@ export async function sendTemplateEmail(input: SendTemplateInput): Promise<Email
     const message = sanitizeError(error);
     await logDelivery({
       templateKey: input.key, recipientEmail, recipientName, subject: "", status: logStatus,
-      error: message, isTest: input.isTest, createdBy: input.actorId,
+      error: message, isTest: input.isTest, createdBy: input.actorId, userId: input.userId,
     });
     return { ok: false, status: "failed", error: message };
   }
@@ -418,7 +534,7 @@ export async function sendTemplateEmail(input: SendTemplateInput): Promise<Email
     const message = "This email template is inactive.";
     await logDelivery({
       templateKey: input.key, recipientEmail, recipientName, subject: template.subject,
-      status: "skipped", error: message, isTest: input.isTest, createdBy: input.actorId,
+      status: "skipped", error: message, isTest: input.isTest, createdBy: input.actorId, userId: input.userId,
     });
     return { ok: false, status: "skipped", error: message };
   }
@@ -431,6 +547,15 @@ export async function sendTemplateEmail(input: SendTemplateInput): Promise<Email
   const rendered = renderEmailTemplate(template.definition, template, data, origin);
   const subject = input.isTest ? `[Test] ${rendered.subject}` : rendered.subject;
   const successStatus = input.isTest ? "test_sent" : "sent";
+
+  if (isConsoleProvider()) {
+    const providerMessageId = `console-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    await logDelivery({
+      templateKey: input.key, recipientEmail, recipientName, subject, status: successStatus,
+      providerMessageId, isTest: input.isTest, createdBy: input.actorId, userId: input.userId,
+    });
+    return { ok: true, status: "sent", providerMessageId };
+  }
 
   let apiKey = (process.env.BREVO_API_KEY ?? "").trim();
   let sender: { name: string; email: string } = EMAIL_SENDER;
@@ -454,12 +579,13 @@ export async function sendTemplateEmail(input: SendTemplateInput): Promise<Email
     const message = "Email delivery is not configured. Set BREVO_API_KEY or configure Brevo in Email & Communications.";
     await logDelivery({
       templateKey: input.key, recipientEmail, recipientName, subject, status: logStatus,
-      error: message, isTest: input.isTest, createdBy: input.actorId,
+      error: message, isTest: input.isTest, createdBy: input.actorId, userId: input.userId,
     });
     return { ok: false, status: "failed", error: message };
   }
 
-  const baseUrl = (process.env.BREVO_API_BASE_URL || "https://api.brevo.com/v3").replace(/\/$/, "");
+  const rawBaseUrl = (process.env.BREVO_API_BASE_URL || "https://api.brevo.com/v3").replace(/\/+$/, "");
+  const baseUrl = /\/v3$/i.test(rawBaseUrl) ? rawBaseUrl : `${rawBaseUrl}/v3`;
   try {
     const response = await fetch(`${baseUrl}/smtp/email`, {
       method: "POST",
@@ -489,21 +615,21 @@ export async function sendTemplateEmail(input: SendTemplateInput): Promise<Email
       const message = sanitizeError(`Brevo rejected the email: ${providerMessage}`);
       await logDelivery({
         templateKey: input.key, recipientEmail, recipientName, subject, status: logStatus,
-        error: message, isTest: input.isTest, createdBy: input.actorId,
+        error: message, isTest: input.isTest, createdBy: input.actorId, userId: input.userId,
       });
       return { ok: false, status: "failed", error: message };
     }
     const providerMessageId = payload.messageId ?? payload.messageIds?.[0] ?? null;
     await logDelivery({
       templateKey: input.key, recipientEmail, recipientName, subject, status: successStatus,
-      providerMessageId, isTest: input.isTest, createdBy: input.actorId,
+      providerMessageId, isTest: input.isTest, createdBy: input.actorId, userId: input.userId,
     });
     return { ok: true, status: "sent", providerMessageId };
   } catch (error) {
     const message = sanitizeError(error);
     await logDelivery({
       templateKey: input.key, recipientEmail, recipientName, subject, status: logStatus,
-      error: message, isTest: input.isTest, createdBy: input.actorId,
+      error: message, isTest: input.isTest, createdBy: input.actorId, userId: input.userId,
     });
     return { ok: false, status: "failed", error: message };
   }

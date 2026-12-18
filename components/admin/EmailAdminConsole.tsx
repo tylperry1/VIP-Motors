@@ -570,6 +570,7 @@ export function EmailAdminConsole({
                   <div className="flex flex-wrap gap-2">
                     <button type="button" className="btn-secondary" onClick={processQueue} disabled={busy}>Process Due Queue</button>
                     <button type="button" className="btn-secondary" onClick={() => void runQueueAction("deadline-reminders", "Deadline reminders")} disabled={busy}>Send Deadline Reminders</button>
+                    <button type="button" className="btn-secondary" onClick={() => void runQueueAction("missing-documents", "Missing document reminders")} disabled={busy}>Send Document Reminders</button>
                     <button type="button" className="btn-secondary" onClick={() => void runQueueAction("weekly-summaries", "Weekly summaries")} disabled={busy}>Send Weekly Summaries</button>
                   </div>
                 </div>

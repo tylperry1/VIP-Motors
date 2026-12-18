@@ -92,6 +92,7 @@ export async function POST(request: Request) {
       to: { email: record.email, name: record.name },
       origin,
       actorId: record.user_id,
+      userId: record.user_id,
       data: employeeEmailData({
         recipientName: record.name,
         actionUrl: `${origin}/login`,

@@ -1188,27 +1188,50 @@ export async function createTitleException(
     );
     return inserted.rows[0].id;
   });
+  const needsDocuments = type === "missing_original_title" || type === "missing_documentation" || type === "missing_customer_documentation";
   if (assigned) {
-    await sendTitleEmail({
-      key: "processing_exception",
-      vehicleId,
-      recipientId: assigned.id,
-      actorId: actor.id,
-      nextAction: "Review the exception and record a resolution.",
-      extraDetails: [
-        { label: "Exception type", value: TITLE_EXCEPTION_TYPES.label(type) },
-        { label: "Priority", value: TITLE_EXCEPTION_PRIORITIES.label(priority) },
-        { label: "Description", value: description },
-        { label: "Opened on", value: emailDateTime(new Date().toISOString()) },
-        { label: "Next required action", value: "Review the exception and record a resolution." },
-      ],
-      extraValues: {
-        exception_type: TITLE_EXCEPTION_TYPES.label(type),
-        priority: TITLE_EXCEPTION_PRIORITIES.label(priority),
-        exception_description: description,
-        opened_at: emailDateTime(new Date().toISOString()),
-      },
-    });
+    if (needsDocuments) {
+      const missingDocuments = `${TITLE_EXCEPTION_TYPES.label(type)}: ${description}`;
+      const nextAction = "Obtain the missing documents and upload them to the transaction.";
+      await sendTitleEmail({
+        key: "missing_documents",
+        vehicleId,
+        recipientId: assigned.id,
+        actorId: actor.id,
+        nextAction,
+        extraDetails: [
+          { label: "Missing documents", value: missingDocuments },
+          { label: "Due date", value: "As soon as possible" },
+          { label: "Next required action", value: nextAction },
+        ],
+        extraValues: {
+          missing_documents: missingDocuments,
+          due_date: "As soon as possible",
+          next_action: nextAction,
+        },
+      });
+    } else {
+      await sendTitleEmail({
+        key: "processing_exception",
+        vehicleId,
+        recipientId: assigned.id,
+        actorId: actor.id,
+        nextAction: "Review the exception and record a resolution.",
+        extraDetails: [
+          { label: "Exception type", value: TITLE_EXCEPTION_TYPES.label(type) },
+          { label: "Priority", value: TITLE_EXCEPTION_PRIORITIES.label(priority) },
+          { label: "Description", value: description },
+          { label: "Opened on", value: emailDateTime(new Date().toISOString()) },
+          { label: "Next required action", value: "Review the exception and record a resolution." },
+        ],
+        extraValues: {
+          exception_type: TITLE_EXCEPTION_TYPES.label(type),
+          priority: TITLE_EXCEPTION_PRIORITIES.label(priority),
+          exception_description: description,
+          opened_at: emailDateTime(new Date().toISOString()),
+        },
+      });
+    }
   }
   const bundle = await getTitleOperationsBundle(vehicleId, scope);
   const found = bundle.exceptions.find((exception) => exception.id === id);

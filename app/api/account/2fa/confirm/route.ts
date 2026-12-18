@@ -1,6 +1,7 @@
 import { ApiError, apiHandler, readJson } from "@/lib/api";
 import { requireUser } from "@/lib/auth";
 import { clientIp, recordAuditEvent } from "@/lib/audit";
+import { emailDateTime, emailOrigin, employeeEmailData, sendTemplateEmail } from "@/lib/email/service";
 import { query, withTransaction } from "@/lib/db";
 import { decryptSecret, encryptSecret, generateRecoveryCodes, hashRecoveryCode, verifyTotp } from "@/lib/two-factor";
 
@@ -68,6 +69,23 @@ export async function POST(request: Request) {
       ip: clientIp(request),
       details: { recoveryCodes: recoveryCodes.length },
     });
+    const detectedAt = emailDateTime(new Date().toISOString());
+    await sendTemplateEmail({
+      key: "security_alert",
+      to: { email: user.email, name: user.name },
+      origin: emailOrigin(),
+      actorId: user.id,
+      userId: user.id,
+      data: employeeEmailData({
+        recipientName: user.name,
+        actionUrl: `${emailOrigin()}/settings/account`,
+        details: [
+          { label: "Event", value: 'two-factor authentication was enabled' },
+          { label: "Detected", value: detectedAt },
+        ],
+        values: { alert_summary: 'two-factor authentication was enabled', detected_at: detectedAt },
+      }),
+    }).catch(() => null);
 
     const response = Response.json({
       ok: true,

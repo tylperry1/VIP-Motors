@@ -3,7 +3,8 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { query, getPool } from "./db";
 import { deleteStoredDocument, putStoredDocument, readStoredDocument } from "./blob";
-import { getEmailConfig, emailProviderLabel, queueEmail } from "./email";
+import { getEmailConfig, emailProviderLabel } from "./email";
+import { emailDateTime, emailOrigin, employeeEmailData, sendTemplateEmail } from "./email/service";
 import { brevoCheckAccount, getBrevoRuntimeCredential } from "./email-provider";
 import { countPasswordResetEvents24h } from "./password-reset";
 import { isUuid, optionalText } from "./validation";
@@ -616,18 +617,110 @@ async function sendAlertEmail(input: {
   message: string;
   incidentId: string;
   idempotencyKey: string;
+  recovery?: boolean;
+  openedAt?: string | null;
+  recoveredAt?: string | null;
 }): Promise<void> {
-  await queueEmail({
-    type: "security_alert",
-    to: input.to,
-    toName: "System Health alert recipient",
-    variables: {
-      name: "System Health alert recipient",
-      message: `${input.serviceLabel} (${input.service})\n\n${input.message}\n\nIncident reference: ${input.incidentId}`,
-    },
-    idempotencyKey: input.idempotencyKey,
-    critical: true,
-    attemptNow: true,
+  const detectedAt = emailDateTime(input.openedAt || new Date().toISOString());
+  const recoveredAt = emailDateTime(input.recoveredAt || new Date().toISOString());
+  let key = "system_health_alert";
+  let values: Record<string, string> = {
+    system_name: input.serviceLabel,
+    operational_impact: input.message,
+    detected_at: detectedAt,
+    recovery_status: "Under review. Monitoring recovery.",
+  };
+  let details = [
+    { label: "Affected system", value: input.serviceLabel },
+    { label: "Operational impact", value: input.message },
+    { label: "Detected at", value: detectedAt },
+    { label: "Recovery status", value: values.recovery_status },
+  ];
+  if (input.recovery) {
+    key = "system_recovery_notification";
+    values = {
+      system_name: input.serviceLabel,
+      detected_at: detectedAt,
+      recovered_at: recoveredAt,
+      recovery_status: "Resolved. Normal operations restored.",
+    };
+    details = [
+      { label: "Affected system", value: input.serviceLabel },
+      { label: "Detected at", value: detectedAt },
+      { label: "Recovered at", value: recoveredAt },
+      { label: "Recovery status", value: values.recovery_status },
+    ];
+  } else if (input.service === "database") {
+    key = "database_connection_failure";
+    values = {
+      operational_impact: input.message,
+      detected_at: detectedAt,
+      recovery_status: "Connection retry in progress.",
+    };
+    details = [
+      { label: "Affected system", value: "Database" },
+      { label: "Operational impact", value: input.message },
+      { label: "Detected at", value: detectedAt },
+      { label: "Recovery status", value: values.recovery_status },
+    ];
+  } else if (input.service === "document_storage") {
+    key = "document_storage_failure";
+    values = {
+      operational_impact: input.message,
+      detected_at: detectedAt,
+      recovery_status: "Storage health check in progress.",
+    };
+    details = [
+      { label: "Affected system", value: "Document storage" },
+      { label: "Operational impact", value: input.message },
+      { label: "Detected at", value: detectedAt },
+      { label: "Recovery status", value: values.recovery_status },
+    ];
+  } else if (input.service === "backups") {
+    key = "backup_failure";
+    values = {
+      operational_impact: input.message,
+      detected_at: detectedAt,
+      recovery_status: "Retry has not started.",
+    };
+    details = [
+      { label: "Affected system", value: "Database backup" },
+      { label: "Operational impact", value: input.message },
+      { label: "Detected at", value: detectedAt },
+      { label: "Recovery status", value: values.recovery_status },
+    ];
+  } else if (input.service === "email_queue") {
+    key = "email_delivery_failure";
+    values = {
+      template_name: "System email delivery",
+      failure_reason: input.message,
+      detected_at: detectedAt,
+      recovery_status: "Awaiting administrator review.",
+    };
+    details = [
+      { label: "Affected system", value: "Email delivery (Brevo)" },
+      { label: "Template", value: values.template_name },
+      { label: "Failure reason", value: input.message },
+      { label: "Detected at", value: detectedAt },
+      { label: "Recovery status", value: values.recovery_status },
+    ];
+  }
+  const userRows = await query<{ id: string; name: string }>(
+    "SELECT id, name FROM users WHERE lower(email) = lower($1) LIMIT 1",
+    [input.to],
+  );
+  const recipientName = userRows[0]?.name || "VIP Motors Administrator";
+  await sendTemplateEmail({
+    key,
+    to: { email: input.to, name: recipientName },
+    origin: emailOrigin(),
+    userId: userRows[0]?.id ?? null,
+    data: employeeEmailData({
+      recipientName,
+      actionUrl: `${emailOrigin()}/settings/admin/system-health`,
+      details,
+      values,
+    }),
   }).catch(() => undefined);
 }
 
@@ -679,6 +772,7 @@ async function reconcileIncident(result: HealthResult): Promise<void> {
         message: result.summary,
         incidentId: String(incident.id),
         idempotencyKey: `health-alert:${String(incident.id)}:${nextCount}`,
+        openedAt: incident.opened_at ? String(incident.opened_at) : null,
       });
       await query(
         "UPDATE system_health_incidents SET last_notified_at = now(), notify_count = notify_count + 1 WHERE id = $1",
@@ -708,6 +802,9 @@ async function reconcileIncident(result: HealthResult): Promise<void> {
         message: `${result.summary}\nOutage duration: approximately ${durationMinutes} minute(s).`,
         incidentId: String(incident.id),
         idempotencyKey: `health-recovery:${String(incident.id)}`,
+        recovery: true,
+        openedAt: active.opened_at ? String(active.opened_at) : null,
+        recoveredAt: new Date().toISOString(),
       });
       await query("UPDATE system_health_incidents SET recovery_notified_at = now() WHERE id = $1", [incident.id]);
     }
