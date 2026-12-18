@@ -12,7 +12,8 @@ import {
 import { query, withTransaction } from "./db";
 import { locationScopeClause, type LocationScope } from "./location-filter";
 import { isAdminRole, type UserRole } from "./roles";
-import { isUuid, optionalText, text } from "./validation";
+import { isUuid, optionalText, text, validDateString } from "./validation";
+import { createTitleTransaction } from "./titles";
 
 export type TitleOpsActor = {
   id: string;
@@ -45,6 +46,12 @@ export type TitleOpsVehicle = {
   assigned_employee_name: string | null;
   status_entered_at: string;
   next_required_action: string | null;
+  action_due_date: string | null;
+  waiting_on: string | null;
+  waiting_reason: string | null;
+  follow_up_date: string | null;
+  last_follow_up_at: string | null;
+  follow_up_notes: string | null;
   physical_location: string | null;
   physical_custodian: string | null;
   physical_custodian_user_id: string | null;
@@ -271,7 +278,9 @@ export async function getTitleOperationsBundle(
             NULLIF(trim(concat_ws(' ', c.first_name, c.last_name)), '') AS customer_name,
             tr.id AS title_record_id, tr.title_status, tr.title_state, tr.title_number, tr.title_holder, tr.title_location,
             tr.processing_status, tr.title_transaction_type, tr.assigned_employee_id, u.name AS assigned_employee_name,
-            tr.status_entered_at, tr.next_required_action, tr.physical_location, tr.physical_custodian,
+            tr.status_entered_at, tr.next_required_action, tr.action_due_date::text AS action_due_date,
+            tr.waiting_on, tr.waiting_reason, tr.follow_up_date::text AS follow_up_date,
+            tr.last_follow_up_at, tr.follow_up_notes, tr.physical_location, tr.physical_custodian,
             tr.physical_custodian_user_id, tr.physical_location_verified,
             tr.physical_location_updated_at, tr.previous_physical_location, tr.previous_physical_custodian,
             v.created_at
@@ -639,6 +648,22 @@ export async function updateTitleOperations(
     }
   }
   const nextAction = input.next_required_action === undefined ? undefined : (optionalText(input.next_required_action)?.slice(0, 500) ?? null);
+  const dateField = (value: unknown): string | null | undefined => {
+    if (value === undefined) return undefined;
+    if (value === null || value === "") return null;
+    const raw = text(value);
+    if (!validDateString(raw)) throw new ApiError(400, "Select a valid date.", { follow_up_date: "Enter a valid date." });
+    return raw;
+  };
+  const actionDueDate = dateField(input.action_due_date);
+  const followUpDate = dateField(input.follow_up_date);
+  const waitingOnRaw = input.waiting_on === undefined ? undefined : optionalText(input.waiting_on);
+  if (waitingOnRaw && !["auction","customer","dealership","bmv","lienholder","shipping","employee","missing_document","other"].includes(waitingOnRaw)) {
+    throw new ApiError(400, "Select a valid waiting-on category.");
+  }
+  const waitingReason = input.waiting_reason === undefined ? undefined : (optionalText(input.waiting_reason)?.slice(0, 1000) ?? null);
+  const followUpNotes = input.follow_up_notes === undefined ? undefined : (optionalText(input.follow_up_notes)?.slice(0, 1000) ?? null);
+  const logFollowUp = input.log_follow_up === true || input.log_follow_up === "true" || input.log_follow_up === "1";
 
   await withTransaction(async (client) => {
     const nextStage = stage || current.processing_status;
@@ -649,6 +674,12 @@ export async function updateTitleOperations(
               title_transaction_type = COALESCE($4::text, title_transaction_type),
               assigned_employee_id = CASE WHEN $5::boolean THEN $6::uuid ELSE assigned_employee_id END,
               next_required_action = CASE WHEN $7::boolean THEN $8::text ELSE next_required_action END,
+              action_due_date = CASE WHEN $9::boolean THEN $10::date ELSE action_due_date END,
+              waiting_on = CASE WHEN $11::boolean THEN $12::text ELSE waiting_on END,
+              waiting_reason = CASE WHEN $13::boolean THEN $14::text ELSE waiting_reason END,
+              follow_up_date = CASE WHEN $15::boolean THEN $16::date ELSE follow_up_date END,
+              follow_up_notes = CASE WHEN $17::boolean THEN $18::text ELSE follow_up_notes END,
+              last_follow_up_at = CASE WHEN $19::boolean THEN now() ELSE last_follow_up_at END,
               updated_at = now()
         WHERE id = $1`,
       [
@@ -660,8 +691,26 @@ export async function updateTitleOperations(
         assignedId ?? null,
         nextAction !== undefined,
         nextAction ?? null,
+        actionDueDate !== undefined,
+        actionDueDate ?? null,
+        waitingOnRaw !== undefined,
+        waitingOnRaw ?? null,
+        waitingReason !== undefined,
+        waitingReason ?? null,
+        followUpDate !== undefined,
+        followUpDate ?? null,
+        followUpNotes !== undefined,
+        followUpNotes ?? null,
+        logFollowUp,
       ],
     );
+    if (logFollowUp) {
+      await client.query(
+        `INSERT INTO title_processing_history (vehicle_id, title_record_id, from_status, to_status, changed_by, changed_by_name, note)
+         VALUES ($1,$2,$3,$3,$4,$5,$6)`,
+        [vehicleId, current.title_record_id, current.processing_status, actor.id, actor.name, `Follow-up logged${followUpNotes ? `: ${followUpNotes}` : ""}${followUpDate ? ` · next follow-up ${followUpDate}` : ""}`],
+      );
+    }
     if (stage && stage !== current.processing_status) {
       // The trigger writes the stage row; enrich it with the actor and note.
       const note = optionalText(input.note) || optionalText(input.reason) || null;
@@ -995,6 +1044,8 @@ export async function listTitleOperationsSearch(
     unverifiedLocation?: boolean;
     bmvRejected?: boolean;
     newTitles?: boolean;
+    overdueFollowUps?: boolean;
+    waitingOn?: string;
     from?: string;
     to?: string;
   },
@@ -1032,6 +1083,10 @@ export async function listTitleOperationsSearch(
   };
   addEq("tr.processing_status", params.processingStatus);
   addEq("tr.title_transaction_type", params.transactionType);
+  addEq("tr.waiting_on", params.waitingOn);
+  if (params.overdueFollowUps) {
+    clauses.push("tr.follow_up_date IS NOT NULL AND tr.follow_up_date < CURRENT_DATE AND tr.processing_status NOT IN ('completed','filed_stored')");
+  }
   addEq("tr.physical_location", params.physicalLocation);
   if (params.assignedEmployeeId && isUuid(params.assignedEmployeeId)) {
     values.push(params.assignedEmployeeId);
@@ -1081,6 +1136,8 @@ export async function listTitleOperationsSearch(
             tr.assigned_employee_id, u.name AS assigned_employee_name,
             tr.physical_location, tr.physical_custodian, tr.physical_location_verified,
             tr.physical_location_updated_at, tr.status_entered_at, tr.next_required_action,
+            tr.action_due_date::text AS action_due_date, tr.waiting_on, tr.waiting_reason,
+            tr.follow_up_date::text AS follow_up_date, tr.last_follow_up_at, tr.follow_up_notes,
             tr.status_entered_at::date AS stage_since,
             EXTRACT(EPOCH FROM (now() - tr.status_entered_at)) / 86400 AS days_in_stage_raw,
             (SELECT COUNT(*)::int FROM title_exceptions x WHERE x.vehicle_id = v.id AND x.status = 'open') AS open_exceptions,
@@ -1114,6 +1171,7 @@ export async function listTitleOperationsSearch(
       last_movement_at: iso(row.last_movement_at),
       physical_location_updated_at: iso(row.physical_location_updated_at),
       status_entered_at: iso(row.status_entered_at),
+      last_follow_up_at: iso(row.last_follow_up_at),
     };
   });
   return { records, total: records.length, settings };
@@ -1139,7 +1197,7 @@ export async function getTitleOperationsDashboard(scope: LocationScope = { mode:
   values.push(...scopeClause.params);
   const rows = await query<Record<string, unknown>>(
     `SELECT tr.id, tr.processing_status, tr.status_entered_at, tr.physical_location, tr.physical_location_verified,
-            tr.title_state, tr.title_transaction_type,
+            tr.title_state, tr.title_transaction_type, tr.follow_up_date, tr.waiting_on,
             v.id AS vehicle_id, v.created_at AS vehicle_created_at,
             (SELECT COUNT(*)::int FROM title_exceptions x WHERE x.vehicle_id = v.id AND x.status = 'open') AS open_exceptions,
             EXISTS (SELECT 1 FROM title_bmv_submissions s WHERE s.vehicle_id = v.id AND s.bmv_status = 'rejected') AS has_rejected_submission,
@@ -1171,6 +1229,8 @@ export async function getTitleOperationsDashboard(scope: LocationScope = { mode:
   const missingDocuments = rows.filter((row) => row.has_configured_missing_doc === true || row.processing_status === "awaiting_documents").length;
   const rejected = rows.filter((row) => row.processing_status === "bmv_rejected" || row.has_rejected_submission === true).length;
   const missingEarnings = rows.filter((row) => row.missing_earning === true).length;
+  const todayIso = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+  const overdueFollowUps = rows.filter((row) => row.follow_up_date && String(row.follow_up_date).slice(0, 10) < todayIso && !["completed", "filed_stored"].includes(String(row.processing_status))).length;
   const cards = [
     { key: "new", label: "New Titles", count: rows.filter((row) => now - new Date(String(row.vehicle_created_at)).getTime() <= 7 * 86_400_000).length, href: "/vehicles?newTitles=1", tone: "blue" },
     { key: "awaiting_processing", label: "Awaiting Processing", count: countByStatus(DASHBOARD_STATUS_GROUPS.awaiting_processing), href: "/vehicles?processingGroup=awaiting_processing", tone: "yellow" },
@@ -1183,6 +1243,7 @@ export async function getTitleOperationsDashboard(scope: LocationScope = { mode:
     { key: "unknown_location", label: "Unknown Physical Location", count: unknownLocation.length, href: "/vehicles?unverifiedLocation=1", tone: "red" },
     { key: "overdue", label: "Overdue Titles", count: overdue.length, href: "/vehicles?aging=overdue", tone: "red" },
     { key: "missing_earnings", label: "Missing Earnings", count: missingEarnings, href: "/vehicles?missingEarnings=1", tone: "purple" },
+    { key: "overdue_followups", label: "Overdue Follow-ups", count: overdueFollowUps, href: "/vehicles?overdueFollowUps=1", tone: "red" },
   ];
   return {
     settings,

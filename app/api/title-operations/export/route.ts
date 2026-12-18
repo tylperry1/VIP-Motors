@@ -30,6 +30,8 @@ export async function GET(request: Request) {
         unverifiedLocation: url.searchParams.get("unverifiedLocation") === "1",
         bmvRejected: url.searchParams.get("bmvRejected") === "1",
         newTitles: url.searchParams.get("newTitles") === "1",
+        overdueFollowUps: url.searchParams.get("overdueFollowUps") === "1",
+        waitingOn: url.searchParams.get("waitingOn") ?? "",
       },
       accessLocationScope(access),
     );
@@ -52,7 +54,7 @@ ${data.records.map((row) => `<section class="sheet"><h2>${String(row.vehicle_lab
     const headers = [
       "VIN", "Vehicle", "Processing Status", "Transaction Type", "Dealership", "Title Number",
       "Physical Location", "Location Verified", "Custodian", "Assigned Employee", "Next Action",
-      "Days In Stage", "Aging", "Open Exceptions", "Latest BMV Status", "Earning Status", "Last Movement",
+      "Days In Stage", "Aging", "Open Exceptions", "Latest BMV Status", "Earning Status", "Last Movement", "Waiting On", "Follow-up Date", "Next Action Due",
     ];
     const lines = [headers.map(csvCell).join(",")];
     for (const row of data.records) {
@@ -61,6 +63,7 @@ ${data.records.map((row) => `<section class="sheet"><h2>${String(row.vehicle_lab
         row.title_number, row.physical_location, row.physical_location_verified ? "yes" : "no", row.physical_custodian,
         row.assigned_employee_name, row.next_required_action, row.days_in_stage, row.aging_level,
         row.open_exceptions, row.latest_bmv_status, row.latest_earnings_status, row.last_movement_at,
+        row.waiting_on, row.follow_up_date, row.action_due_date,
       ].map(csvCell).join(","));
     }
     return new Response(lines.join("\n"), {

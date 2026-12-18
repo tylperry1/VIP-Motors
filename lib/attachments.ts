@@ -159,6 +159,8 @@ const ATTACHMENT_PARENT_SQL: Record<string, string> = {
     "SELECT v.dealership_location_id AS location_id FROM title_records t JOIN vehicles v ON v.id = t.vehicle_id WHERE t.id = $1 AND t.deleted_at IS NULL AND v.deleted_at IS NULL LIMIT 1",
   title_transaction:
     "SELECT COALESCE(t.dealership_location_id, v.dealership_location_id) AS location_id FROM title_transactions t LEFT JOIN vehicles v ON v.id = t.vehicle_id WHERE t.id = $1 AND t.deleted_at IS NULL LIMIT 1",
+  title_submission_batch:
+    "SELECT v.dealership_location_id AS location_id FROM title_submission_batches b JOIN title_submission_batch_items i ON i.batch_id = b.id JOIN vehicles v ON v.id = i.vehicle_id WHERE b.id = $1 LIMIT 1",
   customer_transfer:
     "SELECT COALESCE(ct.dealership_location_id, v.dealership_location_id) AS location_id FROM customer_transfers ct LEFT JOIN vehicles v ON v.id = ct.vehicle_id WHERE ct.id = $1 AND ct.deleted_at IS NULL LIMIT 1",
   expense:
@@ -269,6 +271,7 @@ async function entityExists(entityType: AttachmentEntityType, entityId: string):
     vehicle: "vehicles",
     title_record: "title_records",
     title_transaction: "title_transactions",
+    title_submission_batch: "title_submission_batches",
     customer_transfer: "customer_transfers",
     customer: "customers",
     dealer: "dealers",

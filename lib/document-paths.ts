@@ -5,6 +5,7 @@ export type AttachmentEntityType =
   | "vehicle"
   | "title_record"
   | "title_transaction"
+  | "title_submission_batch"
   | "customer_transfer"
   | "expense"
   | "customer"
@@ -17,6 +18,7 @@ const ENTITY_TYPES: AttachmentEntityType[] = [
   "vehicle",
   "title_record",
   "title_transaction",
+  "title_submission_batch",
   "customer_transfer",
   "expense",
   "customer",

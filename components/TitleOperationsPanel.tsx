@@ -10,6 +10,7 @@ import {
   TITLE_EXCEPTION_PRIORITIES,
   TITLE_EXCEPTION_TYPES,
   TITLE_PROCESSING_STATUSES,
+  TITLE_WAITING_ON,
   TITLE_TRANSACTION_CATEGORIES,
 } from "@/lib/constants";
 import { formatDate, formatDateTime, formatMoney } from "@/lib/format";
@@ -99,6 +100,11 @@ export function TitleOperationsPanel({
   const [transactionType, setTransactionType] = useState(initialBundle.vehicle.title_transaction_type ?? "");
   const [assignedId, setAssignedId] = useState(initialBundle.vehicle.assigned_employee_id ?? "");
   const [nextAction, setNextAction] = useState(initialBundle.vehicle.next_required_action ?? "");
+  const [actionDueDate, setActionDueDate] = useState(initialBundle.vehicle.action_due_date ?? "");
+  const [waitingOn, setWaitingOn] = useState(initialBundle.vehicle.waiting_on ?? "");
+  const [waitingReason, setWaitingReason] = useState(initialBundle.vehicle.waiting_reason ?? "");
+  const [followUpDate, setFollowUpDate] = useState(initialBundle.vehicle.follow_up_date ?? "");
+  const [followUpNotes, setFollowUpNotes] = useState(initialBundle.vehicle.follow_up_notes ?? "");
   const [newCustodyLocation, setNewCustodyLocation] = useState("");
   const [fileInputKey, setFileInputKey] = useState(0);
 
@@ -108,6 +114,11 @@ export function TitleOperationsPanel({
     setTransactionType(initialBundle.vehicle.title_transaction_type ?? "");
     setAssignedId(initialBundle.vehicle.assigned_employee_id ?? "");
     setNextAction(initialBundle.vehicle.next_required_action ?? "");
+    setActionDueDate(initialBundle.vehicle.action_due_date ?? "");
+    setWaitingOn(initialBundle.vehicle.waiting_on ?? "");
+    setWaitingReason(initialBundle.vehicle.waiting_reason ?? "");
+    setFollowUpDate(initialBundle.vehicle.follow_up_date ?? "");
+    setFollowUpNotes(initialBundle.vehicle.follow_up_notes ?? "");
   }, [initialBundle]);
 
   useEffect(() => {
@@ -166,6 +177,11 @@ export function TitleOperationsPanel({
           title_transaction_type: transactionType || null,
           assigned_employee_id: assignedId || null,
           next_required_action: nextAction,
+          action_due_date: actionDueDate || null,
+          waiting_on: waitingOn || null,
+          waiting_reason: waitingReason || null,
+          follow_up_date: followUpDate || null,
+          follow_up_notes: followUpNotes || null,
         }),
       });
       const data = (await response.json().catch(() => ({}))) as { bundle?: TitleOperationsBundle; error?: string };
@@ -301,6 +317,9 @@ export function TitleOperationsPanel({
             <Field label="Assigned employee">{v.assigned_employee_name || "—"}</Field>
             <Field label="Last movement">{v.previous_physical_location ? `From ${v.previous_physical_location}` : "No movement yet"}</Field>
             <Field label="Next required action">{v.next_required_action || bundle.next_actions[0] || "—"}</Field>
+            <Field label="Action due date">{v.action_due_date ? formatDate(String(v.action_due_date).slice(0, 10)) : "—"}</Field>
+            <Field label="Waiting on">{v.waiting_on ? TITLE_WAITING_ON.label(v.waiting_on) : "—"}{v.waiting_reason ? ` · ${v.waiting_reason}` : ""}</Field>
+            <Field label="Next follow-up">{v.follow_up_date ? formatDate(String(v.follow_up_date).slice(0, 10)) : "—"}{v.last_follow_up_at ? ` · last ${formatDate(String(v.last_follow_up_at).slice(0, 10))}` : ""}</Field>
             <Field label="Stage since">{formatDate(String(v.status_entered_at).slice(0, 10))}</Field>
             <Field label="Customer">{v.customer_name || "—"}</Field>
           </dl>
@@ -331,10 +350,47 @@ export function TitleOperationsPanel({
                 </div>
                 <div>
                   <label htmlFor="ops-next" className="label">Next required action</label>
-                  <input id="ops-next" className="input" value={nextAction} onChange={(event) => setNextAction(event.target.value)} placeholder="e.g. Collect signed title" />
+                  <input id="ops-next" className="input" value={nextAction} onChange={(event) => setNextAction(event.target.value)} placeholder={bundle.next_actions[0] || "e.g. Collect signed title"} />
+                </div>
+                <div>
+                  <label htmlFor="ops-due" className="label">Action due date</label>
+                  <input id="ops-due" type="date" className="input" value={actionDueDate} onChange={(event) => setActionDueDate(event.target.value)} />
+                </div>
+                <div>
+                  <label htmlFor="ops-waiting" className="label">Waiting on</label>
+                  <select id="ops-waiting" className="input" value={waitingOn} onChange={(event) => setWaitingOn(event.target.value)}>
+                    <option value="">Not waiting on anyone</option>
+                    {TITLE_WAITING_ON.items.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="ops-followup" className="label">Next follow-up date</label>
+                  <input id="ops-followup" type="date" className="input" value={followUpDate} onChange={(event) => setFollowUpDate(event.target.value)} />
+                </div>
+                <div className="sm:col-span-2">
+                  <label htmlFor="ops-waiting-reason" className="label">What is needed / who is providing it</label>
+                  <input id="ops-waiting-reason" className="input" value={waitingReason} onChange={(event) => setWaitingReason(event.target.value)} placeholder="e.g. Auction is sending the original title" />
+                </div>
+                <div className="sm:col-span-2">
+                  <label htmlFor="ops-followup-notes" className="label">Follow-up notes</label>
+                  <input id="ops-followup-notes" className="input" value={followUpNotes} onChange={(event) => setFollowUpNotes(event.target.value)} placeholder="Notes for the next follow-up" />
                 </div>
               </div>
-              <button type="submit" className="btn-primary mt-3" disabled={busy}>{busy ? "Saving…" : "Save workflow"}</button>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button type="submit" className="btn-primary" disabled={busy}>{busy ? "Saving…" : "Save workflow"}</button>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  disabled={busy}
+                  onClick={() => void postAction({ action: "follow_up", follow_up_date: followUpDate || null, follow_up_notes: followUpNotes || null, waiting_on: waitingOn || null, waiting_reason: waitingReason || null }, "Follow-up logged. Status was not changed.")}
+                >
+                  Log follow-up performed
+                </button>
+                <a href={`/api/vehicles/${vehicleId}/qr-label`} target="_blank" rel="noreferrer" className="btn-secondary">
+                  Print QR folder label
+                </a>
+              </div>
+              <p className="mt-1 text-[11px] text-slate-500">Logging a follow-up records the date and notes only. It does not mark the title complete or change its status.</p>
             </form>
           ) : null}
 

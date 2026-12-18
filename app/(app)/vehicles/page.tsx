@@ -16,6 +16,7 @@ import {
 } from "@/lib/constants";
 import { TitleBulkOperations } from "@/components/TitleBulkOperations";
 import { listCustodyLocations } from "@/lib/title-operations";
+import { listBmvLocations } from "@/lib/bmv-locations";
 import { query } from "@/lib/db";
 import { formatDate } from "@/lib/format";
 import { listLocations } from "@/lib/locations";
@@ -47,17 +48,20 @@ type SearchParams = Promise<{
   missingEarnings?: string;
   unverifiedLocation?: string;
   bmvRejected?: string;
+  overdueFollowUps?: string;
+  waitingOn?: string;
 }>;
 
 export default async function VehiclesPage({ searchParams }: { searchParams: SearchParams }) {
   const user = await requirePageUser();
   const params = await searchParams;
   const truthy = (value?: string) => value === "1" || value === "true" || value === "yes";
-  const [location, allLocations, custodyLocations, employees] = await Promise.all([
+  const [location, allLocations, custodyLocations, employees, bmvLocations] = await Promise.all([
     resolveLocationFilter(params.locations),
     listLocations(),
     listCustodyLocations().catch(() => []),
     query<{ id: string; name: string }>("SELECT id, name FROM users WHERE is_active = true ORDER BY lower(name) ASC LIMIT 300").catch(() => []),
+    listBmvLocations({ includeInactive: false }).catch(() => []),
   ]);
   const filters = {
     search: params.search ?? "",
@@ -81,6 +85,8 @@ export default async function VehiclesPage({ searchParams }: { searchParams: Sea
     missingEarnings: truthy(params.missingEarnings),
     unverifiedLocation: truthy(params.unverifiedLocation),
     bmvRejected: truthy(params.bmvRejected),
+    overdueFollowUps: truthy(params.overdueFollowUps),
+    waitingOn: params.waitingOn ?? "",
   };
   const result = await listVehicles(filters);
   const physicalLocations = Array.from(
@@ -281,6 +287,8 @@ export default async function VehiclesPage({ searchParams }: { searchParams: Sea
         {filters.missingEarnings ? <input type="hidden" name="missingEarnings" value="1" /> : null}
         {filters.unverifiedLocation ? <input type="hidden" name="unverifiedLocation" value="1" /> : null}
         {filters.bmvRejected ? <input type="hidden" name="bmvRejected" value="1" /> : null}
+        {filters.overdueFollowUps ? <input type="hidden" name="overdueFollowUps" value="1" /> : null}
+        {filters.waitingOn ? <input type="hidden" name="waitingOn" value={filters.waitingOn} /> : null}
         <div className="flex flex-wrap items-center gap-2 sm:col-span-2 lg:col-span-4">
           <button type="submit" className="btn-primary flex-1 min-[420px]:flex-none">
             Filter
@@ -298,6 +306,7 @@ export default async function VehiclesPage({ searchParams }: { searchParams: Sea
       <TitleBulkOperations
         employees={employees}
         custodyLocations={custodyLocations.filter((loc) => loc.active)}
+        bmvLocations={bmvLocations.filter((loc) => loc.active).map((loc) => ({ id: loc.id, name: loc.name }))}
         exportQuery={new URLSearchParams(Object.entries(params).filter(([, value]) => typeof value === "string" && value) as Array<[string, string]>).toString()}
       />
 

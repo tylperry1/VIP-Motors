@@ -52,6 +52,10 @@ export async function POST(request: Request, { params }: Params) {
     const loadBundle = () => getTitleOperationsBundle(id, scope, { maskCompensation, viewerId: user.id });
     const body = await readJson(request);
     const action = text(body.action);
+    if (action === "follow_up") {
+      await updateTitleOperations(id, user, { ...body, log_follow_up: true }, scope);
+      return Response.json({ ok: true, bundle: await loadBundle() });
+    }
     if (action === "movement") {
       const movement = await recordTitleMovement(id, user, body, scope);
       return Response.json({ ok: true, movement, bundle: await loadBundle() }, { status: 201 });

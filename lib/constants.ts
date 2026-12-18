@@ -170,6 +170,18 @@ export const TITLE_EXCEPTION_PRIORITIES = optionList([
   { value: "urgent", label: "Urgent", tone: "red" },
 ] as const);
 
+export const TITLE_WAITING_ON = optionList([
+  { value: "auction", label: "Auction" },
+  { value: "customer", label: "Customer" },
+  { value: "dealership", label: "Dealership" },
+  { value: "bmv", label: "BMV" },
+  { value: "lienholder", label: "Lienholder" },
+  { value: "shipping", label: "Shipping / Courier" },
+  { value: "employee", label: "Employee" },
+  { value: "missing_document", label: "Missing Document" },
+  { value: "other", label: "Other" },
+] as const);
+
 export const BMV_SUBMISSION_STATUSES = optionList([
   { value: "submitted", label: "Submitted", tone: "blue" },
   { value: "pending", label: "Pending at BMV", tone: "yellow" },

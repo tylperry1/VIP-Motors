@@ -138,6 +138,8 @@ export type VehicleFilters = {
   missingEarnings?: boolean;
   unverifiedLocation?: boolean;
   bmvRejected?: boolean;
+  overdueFollowUps?: boolean;
+  waitingOn?: string;
 };
 
 function buildWhere(filters: VehicleFilters) {
@@ -187,6 +189,8 @@ function buildWhere(filters: VehicleFilters) {
   }
   if (filters.transactionType) add("t.title_transaction_type = $?", filters.transactionType);
   if (filters.exception) add("EXISTS (SELECT 1 FROM title_exceptions x WHERE x.vehicle_id = v.id AND x.status = 'open')", true);
+  if (filters.waitingOn) add("t.waiting_on = $?", filters.waitingOn);
+  if (filters.overdueFollowUps) extra.push("t.follow_up_date IS NOT NULL AND t.follow_up_date < CURRENT_DATE AND t.processing_status NOT IN ('completed','filed_stored')");
   if (filters.newTitles) extra.push("v.created_at >= now() - interval '7 days'");
   if (filters.unverifiedLocation) {
     extra.push("(t.physical_location_verified = false OR NULLIF(btrim(COALESCE(t.physical_location, '')), '') IS NULL OR t.physical_location = 'Unknown / Needs Verification')");

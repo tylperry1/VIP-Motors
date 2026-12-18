@@ -3776,6 +3776,7 @@ export type ReconciliationReport = {
     missing_from_payroll: number;
     payment_discrepancies: number;
     outstanding_discrepancies: number;
+    unresolved_adjustments: number;
   };
   missing_earnings: Array<Record<string, unknown>>;
   orphan_earnings: Array<Record<string, unknown>>;
@@ -3788,6 +3789,7 @@ export type ReconciliationReport = {
   missing_from_payroll: Array<Record<string, unknown>>;
   payment_discrepancies: Array<Record<string, unknown>>;
   outstanding_discrepancies: Array<Record<string, unknown>>;
+  unresolved_adjustments: Array<Record<string, unknown>>;
 };
 
 /** Administrative reconciliation report. Read-only; retries go through retryFailedEarningGeneration. */
@@ -3944,6 +3946,15 @@ export async function getEarningsReconciliationReport(
       WHERE ABS(snap.remaining_unpaid - (COALESCE(earn.net, 0) - COALESCE(alloc.allocated, 0))) > 0.009
       LIMIT 300`,
   );
+  const adjustmentRows = await query<Record<string, unknown>>(
+    `SELECT e.id AS earnings_id, e.submission_id, e.user_id,
+            e.adjustment_total,
+            COALESCE((SELECT SUM(a.amount_delta) FROM employee_title_earning_adjustments a WHERE a.earning_id = e.id), 0) AS recorded_adjustment_total
+       FROM employee_title_earnings e
+      WHERE e.status = 'active'
+        AND ABS(COALESCE(e.adjustment_total, 0) - COALESCE((SELECT SUM(a.amount_delta) FROM employee_title_earning_adjustments a WHERE a.earning_id = e.id), 0)) > 0.009
+      LIMIT 300`,
+  ).catch(() => [] as Array<Record<string, unknown>>);
   const counts = {
     missing_earnings: missingRows.length,
     orphan_earnings: orphanRows.length,
@@ -3956,6 +3967,7 @@ export async function getEarningsReconciliationReport(
     missing_from_payroll: missingPayrollRows.length,
     payment_discrepancies: paymentRows.length,
     outstanding_discrepancies: outstandingRows.length,
+    unresolved_adjustments: adjustmentRows.length,
   };
   return {
     generated_at: new Date().toISOString(),
@@ -3971,6 +3983,7 @@ export async function getEarningsReconciliationReport(
     missing_from_payroll: missingPayrollRows,
     payment_discrepancies: paymentRows,
     outstanding_discrepancies: outstandingRows,
+    unresolved_adjustments: adjustmentRows,
   };
 }
 

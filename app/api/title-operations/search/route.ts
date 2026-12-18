@@ -30,6 +30,8 @@ export async function GET(request: Request) {
         unverifiedLocation: truthy(url.searchParams.get("unverifiedLocation")),
         bmvRejected: truthy(url.searchParams.get("bmvRejected")),
         newTitles: truthy(url.searchParams.get("newTitles")),
+        overdueFollowUps: truthy(url.searchParams.get("overdueFollowUps")),
+        waitingOn: url.searchParams.get("waitingOn") ?? "",
       },
       accessLocationScope(access),
     );

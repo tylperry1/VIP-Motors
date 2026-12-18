@@ -17,6 +17,7 @@ type Report = {
   missing_from_payroll: Array<Record<string, unknown>>;
   payment_discrepancies: Array<Record<string, unknown>>;
   outstanding_discrepancies: Array<Record<string, unknown>>;
+  unresolved_adjustments?: Array<Record<string, unknown>>;
 };
 
 const SECTIONS: Array<{ key: keyof Report; countKey: string; title: string; hint: string }> = [
@@ -30,6 +31,7 @@ const SECTIONS: Array<{ key: keyof Report; countKey: string; title: string; hint
   { key: "outstanding_discrepancies", countKey: "outstanding_discrepancies", title: "Outstanding balance discrepancies", hint: "Weekly payroll snapshot outstanding differs from current earnings minus allocations." },
   { key: "needs_review", countKey: "needs_review", title: "Rejected submissions flagged for review", hint: "BMV rejections are flagged, not automatically reversed." },
   { key: "calculation_review", countKey: "calculation_review", title: "Calculation review", hint: "Active earnings with a missing rate or negative amount." },
+  { key: "unresolved_adjustments", countKey: "unresolved_adjustments", title: "Unresolved adjustments", hint: "Earning adjustment total does not match audited adjustment records." },
   { key: "orphan_earnings", countKey: "orphan_earnings", title: "Orphan earnings", hint: "Earnings whose submission or vehicle no longer exists." },
 ];
 

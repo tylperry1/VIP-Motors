@@ -16,6 +16,7 @@ import { formatDaysRemaining } from "@/lib/title-deadline-calc";
 import { getTitleDeadlineDashboard } from "@/lib/title-deadlines";
 import { stateLabel } from "@/lib/constants";
 import { getTitleOperationsDashboard } from "@/lib/title-operations";
+import { getMyWorkToday } from "@/lib/title-operations-workflows";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Dashboard" };
@@ -26,12 +27,13 @@ export default async function DashboardPage() {
   const location = await resolveLocationFilter();
   const canSeeVehicles = accessHas(access, "vehicles:view") || accessHas(access, "titles:view");
   const canSeeTransfers = accessHas(access, "transfers:view");
-  const [data, deadlineDashboard, earnings, submissions, titleOps] = await Promise.all([
+  const [data, deadlineDashboard, earnings, submissions, titleOps, myWork] = await Promise.all([
     getDashboardData(user, location.scope),
     getTitleDeadlineDashboard(location.scope, 8),
     getEarningsDashboard({ viewerId: user.id, viewerRole: access.role, canViewAll: false }).catch(() => null),
     listSubmissionEarnings({ userId: user.id, limit: 5 }).catch(() => []),
     canSeeVehicles ? getTitleOperationsDashboard(location.scope).catch(() => null) : Promise.resolve(null),
+    getMyWorkToday(user, location.scope).catch((error) => { console.error("myWorkToday failed", error); return null; }),
   ]);
 
   const stats = [
@@ -120,6 +122,85 @@ export default async function DashboardPage() {
           )}
         </div>
       </section>
+
+      {myWork ? (
+        <section className="card mt-4 p-4" aria-labelledby="dashboard-my-work-today" data-my-work-today="1">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h2 id="dashboard-my-work-today" className="text-base font-semibold text-slate-900">My work today</h2>
+              <p className="mt-0.5 text-xs text-slate-500">Titles assigned to you, next actions, follow-ups and exceptions in your dealership locations.</p>
+            </div>
+            <Link href="/vehicles?assignedEmployeeId=${user.id}" className="btn-secondary px-2.5 py-1.5 text-xs">Open my titles</Link>
+          </div>
+          <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-5">
+            <Link href="/vehicles?assignedEmployeeId=${user.id}" className="rounded-lg border border-slate-200 bg-slate-50 p-2.5">
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Assigned titles</p>
+              <p className="mt-0.5 text-xl font-extrabold text-slate-900">{myWork.counts.assigned}</p>
+            </Link>
+            <Link href="/vehicles?exception=1" className="rounded-lg border border-slate-200 bg-slate-50 p-2.5">
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Unresolved exceptions</p>
+              <p className="mt-0.5 text-xl font-extrabold text-slate-900">{myWork.counts.unresolved_exceptions}</p>
+            </Link>
+            <Link href="/vehicles?assignedEmployeeId=${user.id}" className="rounded-lg border border-slate-200 bg-slate-50 p-2.5">
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Due today</p>
+              <p className="mt-0.5 text-xl font-extrabold text-slate-900">{myWork.counts.due_today}</p>
+            </Link>
+            <Link href="/vehicles?overdueFollowUps=1" className={`rounded-lg border p-2.5 ${myWork.counts.overdue_follow_ups > 0 ? "border-red-200 bg-red-50" : "border-slate-200 bg-slate-50"}`}>
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Overdue follow-ups</p>
+              <p className="mt-0.5 text-xl font-extrabold text-slate-900">{myWork.counts.overdue_follow_ups}</p>
+            </Link>
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5">
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Earnings today</p>
+              <p className="mt-0.5 text-xl font-extrabold text-slate-900">{formatMoney(myWork.earnings_today.amount)}</p>
+              <p className="text-[10px] text-slate-500">{myWork.earnings_today.count} qualifying</p>
+            </div>
+          </div>
+          <div className="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-2">
+            <div>
+              <h3 className="text-xs font-bold uppercase tracking-wide text-slate-500">Next actions</h3>
+              {myWork.next_actions.length === 0 ? (
+                <p className="mt-1 text-xs text-slate-500">No assigned titles need action right now.</p>
+              ) : (
+                <ul className="mt-1 divide-y divide-slate-100 text-xs">
+                  {myWork.next_actions.slice(0, 6).map((item) => (
+                    <li key={String(item.vehicle_id)} className="flex flex-wrap items-center justify-between gap-2 py-1.5">
+                      <Link href={`/vehicles/${item.vehicle_id}#title-operations`} className="font-semibold text-slate-900 hover:text-brand-700">
+                        {String(item.vehicle_label || item.vin)}
+                      </Link>
+                      <span className="text-slate-500">
+                        {String(item.next_required_action || item.waiting_reason || "Review next step")}
+                        {item.action_due_date ? ` · due ${formatDate(String(item.action_due_date))}` : ""}
+                        {item.follow_up_date ? ` · follow up ${formatDate(String(item.follow_up_date))}` : ""}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+            <div>
+              <h3 className="text-xs font-bold uppercase tracking-wide text-slate-500">Follow-ups and exceptions</h3>
+              {myWork.overdue_follow_ups.length === 0 && myWork.open_exceptions.length === 0 ? (
+                <p className="mt-1 text-xs text-slate-500">No overdue follow-ups or open exceptions assigned to you.</p>
+              ) : (
+                <ul className="mt-1 divide-y divide-slate-100 text-xs">
+                  {myWork.overdue_follow_ups.slice(0, 3).map((item) => (
+                    <li key={`fu-${String(item.vehicle_id)}`} className="flex items-center justify-between gap-2 py-1.5">
+                      <Link href={`/vehicles/${item.vehicle_id}#title-operations`} className="font-semibold text-red-800 hover:underline">{String(item.vehicle_label || item.vin)}</Link>
+                      <span className="text-red-700">Follow-up due {formatDate(String(item.follow_up_date))}</span>
+                    </li>
+                  ))}
+                  {myWork.open_exceptions.slice(0, 3).map((item) => (
+                    <li key={`ex-${String(item.id)}`} className="flex items-center justify-between gap-2 py-1.5">
+                      <Link href={`/vehicles/${item.vehicle_id}#title-operations`} className="font-semibold text-slate-900 hover:underline">{String(item.vehicle_label || item.vin)}</Link>
+                      <span className="text-slate-500">{String(item.description).slice(0, 80)}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+        </section>
+      ) : null}
 
       {canSeeVehicles || canSeeTransfers ? (
       <>

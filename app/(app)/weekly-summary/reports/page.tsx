@@ -11,6 +11,8 @@ import { resolveLocationFilter } from "@/lib/location-filter";
 import { canSupervise } from "@/lib/roles";
 import { isUuid } from "@/lib/validation";
 import { WEEKLY_STATUS_TONE, listSubmittedRevisions } from "@/lib/weekly-summary";
+import { getTitleOperationsPerformance } from "@/lib/title-operations-workflows";
+import { TITLE_PROCESSING_STATUSES, TITLE_TRANSACTION_CATEGORIES } from "@/lib/constants";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Weekly Report History" };
@@ -18,6 +20,13 @@ export const metadata: Metadata = { title: "Weekly Report History" };
 type SearchParams = Promise<{
   userId?: string;
   bmvLocationId?: string;
+  reportEmployeeId?: string;
+  reportDealershipId?: string;
+  reportType?: string;
+  reportState?: string;
+  reportStatus?: string;
+  reportFrom?: string;
+  reportTo?: string;
   locations?: string | string[];
 }>;
 
@@ -43,6 +52,21 @@ export default async function WeeklyReportHistoryPage({ searchParams }: { search
   const bmvQuery = bmvLocationId ? `bmvLocationId=${encodeURIComponent(bmvLocationId)}` : "";
   const locationQuery = [baseLocationQuery, bmvQuery].filter(Boolean).join("&");
   const locationSuffix = locationQuery ? `&${locationQuery}` : "";
+  const performance = await getTitleOperationsPerformance(
+    {
+      employeeId: supervise && typeof params.reportEmployeeId === "string" && isUuid(params.reportEmployeeId) ? params.reportEmployeeId : !supervise ? user.id : undefined,
+      dealershipId: typeof params.reportDealershipId === "string" && isUuid(params.reportDealershipId) ? params.reportDealershipId : undefined,
+      transactionType: typeof params.reportType === "string" ? params.reportType : undefined,
+      state: typeof params.reportState === "string" ? params.reportState : undefined,
+      processingStatus: typeof params.reportStatus === "string" ? params.reportStatus : undefined,
+      from: typeof params.reportFrom === "string" ? params.reportFrom : undefined,
+      to: typeof params.reportTo === "string" ? params.reportTo : undefined,
+    },
+    location.scope,
+  ).catch(() => null);
+  const distinctStates = await query<{ state: string }>(
+    "SELECT DISTINCT title_state AS state FROM title_records WHERE title_state IS NOT NULL AND deleted_at IS NULL ORDER BY title_state",
+  );
   const revisions = await listSubmittedRevisions({
     viewerId: user.id,
     canViewAll: supervise,
@@ -112,6 +136,108 @@ export default async function WeeklyReportHistoryPage({ searchParams }: { search
           {bmvOffice ? ` · BMV office: ${bmvOffice.name}` : ""}
         </span>
       </form>
+
+      {performance ? (
+        <section className="card mt-4 p-4 sm:p-5" aria-labelledby="title-ops-performance" data-title-ops-performance="1">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h2 id="title-ops-performance" className="text-base font-semibold text-slate-900">Title operations performance</h2>
+              <p className="mt-0.5 text-xs text-slate-500">Internal processing time is shown separately from time waiting on outside parties.</p>
+            </div>
+            <span className="text-[11px] text-slate-500">{performance.metrics.total_titles} title(s) in scope</span>
+          </div>
+          <form method="get" action="/weekly-summary/reports" className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-5 lg:items-end">
+            {location.pageTokens.map((token, index) => <input key={token} type="hidden" name="locations" value={token} />)}
+            {supervise ? (
+              <div>
+                <label htmlFor="perf-employee" className="label">Employee</label>
+                <select id="perf-employee" name="reportEmployeeId" defaultValue={typeof params.reportEmployeeId === "string" ? params.reportEmployeeId : ""} className="input">
+                  <option value="">All employees</option>
+                  {employees.map((employee) => <option key={employee.id} value={employee.id}>{employee.name}</option>)}
+                </select>
+              </div>
+            ) : null}
+            <div>
+              <label htmlFor="perf-dealership" className="label">Dealership</label>
+              <select id="perf-dealership" name="reportDealershipId" defaultValue={typeof params.reportDealershipId === "string" ? params.reportDealershipId : ""} className="input">
+                <option value="">All dealerships</option>
+                {location.locations.map((loc) => <option key={loc.id} value={loc.id}>{loc.name}</option>)}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="perf-type" className="label">Transaction type</label>
+              <select id="perf-type" name="reportType" defaultValue={typeof params.reportType === "string" ? params.reportType : ""} className="input">
+                <option value="">All types</option>
+                {TITLE_TRANSACTION_CATEGORIES.items.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="perf-state" className="label">State</label>
+              <select id="perf-state" name="reportState" defaultValue={typeof params.reportState === "string" ? params.reportState : ""} className="input">
+                <option value="">All states</option>
+                {distinctStates.map((row) => <option key={row.state} value={row.state}>{row.state}</option>)}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="perf-status" className="label">Processing status</label>
+              <select id="perf-status" name="reportStatus" defaultValue={typeof params.reportStatus === "string" ? params.reportStatus : ""} className="input">
+                <option value="">All statuses</option>
+                {TITLE_PROCESSING_STATUSES.items.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="perf-from" className="label">From</label>
+              <input id="perf-from" type="date" name="reportFrom" defaultValue={typeof params.reportFrom === "string" ? params.reportFrom : ""} className="input" />
+            </div>
+            <div>
+              <label htmlFor="perf-to" className="label">To</label>
+              <input id="perf-to" type="date" name="reportTo" defaultValue={typeof params.reportTo === "string" ? params.reportTo : ""} className="input" />
+            </div>
+            <div className="flex flex-wrap items-end gap-2">
+              <button type="submit" className="btn-primary">Apply</button>
+              <Link href="/weekly-summary/reports" className="btn-secondary">Clear</Link>
+            </div>
+          </form>
+          <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-6">
+            {[
+              ["Acquisition → title receipt", performance.metrics.avg_acquisition_to_receipt_days],
+              ["Title receipt → BMV submission", performance.metrics.avg_receipt_to_submission_days],
+              ["BMV processing time", performance.metrics.avg_bmv_processing_days],
+              ["BMV return → filing", performance.metrics.avg_return_to_filing_days],
+              ["Internal processing age", performance.metrics.avg_internal_processing_days],
+              ["Waiting on outside parties", performance.metrics.avg_external_wait_days],
+            ].map(([label, value]) => (
+              <div key={String(label)} className="rounded-lg border border-slate-200 bg-slate-50 p-2.5">
+                <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">{String(label)}</p>
+                <p className="mt-0.5 text-lg font-extrabold text-slate-900">{value === null || value === undefined ? "—" : `${value} days`}</p>
+              </div>
+            ))}
+          </div>
+          <div className="mt-3 grid grid-cols-2 gap-2 text-xs sm:grid-cols-5">
+            <div className="rounded-lg border border-slate-200 p-2.5"><p className="text-slate-500">Outstanding titles</p><p className="text-lg font-bold text-slate-900">{performance.metrics.outstanding_titles}</p></div>
+            <div className="rounded-lg border border-slate-200 p-2.5"><p className="text-slate-500">Missing document titles</p><p className="text-lg font-bold text-slate-900">{performance.metrics.missing_document_titles}</p></div>
+            <div className="rounded-lg border border-slate-200 p-2.5"><p className="text-slate-500">Qualifying submissions</p><p className="text-lg font-bold text-slate-900">{performance.metrics.qualifying_submissions}</p></div>
+            <div className="rounded-lg border border-slate-200 p-2.5"><p className="text-slate-500">BMV rejection rate</p><p className="text-lg font-bold text-slate-900">{performance.metrics.bmv_rejection_rate}%</p></div>
+            <div className="rounded-lg border border-slate-200 p-2.5"><p className="text-slate-500">Compensation generated</p><p className="text-lg font-bold text-slate-900">{formatMoney(performance.metrics.compensation_generated)}</p></div>
+          </div>
+          <div className="mt-3 overflow-x-auto">
+            <table className="w-full min-w-[520px] text-left text-xs">
+              <thead><tr className="border-b border-slate-200 text-slate-500"><th className="py-1.5 pr-3">Employee</th><th className="py-1.5 pr-3">Titles</th><th className="py-1.5 pr-3">Qualifying submissions</th><th className="py-1.5 pr-3">Compensation generated</th><th className="py-1.5">Rejection rate</th></tr></thead>
+              <tbody>
+                {performance.metrics.titles_processed_per_employee.map((row) => (
+                  <tr key={row.employee_id ?? row.employee_name} className="border-b border-slate-100">
+                    <td className="py-1.5 pr-3 font-semibold text-slate-800">{row.employee_name}</td>
+                    <td className="py-1.5 pr-3 text-slate-700">{row.titles}</td>
+                    <td className="py-1.5 pr-3 text-slate-700">{row.qualifying_submissions}</td>
+                    <td className="py-1.5 pr-3 text-slate-700">{formatMoney(row.compensation_generated)}</td>
+                    <td className="py-1.5 text-slate-700">{row.rejection_rate}%</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      ) : null}
 
       <div className="mt-4 space-y-3 lg:hidden">
         {revisions.length === 0 ? (
