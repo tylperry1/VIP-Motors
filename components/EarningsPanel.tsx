@@ -77,7 +77,6 @@ export function EarningsPanel({
               defaultUserId={paymentContext.userId}
               defaultWeekStart={earnings.week_start}
               today={paymentContext.today}
-              className="min-h-[52px] text-base"
             />
           </div>
         ) : null}

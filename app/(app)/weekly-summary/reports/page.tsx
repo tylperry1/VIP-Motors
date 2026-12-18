@@ -154,24 +154,24 @@ export default async function WeeklyReportHistoryPage({ searchParams }: { search
                 {revision.submitted_by_name ? ` by ${revision.submitted_by_name}` : ""}
               </p>
               <div className="mt-3 grid grid-cols-2 gap-2">
-                <Link href={`/weekly-summary/reports/${revision.id}?${locationQuery}`} className="btn-primary w-full text-xs">
+                <Link href={`/weekly-summary/reports/${revision.id}?${locationQuery}`} className="btn-primary btn-sm w-full">
                   View report
                 </Link>
                 <a
                   href={`/api/weekly-summary/export?format=pdf&revisionId=${revision.id}${locationSuffix}`}
-                  className="btn-secondary w-full text-xs"
+                  className="btn-secondary btn-sm w-full"
                 >
                   PDF
                 </a>
                 <a
                   href={`/api/weekly-summary/export?format=xlsx&revisionId=${revision.id}${locationSuffix}`}
-                  className="btn-secondary w-full text-xs"
+                  className="btn-secondary btn-sm w-full"
                 >
                   Excel
                 </a>
                 <a
                   href={`/api/weekly-summary/receipts?revisionId=${revision.id}${locationSuffix}`}
-                  className="btn-secondary w-full text-xs"
+                  className="btn-secondary btn-sm w-full"
                 >
                   Receipts
                 </a>

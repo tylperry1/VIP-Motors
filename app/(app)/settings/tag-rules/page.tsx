@@ -27,11 +27,11 @@ export default async function TagRulesPage() {
             verification dates. Administrators only.
           </p>
         </div>
-        <div className="grid grid-cols-1 gap-2 min-[420px]:grid-cols-2 sm:flex sm:flex-wrap">
-          <Link href="/title-deadlines" className="btn-secondary w-full lg:w-auto">
+        <div className="action-group w-full sm:w-auto sm:shrink-0 sm:justify-end">
+          <Link href="/title-deadlines" className="btn-secondary w-full min-[420px]:w-auto">
             Customer Title Deadlines
           </Link>
-          <Link href="/settings/bmv-locations" className="btn-secondary w-full lg:w-auto">
+          <Link href="/settings/bmv-locations" className="btn-secondary w-full min-[420px]:w-auto">
             BMV Locations
           </Link>
         </div>

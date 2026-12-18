@@ -216,11 +216,11 @@ export default async function VehicleDetailPage({ params }: { params: Params }) 
             </Badge>
             <Badge tone={VEHICLE_STATUSES.tone(vehicle.status)}>{VEHICLE_STATUSES.label(vehicle.status)}</Badge>
           </div>
-          <div className="grid grid-cols-1 gap-2 min-[420px]:grid-cols-2 sm:flex sm:flex-wrap">
-            <Link href="/vehicles/new" className="btn-secondary w-full sm:w-auto">
+          <div className="action-group w-full sm:w-auto sm:justify-end">
+            <Link href="/vehicles/new" className="btn-secondary w-full min-[420px]:w-auto">
               Add another vehicle
             </Link>
-            <Link href={`/transfers/new?vehicleId=${vehicle.id}`} className="btn-primary w-full sm:w-auto">
+            <Link href={`/transfers/new?vehicleId=${vehicle.id}`} className="btn-primary w-full min-[420px]:w-auto">
               New Customer Transfer
             </Link>
           </div>

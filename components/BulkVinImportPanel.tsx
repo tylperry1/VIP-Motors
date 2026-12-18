@@ -161,9 +161,9 @@ export function BulkVinImportPanel({
           </div>
           <label
             htmlFor="bulk-vin-file"
-            className="inline-flex min-h-[44px] shrink-0 cursor-pointer items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50 focus-within:ring-2 focus-within:ring-brand-300"
+            className="btn-secondary shrink-0 cursor-pointer"
           >
-            <UploadIcon className="h-4 w-4" />
+            <UploadIcon />
             {fileName ? "Change file" : "Upload list"}
             <input
               ref={fileInputRef}
@@ -188,7 +188,7 @@ export function BulkVinImportPanel({
           </label>
           <textarea
             id="bulk-vin-input"
-            className="input min-h-[180px] w-full resize-y font-mono text-base leading-7 sm:text-sm"
+            className="input min-h-[180px] w-full resize-y font-mono leading-6"
             value={input}
             onChange={(event) => {
               setInput(event.target.value);
@@ -275,7 +275,7 @@ export function BulkVinImportPanel({
                 <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
                   <button
                     type="button"
-                    className="btn-primary min-h-[52px] w-full text-base sm:w-auto"
+                    className="btn-primary w-full sm:w-auto"
                     onClick={runImport}
                     disabled={busy !== null || !locationId}
                   >

@@ -42,12 +42,21 @@
 
 @layer components {
   .label {
-    @apply mb-2 block text-[13px] font-semibold text-slate-700;
+    @apply mb-1.5 block text-[13px] font-medium text-slate-700;
   }
 
   .input {
-    @apply w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 shadow-[0_1px_1px_rgba(15,23,42,0.03)] placeholder:text-slate-400 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-100 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-500;
-    min-height: 44px;
+    @apply w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 shadow-[0_1px_1px_rgba(15,23,42,0.03)] transition-[border-color,box-shadow] placeholder:text-slate-400 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-100 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-500;
+    min-height: 38px;
+  }
+
+  input.input[type="date"],
+  input.input[type="time"],
+  input.input[type="datetime-local"] {
+    height: 38px;
+    min-height: 38px;
+    padding-top: 0;
+    padding-bottom: 0;
   }
 
   .input-error {
@@ -58,27 +67,8 @@
     @apply mt-1 text-xs font-medium text-red-600;
   }
 
-  .btn-primary {
-    @apply inline-flex items-center justify-center gap-2 rounded-lg border border-brand-600 bg-gradient-to-b from-brand-400 to-brand-600 px-4 py-2.5 text-sm font-semibold text-[#1b160c] shadow-sm transition-colors hover:from-brand-300 hover:to-brand-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-300 disabled:cursor-not-allowed disabled:opacity-60;
-    min-height: 44px;
-  }
-
-  .btn-secondary {
-    @apply inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-200 disabled:cursor-not-allowed disabled:opacity-60;
-    min-height: 44px;
-  }
-
-  .btn-danger {
-    @apply inline-flex items-center justify-center gap-2 rounded-lg border border-red-200 bg-white px-4 py-2.5 text-sm font-semibold text-red-600 transition-colors hover:bg-red-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-100 disabled:cursor-not-allowed disabled:opacity-60;
-    min-height: 44px;
-  }
-
   .card {
     @apply rounded-xl border border-slate-200 bg-white shadow-card;
-  }
-
-  .icon-button {
-    @apply inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-300;
   }
 
   .nav-link {
@@ -132,9 +122,11 @@
   }
 
   /* Grid and flex children may shrink below their content width, so long
-     values and dropdown triggers cannot push the layout past the screen. */
-  main .grid > *,
-  main .flex > * {
+     values and dropdown triggers cannot push the layout past the screen.
+     Buttons are excluded: they keep their label width and their action group
+     wraps instead of compressing the label. */
+  main .grid > :not(.btn-primary):not(.btn-secondary):not(.btn-danger):not(.btn-tertiary):not(.btn-icon):not(.icon-button),
+  main .flex > :not(.btn-primary):not(.btn-secondary):not(.btn-danger):not(.btn-tertiary):not(.btn-icon):not(.icon-button) {
     min-width: 0;
   }
 
@@ -145,19 +137,17 @@
     max-width: 100%;
   }
 
-  /* The parent must also allow its child to shrink. */
-  main .grid > *,
-  main .flex > * {
-    min-width: 0;
-  }
-
-  /* Touch screens need a bigger hit area than the 32px desktop control. */
+  /* Mobile and touch screens keep a 44px hit area for fields. */
   @media (max-width: 1023px), (pointer: coarse) {
-    .icon-button {
-      height: 44px;
-      width: 44px;
+    .input {
       min-height: 44px;
-      min-width: 44px;
+    }
+
+    input.input[type="date"],
+    input.input[type="time"],
+    input.input[type="datetime-local"] {
+      height: 44px;
+      min-height: 44px;
     }
   }
 }
@@ -169,20 +159,510 @@
 }
 
 /* --------------------------------------------------------------------------
+   Button design system
+   One shared set of variants and sizes for every module. These rules sit
+   outside @layer utilities so legacy one-off height, padding, font-size and
+   uppercase classes cannot make buttons bulky or inconsistent again.
+
+   Variants: .btn-primary, .btn-secondary, .btn-tertiary, .btn-danger
+   Sizes:    .btn-sm (32px), standard (38px), .btn-lg (40px), .btn-icon
+   Touch:    all controls grow to 44px on mobile and coarse pointers.
+   -------------------------------------------------------------------------- */
+:root {
+  --btn-height-sm: 32px;
+  --btn-height: 38px;
+  --btn-height-primary: 40px;
+  --btn-height-icon: 36px;
+  --btn-radius: 8px;
+  --btn-radius-sm: 7px;
+  --btn-font-size: 13px;
+  --btn-font-size-sm: 12.5px;
+  --btn-font-size-lg: 14px;
+  --btn-padding-x: 14px;
+  --btn-padding-x-sm: 11px;
+  --btn-padding-x-lg: 16px;
+  --btn-gap: 6px;
+  --btn-gap-sm: 5px;
+  --btn-gap-lg: 7px;
+  --btn-gold-border: #9c7c3a;
+  --btn-gold-top: #cfb06a;
+  --btn-gold-bottom: #b28f45;
+  --btn-gold-top-hover: #d7bb7b;
+  --btn-gold-bottom-hover: #b8964c;
+  --btn-gold-top-active: #c4a45c;
+  --btn-gold-bottom-active: #a17f3b;
+  --btn-focus-ring: rgba(178, 143, 69, 0.38);
+}
+
+.btn-primary,
+.btn-secondary,
+.btn-danger,
+.btn-tertiary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--btn-gap);
+  box-sizing: border-box;
+  flex: 0 0 auto;
+  height: var(--btn-height);
+  min-height: var(--btn-height);
+  min-width: fit-content;
+  max-width: 100%;
+  padding: 0 var(--btn-padding-x);
+  border: 1px solid transparent;
+  border-radius: var(--btn-radius);
+  font-family: inherit;
+  font-size: var(--btn-font-size);
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: -0.005em;
+  text-align: center;
+  text-decoration: none;
+  text-transform: none;
+  white-space: nowrap;
+  vertical-align: middle;
+  cursor: pointer;
+  user-select: none;
+  -webkit-appearance: none;
+  appearance: none;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background-color 140ms ease,
+    background-image 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease,
+    box-shadow 140ms ease,
+    transform 80ms ease;
+}
+
+.btn-primary:active:not(:disabled),
+.btn-secondary:active:not(:disabled),
+.btn-danger:active:not(:disabled),
+.btn-tertiary:active:not(:disabled) {
+  transform: translateY(0.5px);
+}
+
+.btn-primary:focus-visible,
+.btn-secondary:focus-visible,
+.btn-danger:focus-visible,
+.btn-tertiary:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--btn-focus-ring);
+}
+
+.btn-primary:disabled,
+.btn-secondary:disabled,
+.btn-danger:disabled,
+.btn-tertiary:disabled,
+.btn-primary[aria-disabled="true"],
+.btn-secondary[aria-disabled="true"],
+.btn-danger[aria-disabled="true"],
+.btn-tertiary[aria-disabled="true"] {
+  cursor: not-allowed;
+  transform: none;
+  box-shadow: none;
+}
+
+/* Primary: restrained VIP Motors gold. */
+.btn-primary {
+  --btn-height: var(--btn-height-primary);
+  border-color: var(--btn-gold-border);
+  background-image: linear-gradient(180deg, var(--btn-gold-top) 0%, var(--btn-gold-bottom) 100%);
+  color: #1b160c;
+  box-shadow: 0 1px 2px rgba(24, 20, 12, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+
+.btn-primary:hover:not(:disabled):not([aria-disabled="true"]) {
+  border-color: #8d6a2c;
+  background-image: linear-gradient(180deg, var(--btn-gold-top-hover) 0%, var(--btn-gold-bottom-hover) 100%);
+}
+
+.btn-primary:active:not(:disabled):not([aria-disabled="true"]) {
+  border-color: #8d6a2c;
+  background-image: linear-gradient(180deg, var(--btn-gold-top-active) 0%, var(--btn-gold-bottom-active) 100%);
+}
+
+.btn-primary:disabled,
+.btn-primary[aria-disabled="true"] {
+  border-color: #c9bda4;
+  background-image: linear-gradient(180deg, #e2d8c3 0%, #d3c6ab 100%);
+  color: #6f6552;
+  opacity: 0.72;
+}
+
+/* Secondary: white surface, thin neutral border, navy text. */
+.btn-secondary {
+  border-color: #d6d3cb;
+  background-color: #ffffff;
+  color: #1e293b;
+  box-shadow: 0 1px 1px rgba(24, 20, 12, 0.04);
+}
+
+.btn-secondary:hover:not(:disabled):not([aria-disabled="true"]) {
+  border-color: #c4bfb4;
+  background-color: #f8f6f1;
+  color: #0f172a;
+}
+
+.btn-secondary:active:not(:disabled):not([aria-disabled="true"]) {
+  border-color: #b8b2a5;
+  background-color: #f1eee7;
+}
+
+.btn-secondary:disabled,
+.btn-secondary[aria-disabled="true"] {
+  border-color: #e2dfd8;
+  background-color: #faf9f6;
+  color: #94a3b8;
+  opacity: 0.75;
+}
+
+/* Active navigation tabs that use the secondary button shape. */
+.btn-secondary[aria-current="page"],
+.btn-secondary.is-active {
+  border-color: #d8bf8d;
+  background-color: #faf6ec;
+  color: #6f5220;
+  box-shadow: inset 0 0 0 1px rgba(216, 191, 141, 0.25);
+}
+
+.btn-secondary[aria-current="page"]:hover:not(:disabled),
+.btn-secondary.is-active:hover:not(:disabled) {
+  border-color: #c9a65a;
+  background-color: #f7f0df;
+  color: #5f4519;
+}
+
+/* Tertiary: low-emphasis text-style action. */
+.btn-tertiary {
+  --btn-height: 34px;
+  --btn-padding-x: 10px;
+  border-color: transparent;
+  background-color: transparent;
+  color: #475569;
+  box-shadow: none;
+}
+
+.btn-tertiary:hover:not(:disabled):not([aria-disabled="true"]) {
+  background-color: #f5f3ee;
+  color: #1e293b;
+}
+
+.btn-tertiary:active:not(:disabled):not([aria-disabled="true"]) {
+  background-color: #efebe2;
+}
+
+.btn-tertiary:disabled,
+.btn-tertiary[aria-disabled="true"] {
+  color: #94a3b8;
+  opacity: 0.7;
+}
+
+.btn-tertiary.w-full {
+  justify-content: flex-start;
+}
+
+/* Destructive: restrained red, never a solid dominant block. */
+.btn-danger {
+  border-color: #f0c9c5;
+  background-color: #ffffff;
+  color: #b42318;
+  box-shadow: 0 1px 1px rgba(24, 20, 12, 0.04);
+}
+
+.btn-danger:hover:not(:disabled):not([aria-disabled="true"]) {
+  border-color: #e7a9a2;
+  background-color: #fef3f2;
+  color: #912018;
+}
+
+.btn-danger:active:not(:disabled):not([aria-disabled="true"]) {
+  border-color: #dc8d84;
+  background-color: #fee4e2;
+}
+
+.btn-danger:disabled,
+.btn-danger[aria-disabled="true"] {
+  border-color: #f3ddd9;
+  background-color: #fffafa;
+  color: #d6a29c;
+  opacity: 0.75;
+}
+
+.btn-danger:focus-visible {
+  box-shadow: 0 0 0 2px #fff, 0 0 0 4px rgba(180, 35, 24, 0.22);
+}
+
+/* Size options. */
+.btn-sm {
+  --btn-height: var(--btn-height-sm);
+  --btn-padding-x: var(--btn-padding-x-sm);
+  --btn-font-size: var(--btn-font-size-sm);
+  --btn-gap: var(--btn-gap-sm);
+  border-radius: var(--btn-radius-sm);
+}
+
+.btn-lg {
+  --btn-height: var(--btn-height-primary);
+  --btn-padding-x: var(--btn-padding-x-lg);
+  --btn-font-size: var(--btn-font-size-lg);
+  --btn-gap: var(--btn-gap-lg);
+}
+
+.btn-icon {
+  width: var(--btn-height);
+  min-width: var(--btn-height);
+  padding: 0;
+  gap: 0;
+}
+
+/* Consistent icon sizing inside buttons. */
+.btn-primary svg,
+.btn-secondary svg,
+.btn-danger svg,
+.btn-tertiary svg {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+}
+
+.btn-sm svg {
+  width: 15px;
+  height: 15px;
+}
+
+.btn-lg svg {
+  width: 17px;
+  height: 17px;
+}
+
+/* Shared account and dropdown menu item. */
+.menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 40px;
+  padding: 0 16px;
+  border: 0;
+  background: transparent;
+  color: #334155;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.2;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.menu-item:hover:not(:disabled) {
+  background-color: #f8f6f1;
+  color: #0f172a;
+}
+
+.menu-item:focus-visible {
+  outline: none;
+  background-color: #f8f6f1;
+  box-shadow: inset 0 0 0 2px var(--btn-focus-ring);
+}
+
+.menu-item:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.menu-item svg {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+}
+
+/* Shared file picker so browser file buttons match the button system. */
+.file-input {
+  display: block;
+  width: 100%;
+  color: #475569;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.file-input::file-selector-button {
+  height: 38px;
+  margin-right: 10px;
+  padding: 0 12px;
+  border: 1px solid #d6d3cb;
+  border-radius: var(--btn-radius);
+  background-color: #ffffff;
+  color: #1e293b;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.file-input::file-selector-button:hover {
+  border-color: #c4bfb4;
+  background-color: #f8f6f1;
+}
+
+.file-input:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--btn-focus-ring);
+  border-radius: var(--btn-radius);
+}
+
+/* Shared icon-only control. */
+.icon-button {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: var(--btn-height-icon);
+  height: var(--btn-height-icon);
+  min-width: var(--btn-height-icon);
+  min-height: var(--btn-height-icon);
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--btn-radius);
+  background-color: transparent;
+  color: #64748b;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+
+.icon-button:hover:not(:disabled) {
+  background-color: #f1f5f9;
+  color: #334155;
+}
+
+.icon-button:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--btn-focus-ring);
+}
+
+.icon-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.icon-button svg {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+}
+
+/* Shared action group: natural button widths, consistent gap, clean wrapping. */
+.action-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.action-group > * {
+  flex-shrink: 0;
+  max-width: 100%;
+}
+
+.action-group-end {
+  justify-content: flex-end;
+}
+
+/* Any flex row that holds buttons wraps instead of squeezing them. A wrapper
+   around a button also keeps the button's natural width. */
+main .flex:has(.btn-primary, .btn-secondary, .btn-danger, .btn-tertiary, .btn-icon, .icon-button) {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+
+main .flex > :has(> :is(.btn-primary, .btn-secondary, .btn-danger, .btn-tertiary, .btn-icon, .icon-button)) {
+  flex-shrink: 0;
+  min-width: fit-content;
+  max-width: 100%;
+}
+
+/* Mobile and touch screens keep a comfortable 44px hit area. */
+@media (max-width: 1023px), (pointer: coarse) {
+  .btn-primary,
+  .btn-secondary,
+  .btn-danger,
+  .btn-tertiary,
+  .btn-sm,
+  .btn-lg {
+    --btn-height: 44px;
+    height: 44px;
+    min-height: 44px;
+    min-width: 44px;
+    padding-left: 14px;
+    padding-right: 14px;
+    font-size: 14px;
+  }
+
+  .btn-sm {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+
+  .btn-icon {
+    width: 44px;
+    min-width: 44px;
+    padding: 0;
+  }
+
+  .icon-button {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .menu-item {
+    min-height: 44px;
+    font-size: 14px;
+  }
+
+  .file-input::file-selector-button {
+    height: 44px;
+    font-size: 14px;
+  }
+}
+
+/* Contextual buttons with long or changing labels, such as merge actions.
+   They keep the shared button shape but may wrap to a second line. */
+.btn-wrap {
+  height: auto;
+  min-height: var(--btn-height);
+  padding-top: 7px;
+  padding-bottom: 7px;
+  white-space: normal;
+  line-height: 1.3;
+  text-align: left;
+  justify-content: flex-start;
+}
+
+/* --------------------------------------------------------------------------
    Dropdown design system
    One set of tokens and rules for native selects, searchable triggers and
    floating menus. These rules are intentionally outside @layer utilities so
    legacy one-off utility classes (py-2, text-xs, etc.) cannot override them.
    -------------------------------------------------------------------------- */
 :root {
-  --dropdown-height: 44px;
+  --dropdown-height: 38px;
+  --dropdown-option-height: 36px;
   --dropdown-padding-x: 12px;
   --dropdown-radius: 8px;
-  --dropdown-font-size: 14px;
+  --dropdown-font-size: 13.5px;
   --dropdown-font-size-mobile: 16px;
-  --dropdown-label-gap: 8px;
-  --field-gap: 16px;
-  --section-gap: 20px;
+  --dropdown-label-gap: 6px;
+  --field-gap: 14px;
+  --section-gap: 18px;
   --dropdown-menu-gap: 6px;
   --dropdown-z: 80;
   --dropdown-border: #cbd5e1;
@@ -239,6 +719,16 @@ select:not([multiple]):disabled {
   background-color: var(--dropdown-disabled-bg);
   color: var(--dropdown-disabled-text);
   opacity: 1;
+}
+
+select.select-sm:not([multiple]) {
+  height: 32px;
+  min-height: 32px;
+  padding: 0 2rem 0 10px;
+  border-radius: var(--btn-radius-sm);
+  font-size: var(--btn-font-size-sm);
+  background-position: right 8px center;
+  background-size: 14px 14px;
 }
 
 select:not([multiple]).input-error {
@@ -356,8 +846,8 @@ button.dropdown-control.has-clear {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
+  width: 30px;
+  height: 30px;
   border-radius: 6px;
   color: var(--dropdown-placeholder);
   background: transparent;
@@ -430,8 +920,8 @@ button.dropdown-control.has-clear {
 .dropdown-option {
   display: block;
   width: 100%;
-  min-height: var(--dropdown-height);
-  padding: 8px 10px;
+  min-height: var(--dropdown-option-height);
+  padding: 6px 10px;
   border-radius: 6px;
   color: #1e293b;
   font-size: var(--dropdown-font-size);
@@ -494,7 +984,7 @@ button.dropdown-control.has-clear {
 
 .dropdown-footer-link {
   display: inline-flex;
-  min-height: var(--dropdown-height);
+  min-height: var(--dropdown-option-height);
   align-items: center;
   padding: 0 8px;
   color: var(--dropdown-selected-text);
@@ -504,10 +994,10 @@ button.dropdown-control.has-clear {
 
 .dropdown-check-option {
   display: flex;
-  min-height: var(--dropdown-height);
+  min-height: var(--dropdown-option-height);
   align-items: center;
   gap: 8px;
-  padding: 8px 10px;
+  padding: 6px 10px;
   border-radius: 6px;
   color: #334155;
   font-size: var(--dropdown-font-size);
@@ -552,10 +1042,21 @@ button.dropdown-control.has-clear {
   gap: var(--section-gap);
 }
 
-@media (max-width: 1023px) {
+@media (max-width: 1023px), (pointer: coarse) {
+  :root {
+    --dropdown-height: 44px;
+    --dropdown-option-height: 44px;
+  }
+
   select:not([multiple]),
   .dropdown-control,
   .dropdown-search {
+    font-size: var(--dropdown-font-size-mobile);
+  }
+
+  select.select-sm:not([multiple]) {
+    height: 44px;
+    min-height: 44px;
     font-size: var(--dropdown-font-size-mobile);
   }
 

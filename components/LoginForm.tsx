@@ -132,7 +132,7 @@ export function LoginForm() {
                 placeholder="XXXXX-XXXXX"
                 value={recoveryCode}
                 onChange={(event) => setRecoveryCode(event.target.value)}
-                className="input h-12 text-center font-mono tracking-[0.2em] uppercase"
+                className="input text-center font-mono tracking-[0.2em] uppercase"
               />
             </div>
           ) : (
@@ -151,7 +151,7 @@ export function LoginForm() {
                 placeholder="123456"
                 value={code}
                 onChange={(event) => setCode(event.target.value.replace(/\D/g, ""))}
-                className="input h-12 text-center font-mono text-lg tracking-[0.4em]"
+                className="input text-center font-mono tracking-[0.4em]"
               />
             </div>
           )}
@@ -159,7 +159,7 @@ export function LoginForm() {
           <button
             type="submit"
             disabled={submitting || (useRecoveryCode ? recoveryCode.trim().length < 6 : code.length !== 6)}
-            className="btn-primary h-12 w-full"
+            className="btn-primary w-full"
           >
             {submitting ? "Verifying…" : "Verify and sign in"}
           </button>
@@ -172,11 +172,11 @@ export function LoginForm() {
               setUseRecoveryCode((current) => !current);
               setError(null);
             }}
-            className="font-medium text-brand-600 hover:text-brand-700"
+            className="btn-tertiary btn-sm"
           >
             {useRecoveryCode ? "Use an authenticator code instead" : "Use a recovery code"}
           </button>
-          <button type="button" onClick={restart} className="text-slate-500 hover:text-slate-700">
+          <button type="button" onClick={restart} className="btn-tertiary btn-sm">
             Start over
           </button>
         </div>
@@ -207,14 +207,14 @@ export function LoginForm() {
               placeholder="Email"
               value={email}
               onChange={(event) => setEmail(event.target.value)}
-              className="input h-12 pl-10"
+              className="input pl-10"
             />
             <svg
               viewBox="0 0 24 24"
               fill="none"
               stroke="currentColor"
               strokeWidth="1.6"
-              className="pointer-events-none absolute left-3 top-3.5 h-5 w-5 text-slate-400"
+              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
               aria-hidden="true"
             >
               <rect x="3" y="5.5" width="18" height="13" rx="2" />
@@ -237,14 +237,14 @@ export function LoginForm() {
               placeholder="Password"
               value={password}
               onChange={(event) => setPassword(event.target.value)}
-              className="input h-12 pl-10 pr-11"
+              className="input pl-10 pr-11"
             />
             <svg
               viewBox="0 0 24 24"
               fill="none"
               stroke="currentColor"
               strokeWidth="1.6"
-              className="pointer-events-none absolute left-3 top-3.5 h-5 w-5 text-slate-400"
+              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
               aria-hidden="true"
             >
               <rect x="4.5" y="10" width="15" height="9.5" rx="2" />
@@ -253,10 +253,10 @@ export function LoginForm() {
             <button
               type="button"
               onClick={() => setShowPassword((visible) => !visible)}
-              className="absolute right-0.5 top-0.5 flex h-11 w-11 items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+              className="icon-button absolute right-1 top-1/2 -translate-y-1/2"
               aria-label={showPassword ? "Hide password" : "Show password"}
             >
-              <EyeIcon className="h-5 w-5" />
+              <EyeIcon />
             </button>
           </div>
         </div>
@@ -264,14 +264,14 @@ export function LoginForm() {
         <button
           type="submit"
           disabled={submitting}
-          className="btn-primary h-12 w-full"
+          className="btn-primary w-full"
         >
           {submitting ? "Signing in…" : "Sign In"}
         </button>
       </form>
 
       <div className="mt-5 text-center">
-        <Link href="/forgot-password" className="text-sm font-medium text-brand-600 hover:text-brand-700">
+        <Link href="/forgot-password" className="btn-tertiary btn-sm">
           Forgot your password?
         </Link>
       </div>

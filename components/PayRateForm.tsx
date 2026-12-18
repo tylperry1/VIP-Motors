@@ -108,7 +108,7 @@ export function PayRateForm({
               inputMode="decimal"
               step="0.01"
               min="0"
-              className="input pl-7 text-base font-semibold"
+              className="input pl-7 font-semibold"
               placeholder="0.00"
               value={hourlyWage}
               onChange={(event) => setHourlyWage(event.target.value)}
@@ -128,7 +128,7 @@ export function PayRateForm({
               inputMode="decimal"
               step="0.01"
               min="0"
-              className="input pl-7 text-base font-semibold"
+              className="input pl-7 font-semibold"
               placeholder="0.00"
               value={payPerTitle}
               onChange={(event) => setPayPerTitle(event.target.value)}

@@ -127,14 +127,14 @@ export function RecentlyDeletedManager({ initialItems }: { initialItems: Deleted
                       <div className="grid grid-cols-2 gap-2 sm:flex sm:shrink-0">
                         <button
                           type="button"
-                          className="btn-secondary min-h-[44px] w-full sm:w-auto"
+                          className="btn-secondary w-full sm:w-auto"
                           onClick={() => openAction("restore", item)}
                         >
                           Restore
                         </button>
                         <button
                           type="button"
-                          className="btn-danger min-h-[44px] w-full sm:w-auto"
+                          className="btn-danger w-full sm:w-auto"
                           onClick={() => openAction("delete", item)}
                         >
                           Delete Permanently
@@ -244,7 +244,7 @@ export function RecentlyDeletedManager({ initialItems }: { initialItems: Deleted
               {pending.kind === "restore" ? (
                 <button
                   type="button"
-                  className="btn-primary min-h-[48px] w-full sm:w-auto"
+                  className="btn-primary w-full sm:w-auto"
                   onClick={() => void runPending()}
                   disabled={!acknowledged || busy}
                 >
@@ -253,7 +253,7 @@ export function RecentlyDeletedManager({ initialItems }: { initialItems: Deleted
               ) : (
                 <button
                   type="button"
-                  className="btn-danger min-h-[48px] w-full sm:w-auto"
+                  className="btn-danger w-full sm:w-auto"
                   onClick={() => void runPending()}
                   disabled={!acknowledged || deleteText !== "DELETE" || busy}
                 >

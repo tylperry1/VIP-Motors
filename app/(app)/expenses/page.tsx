@@ -116,23 +116,23 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Sea
       canDeletePermanent={canDeletePermanent}
     >
     <div className="mx-auto max-w-7xl">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div>
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between lg:gap-6">
+        <div className="min-w-0">
           <h1 className="text-2xl font-bold tracking-tight text-slate-900">Expenses</h1>
           <p className="mt-1 text-sm text-slate-500">
             One central expense database shared with vehicle records, receipts and the weekly summary. Showing{" "}
             {location.label}.
           </p>
         </div>
-        <div className="grid grid-cols-1 gap-2 min-[420px]:grid-cols-3">
-          <Link href="/expenses/new" className="btn-primary min-h-[52px] w-full text-base">
-            <PlusIcon className="h-5 w-5" /> Add Expense
+        <div className="action-group w-full lg:w-auto lg:shrink-0 lg:justify-end">
+          <Link href="/expenses/new" className="btn-primary w-full min-[420px]:w-auto">
+            <PlusIcon /> Add Expense
           </Link>
-          <a href={exportHref} className="btn-secondary w-full">
-            <DownloadIcon className="h-4 w-4" /> Export Excel
+          <a href={exportHref} className="btn-secondary w-full min-[420px]:w-auto">
+            <DownloadIcon /> Export Excel
           </a>
-          <a href={exportPdfHref} className="btn-secondary w-full">
-            <DownloadIcon className="h-4 w-4" /> Export PDF
+          <a href={exportPdfHref} className="btn-secondary w-full min-[420px]:w-auto">
+            <DownloadIcon /> Export PDF
           </a>
         </div>
       </div>
@@ -334,12 +334,12 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Sea
               </dl>
 
               <div className="mt-3 flex items-center justify-between gap-2">
-                <Link href={`/expenses/${expense.id}`} className="inline-flex min-h-[44px] items-center text-sm font-semibold text-brand-700">
+                <Link href={`/expenses/${expense.id}`} className="btn-tertiary btn-sm">
                   {expense.receipt_count > 0
                     ? `${expense.receipt_count} receipt${expense.receipt_count === 1 ? "" : "s"}`
                     : "No receipts"}
                 </Link>
-                <Link href={`/expenses/${expense.id}`} className="btn-secondary px-3 py-1.5 text-xs">
+                <Link href={`/expenses/${expense.id}`} className="btn-secondary btn-sm">
                   Open expense
                 </Link>
               </div>
@@ -353,12 +353,12 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Sea
             </span>
             <div className="flex gap-2">
               {result.page > 1 ? (
-                <Link href={pageHref(result.page - 1)} className="btn-secondary px-3 py-1.5 text-xs">
+                <Link href={pageHref(result.page - 1)} className="btn-secondary btn-sm">
                   Previous
                 </Link>
               ) : null}
               {result.page < result.totalPages ? (
-                <Link href={pageHref(result.page + 1)} className="btn-secondary px-3 py-1.5 text-xs">
+                <Link href={pageHref(result.page + 1)} className="btn-secondary btn-sm">
                   Next
                 </Link>
               ) : null}
@@ -458,12 +458,12 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Sea
             </span>
             <div className="flex gap-2">
               {result.page > 1 ? (
-                <Link href={pageHref(result.page - 1)} className="btn-secondary px-3 py-1.5 text-xs">
+                <Link href={pageHref(result.page - 1)} className="btn-secondary btn-sm">
                   Previous
                 </Link>
               ) : null}
               {result.page < result.totalPages ? (
-                <Link href={pageHref(result.page + 1)} className="btn-secondary px-3 py-1.5 text-xs">
+                <Link href={pageHref(result.page + 1)} className="btn-secondary btn-sm">
                   Next
                 </Link>
               ) : null}

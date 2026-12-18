@@ -386,7 +386,7 @@ export function BmvTemplateBuilder({
                         if (Number.isFinite(target)) moveRequirement(index, target - 1);
                       }}
                       aria-label={`Display order for requirement ${index + 1}`}
-                      className="input h-11 w-20 py-1 text-center"
+                      className="input w-20 text-center"
                       style={{ width: "5rem" }}
                     />
                   </div>

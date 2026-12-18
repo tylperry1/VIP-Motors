@@ -297,7 +297,7 @@ export function SecurityConsole({
                       {saved}
                     </span>
                   ) : null}
-                  <button type="button" className="btn-primary w-full px-4 py-2 text-sm sm:w-auto" onClick={savePolicy} disabled={saving}>
+                  <button type="button" className="btn-primary w-full sm:w-auto" onClick={savePolicy} disabled={saving}>
                     {saving ? "Saving…" : "Save policy"}
                   </button>
                 </div>
@@ -476,14 +476,14 @@ export function SecurityConsole({
                             <div className="flex flex-wrap gap-1.5">
                               <button
                                 type="button"
-                                className="btn-secondary px-2.5 py-1 text-[11px]"
+                                className="btn-secondary btn-sm"
                                 onClick={() => setDialog({ mode: "reset", user })}
                               >
                                 Reset 2FA
                               </button>
                               <button
                                 type="button"
-                                className="btn-secondary px-2.5 py-1 text-[11px]"
+                                className="btn-secondary btn-sm"
                                 onClick={() => setDialog({ mode: "revoke", user })}
                                 disabled={user.remainingRecoveryCodes === 0}
                               >
@@ -688,7 +688,7 @@ function ReauthDialog({
               </label>
               <button
                 type="button"
-                className="inline-flex min-h-[44px] items-center text-[11px] font-semibold text-brand-700 hover:underline"
+                className="btn-tertiary btn-sm"
                 onClick={() => {
                   setUseRecovery((value) => !value);
                   setCode("");
@@ -727,10 +727,10 @@ function ReauthDialog({
           </div>
 
           <div className="grid grid-cols-1 gap-2 pt-1 sm:flex sm:justify-end">
-            <button type="button" className="btn-secondary w-full px-4 py-2 text-sm sm:w-auto" onClick={onClose}>
+            <button type="button" className="btn-secondary w-full sm:w-auto" onClick={onClose}>
               Cancel
             </button>
-            <button type="submit" className="btn-primary w-full px-4 py-2 text-sm sm:w-auto" disabled={busy}>
+            <button type="submit" className="btn-primary w-full sm:w-auto" disabled={busy}>
               {busy ? "Working…" : mode === "reset" ? "Reset enrolment" : "Revoke codes"}
             </button>
           </div>

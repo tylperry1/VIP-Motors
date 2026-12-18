@@ -94,14 +94,14 @@ export function WeeklyWeekControls({
             aria-label="Week selector"
           />
         </div>
-        <div className="grid grid-cols-1 gap-2 min-[420px]:grid-cols-3 sm:flex sm:flex-wrap">
-          <Link href={hrefFor(addDays(weekStart, -7))} className="btn-secondary w-full sm:w-auto" aria-label="Previous week">
+        <div className="action-group w-full sm:w-auto">
+          <Link href={hrefFor(addDays(weekStart, -7))} className="btn-secondary w-full min-[420px]:w-auto" aria-label="Previous week">
             ← Previous week
           </Link>
-          <Link href={hrefFor(currentWeekStart)} className="btn-secondary w-full sm:w-auto" aria-label="Current week">
+          <Link href={hrefFor(currentWeekStart)} className="btn-secondary w-full min-[420px]:w-auto" aria-label="Current week">
             Current week
           </Link>
-          <Link href={hrefFor(addDays(weekStart, 7))} className="btn-secondary w-full sm:w-auto" aria-label="Next week">
+          <Link href={hrefFor(addDays(weekStart, 7))} className="btn-secondary w-full min-[420px]:w-auto" aria-label="Next week">
             Next week →
           </Link>
         </div>

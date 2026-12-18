@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Badge } from "@/components/Badge";
 import { BulkActionBar, BulkSelectCell, BulkSelectCheckbox, BulkSelectHeader, BulkSelectionProvider } from "@/components/BulkSelection";
-import { PlusIcon, SearchIcon, UploadIcon } from "@/components/Icons";
+import { FileIcon, PlusIcon, SearchIcon, UploadIcon } from "@/components/Icons";
 import { RecordLocationFilter } from "@/components/RecordLocationFilter";
 import { requirePageUser } from "@/lib/auth";
 import { canBulkArchive, canBulkPermanentDelete } from "@/lib/bulk-action-types";
@@ -133,35 +133,37 @@ export default async function VehiclesPage({ searchParams }: { searchParams: Sea
             originating deal; vehicle and title locations are filtered separately.
           </p>
         </div>
-        <div className="grid w-full grid-cols-1 gap-2 min-[420px]:grid-cols-3 sm:flex sm:w-auto">
-          <Link href="/title-records" className="btn-secondary w-full sm:w-auto">
-            Title Records
+        <div className="grid w-full shrink-0 grid-cols-1 gap-2 min-[420px]:flex min-[420px]:flex-nowrap min-[420px]:justify-end sm:w-auto">
+          <Link href="/title-records" className="btn-secondary w-full min-[420px]:w-auto">
+            <FileIcon /> Title Records
           </Link>
-          <Link href="/vehicles/import" className="btn-secondary w-full sm:w-auto">
-            <UploadIcon className="h-4 w-4" /> Bulk VIN Import
+          <Link href="/vehicles/import" className="btn-secondary w-full min-[420px]:w-auto">
+            <UploadIcon /> Bulk VIN Import
           </Link>
-          <Link href="/vehicles/new" className="btn-primary w-full sm:w-auto">
-            <PlusIcon className="h-4 w-4" /> Add Vehicle
+          <Link href="/vehicles/new" className="btn-primary w-full min-[420px]:w-auto">
+            <PlusIcon /> Add Vehicle
           </Link>
         </div>
       </div>
 
       <form method="get" className="card mt-4 grid grid-cols-1 gap-4 p-4 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="relative sm:col-span-2">
+        <div className="sm:col-span-2">
           <label htmlFor="search" className="label">
             Search by VIN or vehicle
           </label>
-          <SearchIcon className="pointer-events-none absolute left-3 top-[42px] h-5 w-5 text-slate-400" />
-          <input
-            id="search"
-            name="search"
-            defaultValue={filters.search}
-            className="input h-12 pl-10 text-base"
-            placeholder="Enter VIN, vehicle, customer, deal, title #…"
-            autoComplete="off"
-            autoCapitalize="characters"
-            enterKeyHint="search"
-          />
+          <div className="relative">
+            <SearchIcon className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <input
+              id="search"
+              name="search"
+              defaultValue={filters.search}
+              className="input pl-9"
+              placeholder="Enter VIN, vehicle, customer, deal, title #…"
+              autoComplete="off"
+              autoCapitalize="characters"
+              enterKeyHint="search"
+            />
+          </div>
         </div>
         <div>
           <label htmlFor="status" className="label">
@@ -279,14 +281,14 @@ export default async function VehiclesPage({ searchParams }: { searchParams: Sea
         {filters.missingEarnings ? <input type="hidden" name="missingEarnings" value="1" /> : null}
         {filters.unverifiedLocation ? <input type="hidden" name="unverifiedLocation" value="1" /> : null}
         {filters.bmvRejected ? <input type="hidden" name="bmvRejected" value="1" /> : null}
-        <div className="flex items-end gap-2 sm:col-span-2 lg:col-span-4">
-          <button type="submit" className="btn-primary flex-1 sm:flex-none">
+        <div className="flex flex-wrap items-center gap-2 sm:col-span-2 lg:col-span-4">
+          <button type="submit" className="btn-primary flex-1 min-[420px]:flex-none">
             Filter
           </button>
-          <Link href="/vehicles" className="btn-secondary flex-1 sm:flex-none">
+          <Link href="/vehicles" className="btn-secondary flex-1 min-[420px]:flex-none">
             Clear filters
           </Link>
-          <span className="ml-auto self-center text-xs text-slate-500">
+          <span className="w-full text-xs text-slate-500 min-[420px]:ml-auto min-[420px]:w-auto">
             {result.total} vehicle{result.total === 1 ? "" : "s"} match · {location.label}
           </span>
         </div>
@@ -469,12 +471,12 @@ export default async function VehiclesPage({ searchParams }: { searchParams: Sea
           </span>
           <div className="flex gap-2">
             {result.page > 1 ? (
-              <Link href={pageHref(result.page - 1)} className="btn-secondary px-3 py-1.5 text-xs">
+              <Link href={pageHref(result.page - 1)} className="btn-secondary btn-sm">
                 Previous
               </Link>
             ) : null}
             {result.page < result.totalPages ? (
-              <Link href={pageHref(result.page + 1)} className="btn-secondary px-3 py-1.5 text-xs">
+              <Link href={pageHref(result.page + 1)} className="btn-secondary btn-sm">
                 Next
               </Link>
             ) : null}

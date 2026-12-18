@@ -28,7 +28,7 @@ export function RecordPaymentButton({
   defaultWeekStart,
   today,
   className = "",
-  label = "+ Record Payment Received",
+  label = "Record Payment Received",
 }: {
   employees: EmployeeOption[];
   defaultUserId?: string;
@@ -138,7 +138,7 @@ export function RecordPaymentButton({
         disabled={employees.length === 0}
         className={`btn-primary w-full sm:w-auto ${className}`}
       >
-        <PlusCircleIcon className="h-5 w-5" />
+        <PlusCircleIcon />
         {label}
       </button>
       {open ? (
@@ -223,7 +223,7 @@ export function RecordPaymentButton({
                         inputMode="decimal"
                         step="0.01"
                         min="0.01"
-                        className="input pl-7 text-base font-semibold"
+                        className="input pl-7 font-semibold"
                         placeholder="0.00"
                         value={amount}
                         onChange={(event) => setAmount(event.target.value)}
@@ -326,7 +326,7 @@ export function RecordPaymentButton({
                   <input
                     id="payment-proof"
                     type="file"
-                    className="block w-full text-sm text-slate-600 file:mr-3 file:min-h-[44px] file:rounded-lg file:border-0 file:bg-slate-100 file:px-3 file:py-2 file:text-sm file:font-semibold file:text-slate-700"
+                    className="file-input"
                     accept="application/pdf,image/*"
                     onChange={(event) => setProofFile(event.target.files?.[0] ?? null)}
                     disabled={saved}

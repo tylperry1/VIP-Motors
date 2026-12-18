@@ -65,7 +65,7 @@ export function SetupForm() {
           </label>
           <input
             id="name"
-            className="input h-12"
+            className="input"
             autoComplete="name"
             required
             value={name}
@@ -80,7 +80,7 @@ export function SetupForm() {
           <input
             id="email"
             type="email"
-            className="input h-12"
+            className="input"
             autoComplete="username"
             required
             value={email}
@@ -95,7 +95,7 @@ export function SetupForm() {
           <input
             id="password"
             type="password"
-            className="input h-12"
+            className="input"
             autoComplete="new-password"
             required
             value={password}
@@ -111,7 +111,7 @@ export function SetupForm() {
           <input
             id="confirm"
             type="password"
-            className="input h-12"
+            className="input"
             autoComplete="new-password"
             required
             value={confirm}
@@ -123,7 +123,7 @@ export function SetupForm() {
         <button
           type="submit"
           disabled={submitting}
-          className="inline-flex h-12 w-full items-center justify-center rounded-lg bg-navy-800 px-4 text-sm font-semibold text-white transition-colors hover:bg-navy-900 disabled:cursor-not-allowed disabled:opacity-60"
+          className="btn-primary w-full"
         >
           {submitting ? "Creating account…" : "Create Administrator"}
         </button>

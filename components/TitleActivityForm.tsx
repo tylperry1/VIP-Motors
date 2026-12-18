@@ -810,7 +810,7 @@ export function TitleActivityForm({
                         </p>
                         <button
                           type="button"
-                          className="btn-secondary mt-1 px-2 py-1 text-[11px]"
+                          className="btn-secondary btn-sm mt-1"
                           disabled={usingDealerContact}
                           onClick={() => void useExistingDealerContact(match)}
                         >
@@ -1186,7 +1186,7 @@ export function TitleActivityForm({
           {fileLabel}
         </label>
         <div className="grid grid-cols-1 gap-2 min-[420px]:grid-cols-2">
-          <label className="btn-secondary cursor-pointer px-3 py-2 text-sm">
+          <label className="btn-secondary cursor-pointer">
             Choose files / photos
             <input
               ref={fileRef}
@@ -1198,7 +1198,7 @@ export function TitleActivityForm({
               onChange={(event) => setFiles(Array.from(event.target.files ?? []))}
             />
           </label>
-          <label className="btn-secondary cursor-pointer px-3 py-2 text-sm">
+          <label className="btn-secondary cursor-pointer">
             Take photo
             <input
               id="activity-camera"

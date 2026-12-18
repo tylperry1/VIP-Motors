@@ -351,7 +351,7 @@ export function BmvLocationsManager({ initialLocations }: { initialLocations: Bm
                       <div className="flex items-center justify-end gap-2">
                         <button
                           type="button"
-                          className="btn-secondary px-3 py-1.5 text-xs"
+                          className="btn-secondary btn-sm"
                           onClick={() => void openUsage(location)}
                         >
                           Where used
@@ -367,7 +367,7 @@ export function BmvLocationsManager({ initialLocations }: { initialLocations: Bm
                         </button>
                         <button
                           type="button"
-                          className="btn-secondary px-3 py-1.5 text-xs"
+                          className="btn-secondary btn-sm"
                           onClick={() => void toggleActive(location)}
                           disabled={togglingId === location.id}
                         >

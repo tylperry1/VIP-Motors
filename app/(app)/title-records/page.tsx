@@ -192,7 +192,7 @@ export default async function TitleRecordsPage({ searchParams }: { searchParams:
                 </dl>
                 <div className="mt-3 flex items-center justify-between gap-2">
                   <span className="text-xs text-slate-500">Updated {formatDate(record.updated_at)}</span>
-                  <Link href={`/vehicles/${record.vehicle_id}#title-management`} className="btn-secondary px-3 py-1.5 text-xs">
+                  <Link href={`/vehicles/${record.vehicle_id}#title-management`} className="btn-secondary btn-sm">
                     Open vehicle
                   </Link>
                 </div>

@@ -481,20 +481,20 @@ export function TagRulesManager({
                         </dl>
 
                         <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
-                          <button type="button" onClick={() => openEdit(rule)} className="btn-secondary min-h-[44px] w-full text-sm sm:w-auto">
+                          <button type="button" onClick={() => openEdit(rule)} className="btn-secondary w-full sm:w-auto">
                             <PencilIcon className="h-4 w-4" /> Edit rule
                           </button>
                           <button
                             type="button"
                             onClick={() => void openHistory(rule)}
-                            className="btn-secondary min-h-[44px] w-full text-sm sm:w-auto"
+                            className="btn-secondary w-full sm:w-auto"
                           >
                             <ClockIcon className="h-4 w-4" /> View versions
                           </button>
                           <button
                             type="button"
                             onClick={() => void toggleActive(rule)}
-                            className={`min-h-[44px] w-full text-sm sm:w-auto ${rule.active ? "btn-danger" : "btn-secondary"}`}
+                            className={`w-full sm:w-auto ${rule.active ? "btn-danger" : "btn-secondary"}`}
                             disabled={togglingId === rule.id}
                           >
                             {togglingId === rule.id ? "Saving…" : rule.active ? "Deactivate" : "Reactivate"}

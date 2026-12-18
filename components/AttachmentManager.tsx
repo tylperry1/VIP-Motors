@@ -219,12 +219,12 @@ export function AttachmentManager({
             ))}
           </select>
         </div>
-        <button type="button" className="btn-secondary w-full px-3 py-2 text-sm sm:w-auto" onClick={upload} disabled={uploading}>
+        <button type="button" className="btn-secondary w-full sm:w-auto" onClick={upload} disabled={uploading}>
           <UploadIcon className="h-4 w-4" />
           {uploading ? "Uploading…" : "Upload"}
         </button>
       </div>
-      <label className="btn-secondary mt-2 w-full cursor-pointer px-3 py-2 text-sm sm:w-auto">
+      <label className="btn-secondary mt-2 w-full cursor-pointer sm:w-auto">
         Take photo with camera
         <input
           ref={cameraRef}

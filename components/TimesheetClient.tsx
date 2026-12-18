@@ -474,7 +474,7 @@ export function TimesheetClient({
                   ))}
                   <button
                     type="button"
-                    className="mt-1 flex min-h-[44px] w-full items-center justify-center rounded-md border border-slate-200 px-2 text-xs font-semibold text-brand-700 hover:bg-brand-50"
+                    className="btn-tertiary btn-sm mt-1 w-full"
                     onClick={() => {
                       setLocationTokens([]);
                       setLocationMenuOpen(false);
@@ -689,7 +689,7 @@ export function TimesheetClient({
                           <div className="flex gap-2">
                             <button
                               type="button"
-                              className="btn-primary px-3 py-1.5 text-xs"
+                              className="btn-primary btn-sm"
                               onClick={() => saveEdit(entry.id)}
                               disabled={busy}
                             >
@@ -697,7 +697,7 @@ export function TimesheetClient({
                             </button>
                             <button
                               type="button"
-                              className="btn-secondary px-3 py-1.5 text-xs"
+                              className="btn-secondary btn-sm"
                               onClick={() => setEditingId(null)}
                               disabled={busy}
                             >
@@ -753,7 +753,7 @@ export function TimesheetClient({
                               {canSupervise && !isSelf && entry.clock_out ? (
                                 <button
                                   type="button"
-                                  className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                                  className="btn-secondary btn-sm"
                                   disabled={busy}
                                   onClick={() => toggleApproval(entry)}
                                 >
