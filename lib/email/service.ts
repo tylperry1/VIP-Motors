@@ -79,7 +79,7 @@ function normalizeRow(row: Record<string, unknown>): EmailTemplateRow {
 export async function ensureEmailTemplates(): Promise<void> {
   for (const definition of EMAIL_TEMPLATES) {
     await query(
-      `INSERT INTO email_templates
+      `INSERT INTO email_template_library
          (key, name, category, subject, heading, intro, action_label, security_note, is_active, version)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,true,1)
        ON CONFLICT (key) DO NOTHING`,
@@ -95,13 +95,13 @@ export async function ensureEmailTemplates(): Promise<void> {
       ],
     );
     await query(
-      `INSERT INTO email_template_versions
+      `INSERT INTO email_template_library_versions
          (template_key, version, subject, heading, intro, action_label, security_note, is_active, changed_by_name, change_note)
        SELECT t.key, t.version, t.subject, t.heading, t.intro, t.action_label, t.security_note, t.is_active,
               'VIP Motors', 'Initial template'
-         FROM email_templates t
+         FROM email_template_library t
         WHERE t.key = $1
-          AND NOT EXISTS (SELECT 1 FROM email_template_versions v WHERE v.template_key = t.key AND v.version = t.version)`,
+          AND NOT EXISTS (SELECT 1 FROM email_template_library_versions v WHERE v.template_key = t.key AND v.version = t.version)`,
       [definition.key],
     );
   }
@@ -110,7 +110,7 @@ export async function ensureEmailTemplates(): Promise<void> {
 async function getTemplateWithMeta(key: string): Promise<EmailTemplateWithMeta> {
   if (!isEmailTemplateKey(key)) throw new ApiError(404, "Email template not found.");
   await ensureEmailTemplates();
-  const rows = await query<Record<string, unknown>>("SELECT * FROM email_templates WHERE key = $1 LIMIT 1", [key]);
+  const rows = await query<Record<string, unknown>>("SELECT * FROM email_template_library WHERE key = $1 LIMIT 1", [key]);
   if (!rows[0]) throw new ApiError(404, "Email template not found.");
   return { ...normalizeRow(rows[0]), definition: EMAIL_TEMPLATE_MAP[key] };
 }
@@ -120,7 +120,7 @@ export async function listEmailTemplates(): Promise<
 > {
   await ensureEmailTemplates();
   const rows = await query<Record<string, unknown>>(
-    `SELECT * FROM email_templates
+    `SELECT * FROM email_template_library
       ORDER BY CASE category
         WHEN 'account_security' THEN 1
         WHEN 'title_operations' THEN 2
@@ -147,7 +147,7 @@ export async function getEmailTemplateDetail(key: string): Promise<{
 }> {
   const row = await getTemplateWithMeta(key);
   const versions = await query<Record<string, unknown>>(
-    `SELECT * FROM email_template_versions WHERE template_key = $1 ORDER BY version DESC`,
+    `SELECT * FROM email_template_library_versions WHERE template_key = $1 ORDER BY version DESC`,
     [key],
   );
   const origin = defaultOrigin();
@@ -284,14 +284,14 @@ export async function updateEmailTemplate(
 
   const updated = await withTransaction(async (client) => {
     const locked = await client.query<Record<string, unknown>>(
-      "SELECT * FROM email_templates WHERE key = $1 FOR UPDATE",
+      "SELECT * FROM email_template_library WHERE key = $1 FOR UPDATE",
       [key],
     );
     const present = normalizeRow(locked.rows[0]);
     const nextVersion = present.version + 1;
     const nextActive = isActive === undefined ? present.is_active : isActive;
     const updatedRows = await client.query<Record<string, unknown>>(
-      `UPDATE email_templates
+      `UPDATE email_template_library
           SET subject = $2, heading = $3, intro = $4, action_label = $5, security_note = $6,
               is_active = $7, version = $8, updated_by = $9, updated_by_name = $10, updated_at = now()
         WHERE key = $1
@@ -299,7 +299,7 @@ export async function updateEmailTemplate(
       [key, subject, heading, intro, actionLabel, securityNote, nextActive, nextVersion, actor.id, actor.name],
     );
     await client.query(
-      `INSERT INTO email_template_versions
+      `INSERT INTO email_template_library_versions
          (template_key, version, subject, heading, intro, action_label, security_note, is_active,
           changed_by, changed_by_name, change_note)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
@@ -355,7 +355,7 @@ async function logDelivery(input: {
 }): Promise<void> {
   try {
     await query(
-      `INSERT INTO email_deliveries
+      `INSERT INTO email_template_deliveries
          (template_key, recipient_email, recipient_name, subject, status, provider_message_id,
           error_message, is_test, created_by)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
@@ -432,9 +432,26 @@ export async function sendTemplateEmail(input: SendTemplateInput): Promise<Email
   const subject = input.isTest ? `[Test] ${rendered.subject}` : rendered.subject;
   const successStatus = input.isTest ? "test_sent" : "sent";
 
-  const apiKey = (process.env.BREVO_API_KEY ?? "").trim();
+  let apiKey = (process.env.BREVO_API_KEY ?? "").trim();
+  let sender: { name: string; email: string } = EMAIL_SENDER;
+  try {
+    const [{ getBrevoRuntimeCredential }, { getEmailConfig }] = await Promise.all([
+      import("../email-provider"),
+      import("../email"),
+    ]);
+    const credential = await getBrevoRuntimeCredential();
+    if (credential.source === "database") {
+      apiKey = credential.apiKey ?? "";
+      const config = await getEmailConfig();
+      if (config.providerSource === "database" && config.fromEmail) {
+        sender = { name: config.fromName || EMAIL_SENDER.name, email: config.fromEmail };
+      }
+    }
+  } catch {
+    // Fall back to environment configuration when the provider settings table is unavailable.
+  }
   if (!apiKey) {
-    const message = "Email delivery is not configured. Set BREVO_API_KEY for the Brevo integration.";
+    const message = "Email delivery is not configured. Set BREVO_API_KEY or configure Brevo in Email & Communications.";
     await logDelivery({
       templateKey: input.key, recipientEmail, recipientName, subject, status: logStatus,
       error: message, isTest: input.isTest, createdBy: input.actorId,
@@ -452,7 +469,7 @@ export async function sendTemplateEmail(input: SendTemplateInput): Promise<Email
         "api-key": apiKey,
       },
       body: JSON.stringify({
-        sender: { name: EMAIL_SENDER.name, email: EMAIL_SENDER.email },
+        sender: { name: sender.name, email: sender.email },
         to: [{ email: recipientEmail, name: recipientName ?? undefined }],
         subject,
         htmlContent: rendered.html,

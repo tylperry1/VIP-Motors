@@ -131,6 +131,7 @@ export type VehicleFilters = {
   physicalLocation?: string;
   assignedEmployeeId?: string;
   transactionType?: string;
+  insurance?: string;
   aging?: string;
   exception?: string;
   newTitles?: boolean;
@@ -175,8 +176,16 @@ function buildWhere(filters: VehicleFilters) {
   };
   if (filters.processingStatus) add("t.processing_status = $?", filters.processingStatus);
   const groupMap: Record<string, string[]> = {
-    processing: ["awaiting_original_title", "title_received", "awaiting_documents", "ready_for_processing", "in_progress"],
-    awaiting_processing: ["awaiting_original_title", "title_received", "awaiting_documents", "ready_for_processing"],
+    processing: [
+      "total_loss_reported", "insurance_claim_opened", "settlement_pending", "settlement_approved",
+      "disposition_confirmed", "title_documents_requested", "awaiting_original_title", "title_received",
+      "awaiting_documents", "ready_for_processing", "in_progress", "final_disposition_recorded",
+    ],
+    awaiting_processing: [
+      "total_loss_reported", "insurance_claim_opened", "settlement_pending", "settlement_approved",
+      "disposition_confirmed", "title_documents_requested", "awaiting_original_title", "title_received",
+      "awaiting_documents", "ready_for_processing", "final_disposition_recorded",
+    ],
     in_progress: ["in_progress"],
     ready_for_bmv: ["ready_for_bmv"],
     submitted_to_bmv: ["submitted_to_bmv", "bmv_pending", "bmv_approved"],
@@ -191,7 +200,25 @@ function buildWhere(filters: VehicleFilters) {
     add("t.assigned_employee_id = $?::uuid", filters.assignedEmployeeId);
   }
   if (filters.transactionType) add("t.title_transaction_type = $?", filters.transactionType);
-  if (filters.exception) extra.push("EXISTS (SELECT 1 FROM title_exceptions x WHERE x.vehicle_id = v.id AND x.status = 'open')");
+  if (filters.insurance) {
+    const insuranceConditions: Record<string, string> = {
+      all: "true",
+      open: "i.stage <> 'completed'",
+      settlement_pending: "(i.stage = 'settlement_pending' OR (i.settlement_status IN ('pending','under_review') AND i.stage <> 'completed'))",
+      awaiting_original_title: "i.stage = 'awaiting_original_title'",
+      awaiting_documents: "i.stage = 'awaiting_documents'",
+      ready_for_bmv: "i.stage = 'ready_for_bmv'",
+      submitted: "i.stage IN ('submitted_to_bmv','bmv_pending')",
+      bmv_rejected: "i.stage = 'bmv_rejected'",
+      completed: "i.stage = 'completed'",
+      exceptions: "(i.stage = 'exception_needs_attention' OR EXISTS (SELECT 1 FROM title_exceptions x WHERE x.vehicle_id = i.vehicle_id AND x.status = 'open'))",
+    };
+    const condition = insuranceConditions[filters.insurance];
+    if (condition) {
+      extra.push(`EXISTS (SELECT 1 FROM insurance_total_loss_details i WHERE i.vehicle_id = v.id AND ${condition})`);
+    }
+  }
+  if (filters.exception) add("EXISTS (SELECT 1 FROM title_exceptions x WHERE x.vehicle_id = v.id AND x.status = 'open')", true);
   if (filters.waitingOn) add("t.waiting_on = $?", filters.waitingOn);
   if (filters.overdueFollowUps) extra.push("t.follow_up_date IS NOT NULL AND t.follow_up_date < CURRENT_DATE AND t.processing_status NOT IN ('completed','filed_stored')");
   if (filters.newTitles) extra.push("v.created_at >= now() - interval '7 days'");

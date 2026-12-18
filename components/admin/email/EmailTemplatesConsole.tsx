@@ -96,7 +96,7 @@ export function EmailTemplatesConsole() {
 
   const loadList = useCallback(async () => {
     setListLoading(true);
-    const result = await api<{ templates: TemplateSummary[] }>("/api/admin/email/templates");
+    const result = await api<{ templates: TemplateSummary[] }>("/api/admin/email/library");
     setListLoading(false);
     if (!result.ok) {
       setError(result.data.error ?? "Unable to load email templates.");
@@ -111,7 +111,7 @@ export function EmailTemplatesConsole() {
     if (!key) return;
     setDetailLoading(true);
     setError(null);
-    const result = await api<TemplateDetail>(`/api/admin/email/templates/${encodeURIComponent(key)}`);
+    const result = await api<TemplateDetail>(`/api/admin/email/library/${encodeURIComponent(key)}`);
     setDetailLoading(false);
     if (!result.ok) {
       setError(result.data.error ?? "Unable to load this email template.");
@@ -174,7 +174,7 @@ export function EmailTemplatesConsole() {
       ...overrides,
     };
     const result = await api<{ template: TemplateSummary }>(
-      `/api/admin/email/templates/${encodeURIComponent(detail.template.key)}`,
+      `/api/admin/email/library/${encodeURIComponent(detail.template.key)}`,
       { method: "PATCH", body: JSON.stringify(payload) },
     );
     setSaving(false);
@@ -197,7 +197,7 @@ export function EmailTemplatesConsole() {
     setTesting(true);
     setError(null);
     const result = await api<{ ok: boolean; recipient: string; message?: string }>(
-      `/api/admin/email/templates/${encodeURIComponent(detail.template.key)}/test`,
+      `/api/admin/email/library/${encodeURIComponent(detail.template.key)}/test`,
       { method: "POST", body: "{}" },
     );
     setTesting(false);

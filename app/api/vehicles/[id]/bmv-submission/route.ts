@@ -122,10 +122,11 @@ export async function POST(request: Request, { params }: Params) {
          FROM title_bmv_submissions s
          LEFT JOIN employee_title_earnings e ON e.submission_id = s.id
          LEFT JOIN users u ON u.id = s.submitted_by
-        WHERE s.title_transaction_id = $1
-           OR s.id = (SELECT title_transaction_id FROM title_bmv_submissions WHERE id = $2::uuid LIMIT 1)
+        WHERE s.title_transaction_id = $1::uuid
+           OR s.id = $2::uuid
+           OR s.title_transaction_id = (SELECT title_transaction_id FROM title_bmv_submissions WHERE id = $2::uuid LIMIT 1)
         LIMIT 1`,
-      [transaction ? (transaction as { id: string }).id : "", editingSubmissionId],
+      [transaction ? (transaction as { id: string }).id : null, editingSubmissionId],
     );
     const savedSubmission = submission[0] as Record<string, unknown> | undefined;
     if (!replay && savedSubmission) {

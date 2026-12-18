@@ -19,17 +19,18 @@ export const runtime = "nodejs";
 export async function POST(request: Request) {
   return apiHandler(async () => {
     await checkRateLimit(clientKey(request, "reset-password"), 10, 15 * 60 * 1000);
-
     const body = await readJson(request);
-    const token = typeof body.token === "string" ? body.token : "";
+    const token = typeof body.token === "string" ? body.token.trim() : "";
     const password = typeof body.password === "string" ? body.password : "";
-
     if (!/^[a-f0-9]{64}$/.test(token)) {
-      throw new ApiError(400, "This reset link is invalid. Ask an administrator for a new one.");
+      throw new ApiError(400, "This reset link is invalid or has expired. Request a new link.");
     }
 
     const passwordProblem = validatePasswordStrength(password);
     if (passwordProblem) throw new ApiError(400, passwordProblem, { password: passwordProblem });
+    if (password.toLowerCase().includes(token.toLowerCase())) {
+      throw new ApiError(400, "Password must not contain the reset token.", { password: "Choose a different password." });
+    }
 
     const tokenHash = createHash("sha256").update(token).digest("hex");
     const rows = await query<TokenRow>(

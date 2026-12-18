@@ -48,7 +48,7 @@ export function ResetPasswordForm({ token }: { token: string }) {
     return (
       <div>
         <h1 className="text-[28px] font-bold tracking-tight text-slate-900">Password updated</h1>
-        <p className="mt-2 text-sm text-slate-600">Your password has been changed. Redirecting to sign in…</p>
+        <p className="mt-2 text-sm text-slate-600">Your password has been changed. All previous sessions were signed out. Redirecting to sign in…</p>
         <Link href="/login" className="btn-primary mt-6 w-full">
           Go to Sign In
         </Link>

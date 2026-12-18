@@ -20,6 +20,7 @@ import {
   type DashboardWorkItem,
 } from "@/lib/dashboard-priority";
 import { getEarningsDashboard } from "@/lib/earnings";
+import { getInsuranceSummary } from "@/lib/insurance";
 import { formatDate, formatDateTime, formatMoney } from "@/lib/format";
 import { resolveLocationFilter } from "@/lib/location-filter";
 import { isAdminRole, roleLabel } from "@/lib/roles";
@@ -63,7 +64,7 @@ export default async function DashboardPage() {
   const canSeeExpenses = accessHas(access, "expenses:view");
   const canViewTeamFinancials = canViewAllEarnings(access, "earnings");
 
-  const [data, deadlineDashboard, earnings, recentEarnings, titleOps, titleRows, activity] = await Promise.all([
+  const [data, deadlineDashboard, earnings, recentEarnings, titleOps, titleRows, activity, insuranceSummary] = await Promise.all([
     getDashboardData(user, location.scope),
     canSeeTransfers ? getTitleDeadlineDashboard(location.scope, 8).catch(() => null) : Promise.resolve(null),
     getEarningsDashboard({
@@ -82,6 +83,7 @@ export default async function DashboardPage() {
       canViewTeamFinancials,
       limit: 40,
     }).catch(() => []),
+    canSeeVehicles ? getInsuranceSummary(location.scope).catch(() => ({})) : Promise.resolve({}),
   ]);
 
   const priority = buildDashboardPriority({
@@ -113,6 +115,7 @@ export default async function DashboardPage() {
     accessHas(access, "titles:edit") || accessHas(access, "bmv:edit")
       ? { label: "Record BMV Submission", href: "/vehicles?processingStatus=ready_for_bmv", icon: SendIcon }
       : null,
+    accessHas(access, "titles:view") ? { label: "Insurance Total Loss", href: "/insurance", icon: FileIcon } : null,
     accessHas(access, "expenses:create") ? { label: "Add Expense", href: "/expenses/new", icon: ReceiptIcon } : null,
   ].filter((item): item is { label: string; href: string; icon: typeof CarIcon } => Boolean(item));
 
@@ -125,6 +128,7 @@ export default async function DashboardPage() {
           { label: "Titles held by VIP Motors", value: data.counts.titlesHeld, href: "/vehicles?holder=VIP+Motors" },
           { label: "Titles with another dealer", value: data.counts.titlesWithDealer, href: "/vehicles?holder=Another+dealer" },
           { label: "Titles waiting to be received", value: data.counts.titlesWaiting, href: "/vehicles?titleStatus=waiting_to_receive" },
+          { label: "Open insurance claims", value: Number((insuranceSummary as Record<string, number>).open_claims ?? 0), href: "/insurance?view=open" },
         ]
       : []),
     ...(canSeeTransfers

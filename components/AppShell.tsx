@@ -154,6 +154,7 @@ export function AppShell({
         ...(can(perms, "vehicles:view") || can(perms, "titles:view")
           ? [{ href: "/vehicles", label: "Vehicles & Titles", icon: CarIcon }]
           : []),
+        ...(can(perms, "titles:view") ? [{ href: "/insurance", label: "Insurance Total Loss", icon: FileIcon }] : []),
         ...(can(perms, "customers:view") ? [{ href: "/customers", label: "Customers", icon: UsersIcon }] : []),
         ...(can(perms, "bmv:view") ? [{ href: "/bmv-documents", label: "BMV Documents", icon: FileIcon }] : []),
       ],
@@ -185,7 +186,10 @@ export function AppShell({
       label: "ADMINISTRATION",
       items: [
         ...(canSeeUsers ? [{ href: "/settings/admin/users", label: "User Management", icon: UsersIcon }] : []),
-        ...(isMasterAdmin ? [{ href: "/admin/email", label: "Email Templates", icon: SendIcon }] : []),
+        ...(isMasterAdmin ? [{ href: "/admin/email", label: "Email Template Library", icon: SendIcon }] : []),
+        ...(can(perms, "administration:view") ? [{ href: "/settings/admin/email", label: "Email & Communications", icon: SendIcon }] : []),
+        ...(can(perms, "administration:manage") ? [{ href: "/settings/admin/system-health", label: "System Health", icon: ClockIcon }] : []),
+        ...(can(perms, "administration:manage") ? [{ href: "/settings/admin/insurance", label: "Insurance Configuration", icon: CarIcon }] : []),
         { href: "/settings/account", label: "Settings", icon: SettingsIcon, exact: true },
         ...(isAdmin
           ? [

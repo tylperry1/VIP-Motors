@@ -87,11 +87,18 @@ export type DashboardPriorityResult = {
 const COMPLETED = new Set(["completed", "filed_stored"]);
 
 const PROCESSING_GROUP = [
+  "total_loss_reported",
+  "insurance_claim_opened",
+  "settlement_pending",
+  "settlement_approved",
+  "disposition_confirmed",
+  "title_documents_requested",
   "awaiting_original_title",
   "title_received",
   "awaiting_documents",
   "ready_for_processing",
   "in_progress",
+  "final_disposition_recorded",
 ];
 const SUBMITTED_GROUP = ["submitted_to_bmv", "bmv_pending", "bmv_approved"];
 const AWAITING_RETURN_GROUP = ["awaiting_return", "returned_to_dealership", "ready_for_filing", "filed_stored"];

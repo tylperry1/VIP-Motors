@@ -9,6 +9,7 @@ import { accessHas, loadAccessContext } from "@/lib/access";
 import { canBulkArchive, canBulkPermanentDelete } from "@/lib/bulk-action-types";
 import {
   BMV_SUBMISSION_STATUSES,
+  INSURANCE_VIEWS,
   TITLE_HOLDERS,
   TITLE_PROCESSING_STATUSES,
   TITLE_STATUSES,
@@ -50,6 +51,7 @@ type SearchParams = Promise<{
   physicalLocation?: string;
   assignedEmployeeId?: string;
   transactionType?: string;
+  insurance?: string;
   aging?: string;
   exception?: string;
   newTitles?: string;
@@ -93,6 +95,7 @@ export default async function VehiclesPage({ searchParams }: { searchParams: Sea
     physicalLocation: params.physicalLocation ?? "",
     assignedEmployeeId: params.assignedEmployeeId ?? "",
     transactionType: params.transactionType ?? "",
+    insurance: params.insurance ?? "",
     aging: params.aging ?? "",
     exception: params.exception ?? "",
     newTitles: truthy(params.newTitles),
@@ -177,6 +180,9 @@ export default async function VehiclesPage({ searchParams }: { searchParams: Sea
         <div className="grid w-full shrink-0 grid-cols-1 gap-2 min-[420px]:flex min-[420px]:flex-wrap min-[420px]:justify-end sm:w-auto">
           <Link href="/vehicles?view=all_title_transactions" className="btn-secondary w-full min-[420px]:w-auto">
             <FileIcon /> All Title Transactions
+          </Link>
+          <Link href="/insurance" className="btn-secondary w-full min-[420px]:w-auto">
+            Insurance Total Loss
           </Link>
           <Link href="/vehicles/import" className="btn-secondary w-full min-[420px]:w-auto">
             <UploadIcon /> Bulk VIN Import
@@ -440,6 +446,15 @@ export default async function VehiclesPage({ searchParams }: { searchParams: Sea
           <select id="transactionType" name="transactionType" defaultValue={filters.transactionType} className="input">
             <option value="">All transaction types</option>
             {TITLE_TRANSACTION_CATEGORIES.items.map((item) => (
+              <option key={item.value} value={item.value}>{item.label}</option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label htmlFor="insurance" className="label">Insurance Total Loss view</label>
+          <select id="insurance" name="insurance" defaultValue={filters.insurance} className="input">
+            <option value="">Any insurance view</option>
+            {INSURANCE_VIEWS.items.map((item) => (
               <option key={item.value} value={item.value}>{item.label}</option>
             ))}
           </select>

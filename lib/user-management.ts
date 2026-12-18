@@ -383,7 +383,7 @@ export async function createManagedUser(
   input: CreateUserInput,
   origin: string,
   ip?: string | null,
-): Promise<{ user: ManagedUser; invitationUrl?: string; invitationExpiresAt?: string; emailDelivery?: EmailDeliveryResult | null }> {
+): Promise<{ user: ManagedUser; invitationUrl?: string; invitationExpiresAt?: string; emailDelivery?: EmailDeliveryResult | null; emailStatus?: string }> {
   const firstName = text(input.first_name ?? input.firstName);
   const lastName = text(input.last_name ?? input.lastName);
   const email = text(input.email).toLowerCase();
@@ -544,6 +544,7 @@ export async function createManagedUser(
     invitationUrl,
     invitationExpiresAt: result.invitation?.expiresAt,
     emailDelivery,
+    emailStatus: emailDelivery?.status,
   };
 }
 
@@ -764,7 +765,7 @@ export async function resendInvitation(
   userId: string,
   origin: string,
   ip?: string | null,
-): Promise<{ url: string; expiresAt: string; emailDelivery: EmailDeliveryResult }> {
+): Promise<{ url: string; expiresAt: string; emailDelivery: EmailDeliveryResult; emailStatus: string }> {
   if (!isUuid(userId)) throw new ApiError(404, "User not found.");
   const rows = await query<{ id: string; name: string; email: string; role: string; is_active: boolean }>(
     "SELECT id, name, email, role, is_active FROM users WHERE id = $1 LIMIT 1",
@@ -778,7 +779,7 @@ export async function resendInvitation(
   const invitation = await withTransaction(async (client) => {
     const issued = await issueInvitation(client, userId, actor.id);
     await client.query(
-      "UPDATE users SET invitation_sent_at = now(), invited_by = $2, must_accept_invite = true WHERE id = $1",
+      "UPDATE users SET invitation_sent_at = now(), invited_by = $2, must_accept_invite = true, invitation_revoked_at = NULL WHERE id = $1",
       [userId, actor.id],
     );
     return issued;
@@ -803,7 +804,7 @@ export async function resendInvitation(
       expiresAt: invitation.expiresAt,
     }),
   }).catch(() => ({ ok: false, status: "failed" as const, error: "Email delivery failed." }));
-  return { url, expiresAt: invitation.expiresAt, emailDelivery };
+  return { url, expiresAt: invitation.expiresAt, emailDelivery, emailStatus: emailDelivery.status };
 }
 
 export async function createRecoveryLink(
@@ -811,7 +812,7 @@ export async function createRecoveryLink(
   userId: string,
   origin: string,
   ip?: string | null,
-): Promise<{ url: string; expiresAt: string; emailDelivery: EmailDeliveryResult }> {
+): Promise<{ url: string; expiresAt: string; emailDelivery: EmailDeliveryResult; emailStatus: string }> {
   if (!isUuid(userId)) throw new ApiError(404, "User not found.");
   const rows = await query<{ id: string; name: string; email: string; role: string; is_active: boolean }>(
     "SELECT id, name, email, role, is_active FROM users WHERE id = $1 LIMIT 1",
@@ -844,7 +845,7 @@ export async function createRecoveryLink(
       expiresAt: result.expiresAt,
     }),
   }).catch(() => ({ ok: false, status: "failed" as const, error: "Email delivery failed." }));
-  return { url, expiresAt: result.expiresAt, emailDelivery };
+  return { url, expiresAt: result.expiresAt, emailDelivery, emailStatus: emailDelivery.status };
 }
 
 /** Revokes every unused invitation or recovery link for one employee. */
@@ -861,10 +862,14 @@ export async function revokeInvitationLinks(
   const target = rows[0];
   if (!target) throw new ApiError(404, "User not found.");
   if (!(await canActorManageTarget(actor, target))) throw new ApiError(403, "You cannot manage this account.");
-  const result = await query<{ id: string }>(
-    "UPDATE password_reset_tokens SET used_at = now() WHERE user_id = $1 AND used_at IS NULL RETURNING id",
-    [userId],
-  );
+  const result = await withTransaction(async (client) => {
+    const updated = await client.query<{ id: string }>(
+      "UPDATE password_reset_tokens SET used_at = now() WHERE user_id = $1 AND used_at IS NULL RETURNING id",
+      [userId],
+    );
+    await client.query("UPDATE users SET invitation_revoked_at = now() WHERE id = $1", [userId]);
+    return updated.rows;
+  });
   await logUserActivity({
     actorId: actor.id, actorName: actor.name, actorEmail: actor.email,
     affectedUserId: userId, affectedUserName: target.name,
@@ -899,6 +904,7 @@ export async function acceptInvitation(token: string, password: string): Promise
           SET password_hash = $2, must_accept_invite = false,
               invitation_accepted_at = COALESCE(invitation_accepted_at, now()),
               activated_at = COALESCE(activated_at, now()),
+              invitation_revoked_at = NULL,
               session_version = session_version + 1
         WHERE id = $1`,
       [record.user_id, passwordHash],
