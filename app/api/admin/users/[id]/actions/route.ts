@@ -54,7 +54,7 @@ export async function POST(request: Request, { params }: Params) {
     if (action === "revoke_invitation") {
       await checkRateLimit(clientKey(request, `users:revoke:${actor.id}:${id}`), 10, 15 * 60 * 1000);
       const result = await revokeInvitationLinks(actor, id, clientIp(request));
-      return Response.json({ ok: true, revoked: result.revoked > 0, revokedCount: result.revoked });
+      return Response.json({ ok: true, revoked: result.revoked, revokedCount: result.revokedCount });
     }
     throw new ApiError(400, "Choose a valid action.");
   });

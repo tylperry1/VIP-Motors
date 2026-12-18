@@ -32,6 +32,8 @@ type ProviderView = {
   updatedByName: string | null;
   lastConnectionStatus: string | null;
   lastConnectionCheckedAt: string | null;
+  lastConnectionHttpStatus: number | null;
+  lastConnectionDiagnostic: string | null;
   lastSuccessfulConnectionAt: string | null;
   lastSuccessfulTestEmailAt: string | null;
   lastSuccessfulEmailAt: string | null;
@@ -473,6 +475,9 @@ export function EmailAdminConsole({
                       <p className="mt-1 text-[11px] text-slate-500">
                         {provider.apiKeyMasked ? `Saved API key: ${provider.apiKeyMasked}. It is never shown again.` : "No API key saved yet."}
                       </p>
+                      <p className="mt-1 text-[11px] text-slate-500">
+                        Use a Brevo API v3 key (usually starts with xkeysib-), not an SMTP key. Spaces and line breaks are removed automatically.
+                      </p>
                     </div>
                     <div>
                       <label htmlFor="brevo-sender-name" className="label">Sender Name</label>
@@ -507,6 +512,7 @@ export function EmailAdminConsole({
                   <dl className="mt-3 space-y-2 text-xs">
                     <div className="flex justify-between gap-3"><dt className="text-slate-500">Email Provider</dt><dd className="font-semibold text-slate-900">Brevo</dd></div>
                     <div className="flex justify-between gap-3"><dt className="text-slate-500">Connection</dt><dd><Badge tone={providerTone(provider.status.code)}>{provider.status.label}</Badge></dd></div>
+                    <div className="flex justify-between gap-3"><dt className="text-slate-500">Last Brevo HTTP Status</dt><dd className="text-right font-medium text-slate-800">{provider.lastConnectionHttpStatus ?? "—"}</dd></div>
                     <div className="flex justify-between gap-3"><dt className="text-slate-500">Sender</dt><dd className="text-right font-medium text-slate-800">{provider.senderName} &lt;{provider.senderEmail}&gt;</dd></div>
                     <div className="flex justify-between gap-3"><dt className="text-slate-500">Last Test</dt><dd className="text-right font-medium text-slate-800">{dateTime(provider.lastSuccessfulTestEmailAt)}</dd></div>
                     <div className="flex justify-between gap-3"><dt className="text-slate-500">Last Email Sent</dt><dd className="text-right font-medium text-slate-800">{dateTime(provider.lastSuccessfulEmailAt)}</dd></div>
@@ -515,6 +521,12 @@ export function EmailAdminConsole({
                     <div className="flex justify-between gap-3"><dt className="text-slate-500">Saved API Key</dt><dd className="text-right font-mono text-[11px] text-slate-700">{provider.apiKeyMasked ?? "Not saved"}</dd></div>
                   </dl>
                   <p className="mt-3 text-[11px] leading-relaxed text-slate-500">{provider.status.message}</p>
+                  {provider.lastConnectionDiagnostic ? (
+                    <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] leading-relaxed text-slate-700">
+                      <p className="font-semibold text-slate-800">Last connection diagnostic</p>
+                      <p className="mt-1 break-words">{provider.lastConnectionDiagnostic}</p>
+                    </div>
+                  ) : null}
                   <div className="mt-4 flex flex-wrap gap-2">
                     <Link href="/settings/admin/email?tab=templates" className="btn-secondary">Email Templates</Link>
                     <Link href="/settings/admin/email?tab=logs" className="btn-secondary">Delivery Logs</Link>

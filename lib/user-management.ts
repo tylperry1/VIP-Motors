@@ -894,7 +894,7 @@ export async function revokeInvitationLinks(
   actor: UsersActor,
   userId: string,
   ip?: string | null,
-): Promise<{ revoked: number }> {
+): Promise<{ revoked: boolean; revokedCount: number }> {
   if (!isUuid(userId)) throw new ApiError(404, "User not found.");
   const rows = await query<{ id: string; name: string; email: string; role: string }>(
     "SELECT id, name, email, role FROM users WHERE id = $1 LIMIT 1",
@@ -919,7 +919,7 @@ export async function revokeInvitationLinks(
     newValue: { revokedCount: result.length },
     ip,
   });
-  return { revoked: result.length };
+  return { revoked: result.length > 0, revokedCount: result.length };
 }
 
 /** Completes an invitation or recovery: the user chooses their own password. */
