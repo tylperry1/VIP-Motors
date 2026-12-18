@@ -28,15 +28,22 @@ export function VehicleForm({
   mode,
   vehicle,
   locations,
+  defaultLocation,
   presetCustomer,
 }: {
   mode: "create" | "edit";
   vehicle?: Vehicle;
   locations: LocationOption[];
+  defaultLocation?: string;
   presetCustomer?: { id: string; name: string; dealership_location?: string | null } | null;
 }) {
   const router = useRouter();
-  const firstLocation = locations.find((location) => location.active !== false)?.name ?? "";
+  const firstLocation =
+    defaultLocation !== undefined
+      ? defaultLocation
+      : (locations.find((location) => location.active !== false && location.is_dealership)?.name ??
+        locations.find((location) => location.active !== false)?.name ??
+        "");
   const [vin, setVin] = useState(vehicle?.vin ?? "");
   const [nonstandardVin, setNonstandardVin] = useState(false);
   const [year, setYear] = useState(vehicle ? String(vehicle.year) : "");

@@ -12,6 +12,7 @@
  * Requires the app on BASE_URL and a migrated PostgreSQL DATABASE_URL.
  */
 import { randomBytes } from "node:crypto";
+import bcrypt from "bcryptjs";
 import pg from "pg";
 
 const BASE_URL = process.env.BASE_URL || "http://127.0.0.1:3000";
@@ -25,6 +26,7 @@ const seeded = {
   customerIds: [],
   contactIds: [],
   locationIds: [],
+  tempUserId: null,
 };
 
 function check(name, condition, detail = "") {
@@ -139,6 +141,15 @@ async function cleanup() {
     if (seeded.locationIds.length) {
       await client.query("DELETE FROM locations WHERE id = ANY($1::uuid[])", [seeded.locationIds]);
     }
+    if (seeded.tempUserId) {
+      await client.query("DELETE FROM audit_log WHERE actor_id = $1", [seeded.tempUserId]);
+      await client.query("DELETE FROM user_locations WHERE user_id = $1", [seeded.tempUserId]);
+      await client.query("DELETE FROM password_reset_tokens WHERE user_id = $1", [seeded.tempUserId]);
+      await client.query("DELETE FROM user_recovery_codes WHERE user_id = $1", [seeded.tempUserId]);
+      await client.query("DELETE FROM auth_challenges WHERE user_id = $1", [seeded.tempUserId]);
+      await client.query("DELETE FROM auth_attempts WHERE user_id = $1", [seeded.tempUserId]);
+      await client.query("DELETE FROM users WHERE id = $1", [seeded.tempUserId]);
+    }
     await client.query("COMMIT");
   } catch (error) {
     await client.query("ROLLBACK").catch(() => undefined);
@@ -146,6 +157,7 @@ async function cleanup() {
   } finally {
     client.release();
   }
+  await pool.query("DELETE FROM rate_limit_counters").catch(() => undefined);
 }
 
 async function main() {
@@ -183,6 +195,19 @@ async function main() {
   must("Two dealership locations are available for the view-filter check", Boolean(locationA?.id && locationB?.id));
 
   const suffix = Date.now().toString(36).toUpperCase();
+  const tempEmail = `qa.visibility.${suffix.toLowerCase()}@example.test`;
+  const tempPassword = "QaPassw0rd!234";
+  const tempUser = await one(
+    `INSERT INTO users (name, email, password_hash, role, role_key, is_active, all_locations)
+     VALUES ($1, $2, $3, 'manager', 'manager', true, false)
+     RETURNING id`,
+    ["QA Visibility Manager", tempEmail, await bcrypt.hash(tempPassword, 10)],
+  );
+  seeded.tempUserId = tempUser.id;
+  await pool.query("INSERT INTO user_locations (user_id, location_id) VALUES ($1, $2)", [tempUser.id, locationA.id]);
+  const staffCookie = await login(tempEmail, tempPassword);
+  must("Restricted manager login works", Boolean(staffCookie));
+
   const vin = randomVin();
   const orphanVin = randomVin();
   const firstName = "QA";
@@ -347,6 +372,57 @@ async function main() {
     customerSearch.status === 200 && customerSearch.data?.customers?.some((row) => row.id === customer.id),
     JSON.stringify(customerSearch.data).slice(0, 300),
   );
+  const customerSearchInLocation = await get(
+    withLocation(cookie, locationA.id),
+    `/api/customers?search=${encodeURIComponent(lastName)}`,
+  );
+  check(
+    "New customer appears in the list under its dealership filter",
+    customerSearchInLocation.status === 200 &&
+      customerSearchInLocation.data?.customers?.some((row) => row.id === customer.id),
+    JSON.stringify(customerSearchInLocation.data).slice(0, 300),
+  );
+  const customerListPage = await get(
+    withLocation(cookie, locationA.id),
+    `/customers?search=${encodeURIComponent(lastName)}`,
+  );
+  check(
+    "New customer appears on the Customers page under its dealership filter",
+    customerListPage.status === 200 && String(customerListPage.data).includes(lastName),
+    `${customerListPage.status}`,
+  );
+  const customerDetailFirst = await get(withLocation(cookie, locationB.id), `/customers/${customer.id}`);
+  const customerDetailRefresh = await get(withLocation(cookie, locationB.id), `/customers/${customer.id}`);
+  check(
+    "New customer detail opens and stays open after refresh under another view filter",
+    customerDetailFirst.status === 200 &&
+      customerDetailRefresh.status === 200 &&
+      String(customerDetailFirst.data).includes(lastName) &&
+      String(customerDetailRefresh.data).includes(lastName),
+    `${customerDetailFirst.status}/${customerDetailRefresh.status}`,
+  );
+
+  const customerEdit = await request(cookie, "PATCH", `/api/customers/${customer.id}`, {
+    first_name: firstName,
+    last_name: lastName,
+    phone,
+    email,
+    address_line1: "123 QA Street",
+    city: "Cincinnati",
+    state: "OH",
+    zip: "45202",
+    notes: "QA data visibility edit",
+    dealership_location: locationA.name,
+  });
+  const editedProfile = await get(cookie, `/api/customers/${customer.id}`);
+  check(
+    "Customer can be edited and the saved address is returned",
+    customerEdit.status === 200 &&
+      editedProfile.status === 200 &&
+      editedProfile.data?.customer?.address_line1 === "123 QA Street" &&
+      editedProfile.data?.customer?.city === "Cincinnati",
+    `${customerEdit.status} ${JSON.stringify(customerEdit.data).slice(0, 300)}`,
+  );
 
   const duplicateCustomer = await post(cookie, "/api/customers", {
     first_name: firstName,
@@ -401,6 +477,45 @@ async function main() {
     `${archivedDuplicate.status} ${JSON.stringify(archivedDuplicate.data)}`,
   );
 
+  // Link the created vehicle to the customer and record a title transaction
+  // for that customer. The original vehicle row must stay the same.
+  const vehicleForLink = await get(cookie, `/api/vehicles/${vehicleId}`);
+  const linkedVehicle = vehicleForLink.data?.vehicle;
+  must("Fixture vehicle can be loaded for customer linking", Boolean(linkedVehicle?.id));
+  const linkVehicle = await request(cookie, "PATCH", `/api/vehicles/${vehicleId}`, {
+    vin: linkedVehicle.vin,
+    year: String(linkedVehicle.year),
+    make: linkedVehicle.make,
+    model: linkedVehicle.model,
+    trim: linkedVehicle.trim ?? "",
+    body_style: linkedVehicle.body_style ?? "",
+    exterior_color: linkedVehicle.exterior_color ?? "",
+    deal_number: linkedVehicle.deal_number ?? "",
+    deal_id: linkedVehicle.deal_id ?? null,
+    customer_id: customer.id,
+    dealership_location: linkedVehicle.dealership_location,
+    vehicle_location: linkedVehicle.vehicle_location,
+    status: linkedVehicle.status,
+    notes: linkedVehicle.notes ?? "",
+  });
+  check(
+    "Existing vehicle can be linked to the customer without creating a new vehicle",
+    linkVehicle.status === 200 &&
+      (await one("SELECT COUNT(*)::int AS count FROM vehicles WHERE upper(vin) = upper($1)", [vin])).count === 1,
+    `${linkVehicle.status} ${JSON.stringify(linkVehicle.data)}`,
+  );
+  const linkedTransaction = await post(cookie, `/api/vehicles/${vehicleId}/transactions`, {
+    transaction_type: "title_received",
+    customer_id: customer.id,
+    transaction_date: "2026-12-18",
+    notes: "QA customer linked title transaction",
+  });
+  check(
+    "Existing customer can be linked to a legitimate title transaction",
+    linkedTransaction.status === 201 && Boolean(linkedTransaction.data?.transaction?.id),
+    `${linkedTransaction.status} ${JSON.stringify(linkedTransaction.data)}`,
+  );
+
   // Link the vehicle without a title record to the archived customer. Both the
   // customer and the vehicle must stay visible on the customer profile.
   await pool.query("UPDATE vehicles SET customer_id = $1 WHERE id = $2", [customer.id, orphan.id]);
@@ -414,6 +529,204 @@ async function main() {
     "Customer profile shows a vehicle that has no title record",
     customerDetail.status === 200 && String(customerDetail.data).includes(orphanVin),
     `${customerDetail.status}`,
+  );
+  const linkedProfile = await get(cookie, `/api/customers/${customer.id}`);
+  check(
+    "Customer profile keeps linked vehicle and title record relationships",
+    linkedProfile.status === 200 &&
+      linkedProfile.data?.vehicles?.some((row) => row.id === vehicleId) &&
+      linkedProfile.data?.titleRecords?.some((row) => row.vehicle_id === vehicleId),
+    JSON.stringify(linkedProfile.data).slice(0, 400),
+  );
+
+  // ---------------------------------------------------------------- unassigned view defaults
+  const unassignedCookie = withLocation(cookie, "unassigned");
+  const unassignedCustomersPage = await get(unassignedCookie, "/customers?status=active");
+  check(
+    "Unassigned view leaves the new customer dealership default empty",
+    unassignedCustomersPage.status === 200 && String(unassignedCustomersPage.data).includes('data-default-location=""'),
+    `${unassignedCustomersPage.status}`,
+  );
+  const allCustomersPage = await get(cookie, "/customers?status=active");
+  check(
+    "All Locations view still defaults the new customer to a dealership",
+    allCustomersPage.status === 200 &&
+      !String(allCustomersPage.data).includes('data-default-location=""') &&
+      String(allCustomersPage.data).includes('data-default-location="'),
+    `${allCustomersPage.status}`,
+  );
+  const unassignedVehiclePage = await get(unassignedCookie, "/vehicles/new");
+  check(
+    "Unassigned view leaves the new vehicle dealership default empty",
+    unassignedVehiclePage.status === 200 &&
+      String(unassignedVehiclePage.data).includes('dropdown-value dropdown-placeholder">Select dealership location'),
+    `${unassignedVehiclePage.status}`,
+  );
+
+  const unassignedStr = Date.now().toString(36).toUpperCase();
+  const unassignedVin = randomVin();
+  const unassignedVehicle = await post(cookie, "/api/vehicles", {
+    vin: unassignedVin,
+    year: "2021",
+    make: "QA",
+    model: "Unassigned View",
+    dealership_location: "",
+    vehicle_location: "",
+    status: "in_inventory",
+    notes: "QA unassigned view fixture",
+  });
+  must(
+    "Vehicle can be created with no dealership from the Unassigned view",
+    unassignedVehicle.status === 201 && Boolean(unassignedVehicle.data?.vehicle?.id),
+    `${unassignedVehicle.status} ${JSON.stringify(unassignedVehicle.data)}`,
+  );
+  seeded.vehicleIds.push(unassignedVehicle.data.vehicle.id);
+  const unassignedVehicleList = await get(unassignedCookie, `/api/vehicles?search=${encodeURIComponent(unassignedVin)}`);
+  check(
+    "New unassigned vehicle appears in the Unassigned vehicle list",
+    unassignedVehicleList.status === 200 &&
+      unassignedVehicleList.data?.vehicles?.some((row) => row.id === unassignedVehicle.data.vehicle.id),
+    `${unassignedVehicleList.status} ${JSON.stringify(unassignedVehicleList.data).slice(0, 300)}`,
+  );
+  const unassignedVehiclePageListing = await get(unassignedCookie, `/vehicles?search=${encodeURIComponent(unassignedVin)}`);
+  check(
+    "New unassigned vehicle appears on the Unassigned Vehicles page",
+    unassignedVehiclePageListing.status === 200 && String(unassignedVehiclePageListing.data).includes(unassignedVin),
+    `${unassignedVehiclePageListing.status}`,
+  );
+
+  const unassignedLastName = `Unassigned ${unassignedStr}`;
+  const unassignedCustomer = await post(cookie, "/api/customers", {
+    first_name: "QA",
+    last_name: unassignedLastName,
+    phone: `513557${String(Date.now()).slice(-4)}`,
+    email: `qa.unassigned.${unassignedStr.toLowerCase()}@example.test`,
+  });
+  must(
+    "Customer can be created with no dealership from the Unassigned view",
+    unassignedCustomer.status === 201 && Boolean(unassignedCustomer.data?.customer?.id),
+    `${unassignedCustomer.status} ${JSON.stringify(unassignedCustomer.data)}`,
+  );
+  const unassignedCustomerRow = unassignedCustomer.data.customer;
+  seeded.customerIds.push(unassignedCustomerRow.id);
+  if (unassignedCustomerRow.contact_id) seeded.contactIds.push(unassignedCustomerRow.contact_id);
+  const unassignedCustomerList = await get(
+    unassignedCookie,
+    `/api/customers?search=${encodeURIComponent(unassignedLastName)}`,
+  );
+  check(
+    "New unassigned customer appears in the Unassigned customer list",
+    unassignedCustomerList.status === 200 &&
+      unassignedCustomerList.data?.customers?.some((row) => row.id === unassignedCustomerRow.id),
+    `${unassignedCustomerList.status} ${JSON.stringify(unassignedCustomerList.data).slice(0, 300)}`,
+  );
+  const unassignedCustomerPageListing = await get(
+    unassignedCookie,
+    `/customers?search=${encodeURIComponent(unassignedLastName)}`,
+  );
+  check(
+    "New unassigned customer appears on the Unassigned Customers page",
+    unassignedCustomerPageListing.status === 200 && String(unassignedCustomerPageListing.data).includes(unassignedLastName),
+    `${unassignedCustomerPageListing.status}`,
+  );
+
+  // ---------------------------------------------------------------- restricted user authorization
+  const staffCustomerEmail = `qa.staff.${suffix.toLowerCase()}@example.test`;
+  const staffCustomerBase = {
+    first_name: "QAStaff",
+    last_name: `Manager ${suffix}`,
+    phone: `513556${String(Date.now()).slice(-4)}`,
+    email: staffCustomerEmail,
+  };
+  const staffCustomerDenied = await post(staffCookie, "/api/customers", {
+    ...staffCustomerBase,
+    dealership_location: locationB.name,
+  });
+  check(
+    "Restricted user cannot create a customer in another dealership",
+    staffCustomerDenied.status === 403 &&
+      (await one("SELECT COUNT(*)::int AS count FROM customers WHERE lower(email) = lower($1)", [staffCustomerEmail])).count === 0,
+    `${staffCustomerDenied.status} ${JSON.stringify(staffCustomerDenied.data)}`,
+  );
+  const staffCustomerNoLocation = await post(staffCookie, "/api/customers", staffCustomerBase);
+  check(
+    "Restricted user must select an assigned dealership for a new customer",
+    staffCustomerNoLocation.status === 400 &&
+      (await one("SELECT COUNT(*)::int AS count FROM customers WHERE lower(email) = lower($1)", [staffCustomerEmail])).count === 0,
+    `${staffCustomerNoLocation.status} ${JSON.stringify(staffCustomerNoLocation.data)}`,
+  );
+  const staffCustomerCreated = await post(staffCookie, "/api/customers", {
+    ...staffCustomerBase,
+    dealership_location: locationA.name,
+  });
+  must(
+    "Restricted user can create a customer in an assigned dealership",
+    staffCustomerCreated.status === 201 && Boolean(staffCustomerCreated.data?.customer?.id),
+    `${staffCustomerCreated.status} ${JSON.stringify(staffCustomerCreated.data)}`,
+  );
+  const staffCustomer = staffCustomerCreated.data.customer;
+  seeded.customerIds.push(staffCustomer.id);
+  if (staffCustomer.contact_id) seeded.contactIds.push(staffCustomer.contact_id);
+  const staffCustomerDetail = await get(staffCookie, `/customers/${staffCustomer.id}`);
+  check(
+    "Restricted user can open the customer they created",
+    staffCustomerDetail.status === 200 && String(staffCustomerDetail.data).includes(staffCustomerBase.last_name),
+    `${staffCustomerDetail.status}`,
+  );
+  const staffCustomerMoveDenied = await request(staffCookie, "PATCH", `/api/customers/${staffCustomer.id}`, {
+    ...staffCustomerBase,
+    dealership_location: locationB.name,
+  });
+  check(
+    "Restricted user cannot move a customer to another dealership",
+    staffCustomerMoveDenied.status === 403,
+    `${staffCustomerMoveDenied.status} ${JSON.stringify(staffCustomerMoveDenied.data)}`,
+  );
+  const staffCustomerMoveAllowed = await request(staffCookie, "PATCH", `/api/customers/${staffCustomer.id}`, {
+    ...staffCustomerBase,
+    dealership_location: locationA.name,
+  });
+  check(
+    "Restricted user can edit a customer in an assigned dealership",
+    staffCustomerMoveAllowed.status === 200,
+    `${staffCustomerMoveAllowed.status} ${JSON.stringify(staffCustomerMoveAllowed.data)}`,
+  );
+
+  const staffVin = randomVin();
+  const staffVehicleBase = {
+    vin: staffVin,
+    year: "2020",
+    make: "QA",
+    model: "Staff Vehicle",
+    status: "in_inventory",
+  };
+  const staffVehicleDenied = await post(staffCookie, "/api/vehicles", {
+    ...staffVehicleBase,
+    dealership_location: locationB.name,
+    vehicle_location: locationB.name,
+  });
+  check(
+    "Restricted user cannot create a vehicle in another dealership",
+    staffVehicleDenied.status === 403 &&
+      (await one("SELECT COUNT(*)::int AS count FROM vehicles WHERE upper(vin) = upper($1)", [staffVin])).count === 0,
+    `${staffVehicleDenied.status} ${JSON.stringify(staffVehicleDenied.data)}`,
+  );
+  const staffVehicleCreated = await post(staffCookie, "/api/vehicles", {
+    ...staffVehicleBase,
+    dealership_location: locationA.name,
+    vehicle_location: locationA.name,
+  });
+  must(
+    "Restricted user can create a vehicle in an assigned dealership",
+    staffVehicleCreated.status === 201 && Boolean(staffVehicleCreated.data?.vehicle?.id),
+    `${staffVehicleCreated.status} ${JSON.stringify(staffVehicleCreated.data)}`,
+  );
+  seeded.vehicleIds.push(staffVehicleCreated.data.vehicle.id);
+  const staffVehicleDetail = await get(staffCookie, `/vehicles/${staffVehicleCreated.data.vehicle.id}`);
+  check(
+    "Restricted user can open the vehicle they created",
+    staffVehicleDetail.status === 200 && String(staffVehicleDetail.data).includes(staffVin),
+    `${staffVehicleDetail.status}`,
   );
 
   // ---------------------------------------------------------------- cleanup and count comparison

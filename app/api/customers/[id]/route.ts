@@ -9,9 +9,20 @@ import {
 } from "@/lib/customers";
 import { isUuid } from "@/lib/validation";
 import { requireAccess } from "@/lib/access";
+import { query } from "@/lib/db";
 import { assertRecordLocation } from "@/lib/record-scope";
 
 export const dynamic = "force-dynamic";
+
+async function findLocationIdByName(name: string | null): Promise<string | null> {
+  const value = (name ?? "").trim();
+  if (!value) return null;
+  const rows = await query<{ id: string }>(
+    "SELECT id FROM locations WHERE lower(name) = lower($1) LIMIT 1",
+    [value],
+  );
+  return rows[0]?.id ?? null;
+}
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -30,13 +41,27 @@ export async function GET(_request: Request, { params }: Params) {
 
 export async function PATCH(request: Request, { params }: Params) {
   return apiHandler(async () => {
-    const { user } = await requireAccess("customers:edit");
+    const { user, access } = await requireAccess("customers:edit");
     const { id } = await params;
     if (!isUuid(id)) throw new ApiError(404, "Customer not found.");
     await assertRecordLocation(id, "customer");
     const body = await readJson(request);
     const result = validateCustomerInput(body);
     if (!result.ok) throw new ApiError(400, "Please correct the highlighted fields.", result.errors);
+
+    if (!access.allLocations) {
+      const locationId = await findLocationIdByName(result.values.dealership_location);
+      if (!locationId) {
+        throw new ApiError(400, "Select a dealership location assigned to you.", {
+          dealership_location: "Select a dealership location assigned to you.",
+        });
+      }
+      if (!access.locationIds.includes(locationId)) {
+        throw new ApiError(403, "You can only use dealership locations assigned to you.", {
+          dealership_location: "Select a dealership location assigned to you.",
+        });
+      }
+    }
 
     const duplicates = await findDuplicateCustomers({
       phone: result.values.phone,

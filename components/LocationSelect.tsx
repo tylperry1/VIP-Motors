@@ -9,6 +9,7 @@ export type LocationOption = {
   id?: string;
   name: string;
   active?: boolean;
+  is_dealership?: boolean;
 };
 
 /** Searchable dropdown fed by the central locations directory. */

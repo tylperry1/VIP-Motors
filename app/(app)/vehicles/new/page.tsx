@@ -3,6 +3,7 @@ import Link from "next/link";
 import { VehicleForm } from "@/components/VehicleForm";
 import { requirePageUser } from "@/lib/auth";
 import { getCustomer } from "@/lib/customers";
+import { defaultRecordLocationName, resolveLocationFilter } from "@/lib/location-filter";
 import { listLocations } from "@/lib/locations";
 
 export const dynamic = "force-dynamic";
@@ -13,10 +14,12 @@ type SearchParams = Promise<{ customerId?: string }>;
 export default async function NewVehiclePage({ searchParams }: { searchParams: SearchParams }) {
   await requirePageUser();
   const params = await searchParams;
-  const [locations, customer] = await Promise.all([
+  const [locations, customer, location] = await Promise.all([
     listLocations(),
     params.customerId ? getCustomer(params.customerId) : Promise.resolve(null),
+    resolveLocationFilter(),
   ]);
+  const defaultLocation = defaultRecordLocationName(location.selection, locations);
   return (
     <div className="mx-auto max-w-4xl">
       <Link href="/vehicles" className="inline-flex min-h-[44px] items-center text-sm font-medium text-brand-700 hover:text-brand-600">
@@ -31,6 +34,7 @@ export default async function NewVehiclePage({ searchParams }: { searchParams: S
         <VehicleForm
           mode="create"
           locations={locations}
+          defaultLocation={defaultLocation}
           presetCustomer={
             customer
               ? {
