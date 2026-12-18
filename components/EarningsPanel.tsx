@@ -11,6 +11,7 @@ import {
 export type EarningsPaymentContext = {
   canManagePayments: boolean;
   canCorrectTitles: boolean;
+  canAllocateTitleEarnings?: boolean;
   userId: string;
   employees: Array<{ id: string; name: string }>;
   today: string;
@@ -37,9 +38,11 @@ function StatCard({
 export function EarningsPanel({
   earnings,
   paymentContext,
+  canViewTitleCompensation = false,
 }: {
   earnings: WeeklyEarningsData | null | undefined;
   paymentContext?: EarningsPaymentContext | null;
+  canViewTitleCompensation?: boolean;
 }) {
   if (!earnings) {
     return (
@@ -53,6 +56,7 @@ export function EarningsPanel({
   }
 
   const hasMultipleRates = earnings.has_multiple_rates;
+  const showTitleComp = canViewTitleCompensation;
   const activePayments = earnings.payments.filter((payment) => !payment.voided_at);
   return (
     <section className="card p-4 sm:p-5" aria-label="Weekly earnings summary">
@@ -66,8 +70,9 @@ export function EarningsPanel({
             Monday–Sunday · {formatLongDate(earnings.week_start)} – {formatLongDate(earnings.week_end)}
           </p>
           <p className="mt-1 text-xs text-slate-500">
-            Counted completed shifts and unique qualifying BMV submissions, using the compensation rate effective on
-            each work or submission date.
+            {showTitleComp
+              ? "Counted completed shifts and unique qualifying BMV submissions, using the compensation rate effective on each work or submission date."
+              : "Counted completed shifts using the hourly compensation rate effective on each work date."}
           </p>
         </div>
         {paymentContext?.canManagePayments ? (
@@ -77,6 +82,7 @@ export function EarningsPanel({
               defaultUserId={paymentContext.userId}
               defaultWeekStart={earnings.week_start}
               today={paymentContext.today}
+              canAllocateTitleEarnings={Boolean(paymentContext.canAllocateTitleEarnings ?? showTitleComp)}
             />
           </div>
         ) : null}
@@ -100,14 +106,22 @@ export function EarningsPanel({
           hint={hasMultipleRates ? "Weighted average; see rates used" : "Rate effective for this week's work"}
         />
         <StatCard label="Hourly earnings" value={formatMoney(earnings.hourly_earnings)} hint="Approved hours × hourly wage" />
-        <StatCard label="BMV submissions" value={String(earnings.completed_titles)} hint="Unique qualifying submissions" />
+        {showTitleComp ? (
+          <>
+            <StatCard label="BMV submissions" value={String(earnings.completed_titles)} hint="Unique qualifying submissions" />
+            <StatCard
+              label="Pay per title"
+              value={hasMultipleRates ? "Multiple rates" : `${formatMoney(earnings.pay_per_title)}/title`}
+              hint={hasMultipleRates ? "Weighted average; see rates used" : "Rate effective for submissions"}
+            />
+            <StatCard label="Title processing earnings" value={formatMoney(earnings.title_earnings)} hint="BMV submissions × per-title rate" />
+          </>
+        ) : null}
         <StatCard
-          label="Pay per title"
-          value={hasMultipleRates ? "Multiple rates" : `${formatMoney(earnings.pay_per_title)}/title`}
-          hint={hasMultipleRates ? "Weighted average; see rates used" : "Rate effective for submissions"}
+          label="Total expected earnings"
+          value={formatMoney(earnings.total_expected)}
+          hint={showTitleComp ? "Hourly + title earnings" : "Hourly earnings"}
         />
-        <StatCard label="Title processing earnings" value={formatMoney(earnings.title_earnings)} hint="BMV submissions × per-title rate" />
-        <StatCard label="Total expected earnings" value={formatMoney(earnings.total_expected)} hint="Hourly + title earnings" />
         <StatCard label="Payments received" value={formatMoney(earnings.payments_received)} hint={`${activePayments.length} active payment${activePayments.length === 1 ? "" : "s"}`} />
         <StatCard
           label="Remaining unpaid earnings"
@@ -186,10 +200,12 @@ export function EarningsPanel({
                 <td className="py-2.5 text-slate-700">Hourly Earnings</td>
                 <td className="py-2.5 text-right font-semibold text-slate-900">{formatMoney(earnings.hourly_earnings)}</td>
               </tr>
-              <tr>
-                <td className="py-2.5 text-slate-700">Title Earnings</td>
-                <td className="py-2.5 text-right font-semibold text-slate-900">{formatMoney(earnings.title_earnings)}</td>
-              </tr>
+              {showTitleComp ? (
+                <tr>
+                  <td className="py-2.5 text-slate-700">Title Earnings</td>
+                  <td className="py-2.5 text-right font-semibold text-slate-900">{formatMoney(earnings.title_earnings)}</td>
+                </tr>
+              ) : null}
               <tr className="bg-slate-50 font-semibold">
                 <td className="py-2.5 pl-2 text-slate-900">Total Expected</td>
                 <td className="py-2.5 pr-2 text-right text-slate-900">{formatMoney(earnings.total_expected)}</td>
@@ -207,7 +223,9 @@ export function EarningsPanel({
         </div>
 
         <div className="rounded-xl border border-slate-200 bg-white p-4">
-          <h3 className="text-sm font-semibold text-slate-900">Compensation Rates Used</h3>
+          <h3 className="text-sm font-semibold text-slate-900">
+            {showTitleComp ? "Compensation Rates Used" : "Hourly Rates Used"}
+          </h3>
           {earnings.rates_used.length === 0 ? (
             <p className="mt-2 text-sm text-slate-500">No compensation rate applied to this week.</p>
           ) : (
@@ -217,7 +235,8 @@ export function EarningsPanel({
                   {rate.rate_id ? (
                     <>
                       <p className="font-semibold text-slate-900">
-                        {formatMoney(rate.hourly_wage)}/hr · {formatMoney(rate.pay_per_title)}/title
+                        {formatMoney(rate.hourly_wage)}/hr
+                        {showTitleComp ? ` · ${formatMoney(rate.pay_per_title)}/title` : ""}
                       </p>
                       <p className="mt-0.5 text-xs text-slate-500">
                         Effective {formatDate(rate.effective_start_date)} –{" "}
@@ -231,16 +250,24 @@ export function EarningsPanel({
                           : ""}
                       </p>
                       <p className="mt-1 text-xs text-slate-600">
-                        {formatHours(rate.hours)} hours → {formatMoney(rate.hourly_earnings)} hourly ·{" "}
-                        {rate.completed_titles} {rate.completed_titles === 1 ? "title" : "titles"} →{" "}
-                        {formatMoney(rate.title_earnings)}
+                        {formatHours(rate.hours)} hours → {formatMoney(rate.hourly_earnings)} hourly
+                        {showTitleComp ? (
+                          <>
+                            {" · "}
+                            {rate.completed_titles} {rate.completed_titles === 1 ? "title" : "titles"} →{" "}
+                            {formatMoney(rate.title_earnings)}
+                          </>
+                        ) : null}
                       </p>
                     </>
                   ) : (
                     <>
                       <p className="font-semibold text-amber-800">No compensation rate configured</p>
                       <p className="mt-1 text-xs text-slate-600">
-                        {formatHours(rate.hours)} hours · {rate.completed_titles} {rate.completed_titles === 1 ? "title" : "titles"} not rated
+                        {formatHours(rate.hours)} hours
+                        {showTitleComp
+                          ? ` · ${rate.completed_titles} ${rate.completed_titles === 1 ? "title" : "titles"} not rated`
+                          : ""}
                       </p>
                     </>
                   )}
@@ -256,6 +283,7 @@ export function EarningsPanel({
         </div>
       </div>
 
+      {showTitleComp ? (
       <div className="mt-5 rounded-xl border border-slate-200 bg-white p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -330,6 +358,7 @@ export function EarningsPanel({
           </div>
         ) : null}
       </div>
+      ) : null}
 
       <div className="mt-5" aria-label="Payment history and reconciliation">
         <div className="flex flex-wrap items-center justify-between gap-2">

@@ -1,6 +1,7 @@
 import { ApiError, apiHandler, readJson } from "@/lib/api";
 import { requireAccess } from "@/lib/access";
-import { recordPayment } from "@/lib/earnings";
+import { listPayments, recordPayment, sanitizePaymentForTitleComp } from "@/lib/earnings";
+import { canAccessTitleCompensation } from "@/lib/roles";
 import { isUuid } from "@/lib/validation";
 
 export const dynamic = "force-dynamic";
@@ -20,22 +21,28 @@ export async function GET(request: Request) {
         ? requestedUserId
         : undefined
       : user.id;
-    const payments = await (await import("@/lib/earnings")).listPayments({
+    const rawPayments = await listPayments({
       userId,
       weekStart: url.searchParams.get("weekStart") ?? undefined,
       weekFrom: url.searchParams.get("from") ?? undefined,
       weekTo: url.searchParams.get("to") ?? undefined,
       limit: Number(url.searchParams.get("limit")) || 500,
     });
+    const canSeeTitleComp = access.master || canAccessTitleCompensation(access.role);
+    const payments = canSeeTitleComp ? rawPayments : rawPayments.map(sanitizePaymentForTitleComp);
     return Response.json({ payments });
   });
 }
 
 export async function POST(request: Request) {
   return apiHandler(async () => {
-    const { user } = await requireAccess("payments:create");
+    const { user, access } = await requireAccess("payments:create");
     const body = await readJson(request);
     const payment = await recordPayment(user, body);
-    return Response.json({ payment }, { status: 201 });
+    const canSeeTitleComp = access.master || canAccessTitleCompensation(access.role);
+    return Response.json(
+      { payment: canSeeTitleComp ? payment : sanitizePaymentForTitleComp(payment) },
+      { status: 201 },
+    );
   });
 }

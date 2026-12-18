@@ -5,8 +5,10 @@ import { EarningsSubnav } from "@/components/EarningsSubnav";
 import { ReconcilePanel } from "@/components/ReconcilePanel";
 import { SubmissionReattributeButton } from "@/components/SubmissionReattributeButton";
 import { TitleCompletionActions } from "@/components/TitleCompletionActions";
-import { requirePagePermission } from "@/lib/auth";
+import { redirect } from "next/navigation";
+import { requirePageUser } from "@/lib/auth";
 import { accessHas, loadAccessContext } from "@/lib/access";
+import { isMasterAdminRole } from "@/lib/roles";
 import { query } from "@/lib/db";
 import { listSubmissionEarnings } from "@/lib/earnings";
 import { formatDate, formatDateTime, formatLongDate, formatMoney } from "@/lib/format";
@@ -32,12 +34,13 @@ const AUDIT_LABELS: Record<string, string> = {
 };
 
 export default async function EarningsSubmissionsPage({ searchParams }: { searchParams: SearchParams }) {
-  const user = await requirePagePermission("earnings:view_all");
+  const user = await requirePageUser();
+  if (!isMasterAdminRole(user.role)) redirect("/earnings");
   const access = await loadAccessContext(user);
   const params = await searchParams;
   const canManage = accessHas(access, "earnings:manage");
   const canReattribute = accessHas(access, "earnings:edit");
-  const canOpenRateSettings = accessHas(access, "compensation:view") || accessHas(access, "compensation:edit");
+  const canOpenRateSettings = true;
 
   const userId = typeof params.userId === "string" && isUuid(params.userId) ? params.userId : null;
   const from = typeof params.from === "string" ? params.from : null;
@@ -74,7 +77,7 @@ export default async function EarningsSubmissionsPage({ searchParams }: { search
             reattribute it to another employee, and reconcile historical submissions. Every change is audited.
           </p>
         </div>
-        <EarningsSubnav canAdmin={canOpenRateSettings || canManage} canReview />
+        <EarningsSubnav canAdmin={canOpenRateSettings} canReview canMasterOverview />
       </div>
 
       <section className="card mt-5 p-4 sm:p-5" aria-label="Submission review filters">

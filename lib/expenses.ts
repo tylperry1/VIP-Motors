@@ -1,11 +1,11 @@
 import { ApiError } from "./api";
 import { recordAuditEvent } from "./audit";
 import type { SessionUser } from "./auth";
-import { EXPENSE_CATEGORIES, PAYMENT_METHODS } from "./constants";
+import { EXPENSE_CATEGORIES, EXPENSE_STATUSES, PAYMENT_METHODS } from "./constants";
 import { logCustomerActivity } from "./customer-activity";
 import { query, withTransaction } from "./db";
 import { locationScopeClause, type LocationScope } from "./location-filter";
-import { canSupervise } from "./roles";
+import { canSupervise, isAdminRole } from "./roles";
 import { businessDateIso } from "./timezone";
 import { isUuid, optionalDate, optionalText, text } from "./validation";
 
@@ -13,6 +13,7 @@ export type Expense = {
   id: string;
   expense_date: string;
   description: string;
+  business_purpose: string | null;
   category: string;
   amount: string;
   payment_method: string | null;
@@ -29,6 +30,16 @@ export type Expense = {
   dealer_name: string | null;
   title_transaction_id: string | null;
   notes: string | null;
+  employee_id: string | null;
+  employee_name: string | null;
+  status: string;
+  submitted_at: string | null;
+  reviewed_at: string | null;
+  reviewed_by: string | null;
+  reviewed_by_name: string | null;
+  rejection_reason: string | null;
+  reimbursed_amount: number;
+  outstanding_amount: number;
   receipt_count: number;
   created_by: string | null;
   created_at: string;
@@ -38,6 +49,7 @@ export type Expense = {
 export type ExpenseValues = {
   expense_date: string;
   description: string;
+  business_purpose: string | null;
   category: string;
   amount: string;
   payment_method: string | null;
@@ -45,6 +57,7 @@ export type ExpenseValues = {
   customer_id: string | null;
   vin_text: string | null;
   dealer_id: string | null;
+  dealership_location_id: string | null;
   notes: string | null;
 };
 
@@ -62,9 +75,90 @@ export type ExpenseFilters = {
   locationScope?: LocationScope;
   vin?: string;
   customerId?: string;
+  employeeId?: string;
+  status?: string;
+  employeeOnly?: boolean;
   page?: number;
   pageSize?: number;
 };
+
+export type ExpenseAccessActor = {
+  id: string;
+  role: string;
+  permissions?: Iterable<string>;
+  master?: boolean;
+  allLocations?: boolean;
+  locationIds?: string[];
+};
+
+export function hasExpensePermission(actor: ExpenseAccessActor, permission: string): boolean {
+  if (actor.master || actor.role === "master_admin") return true;
+  if (!actor.permissions) return false;
+  for (const key of actor.permissions) {
+    if (key === "*" || key === permission) return true;
+  }
+  return false;
+}
+
+export function canSuperviseExpenses(actor: ExpenseAccessActor): boolean {
+  return canSupervise(actor.role) || hasExpensePermission(actor, "expenses:approve");
+}
+
+export function canApproveExpenses(actor: ExpenseAccessActor): boolean {
+  return isAdminRole(actor.role) && hasExpensePermission(actor, "expenses:approve");
+}
+
+export function getExpenseAccess(
+  expense: Pick<Expense, "employee_id" | "created_by" | "status" | "dealership_location_id">,
+  actor: ExpenseAccessActor,
+): {
+  isEmployeeExpense: boolean;
+  isOwner: boolean;
+  canView: boolean;
+  canEdit: boolean;
+  canDelete: boolean;
+  canApprove: boolean;
+  canUploadReceipt: boolean;
+  locked: boolean;
+  canRecordReimbursement: boolean;
+} {
+  const isEmployeeExpense = Boolean(expense.employee_id);
+  const isOwner = Boolean(expense.employee_id && expense.employee_id === actor.id);
+  const supervisor = canSuperviseExpenses(actor);
+  const approver = canApproveExpenses(actor);
+  const locked = ["approved", "rejected", "reimbursed"].includes(expense.status);
+  const locationAllowed =
+    actor.allLocations === true ||
+    actor.role === "master_admin" ||
+    !expense.dealership_location_id ||
+    !actor.locationIds ||
+    actor.locationIds.includes(expense.dealership_location_id);
+  const view = isEmployeeExpense
+    ? isOwner || ((supervisor || approver) && locationAllowed)
+    : (supervisor && locationAllowed) || expense.created_by === actor.id;
+  const edit = isEmployeeExpense
+    ? (isOwner && expense.status === "draft" && hasExpensePermission(actor, "expenses:create")) ||
+      (supervisor && locationAllowed && hasExpensePermission(actor, "expenses:edit") && !locked)
+    : supervisor && locationAllowed && hasExpensePermission(actor, "expenses:edit");
+  const remove = isEmployeeExpense
+    ? (isOwner && expense.status === "draft" && hasExpensePermission(actor, "expenses:create")) ||
+      (supervisor && locationAllowed && hasExpensePermission(actor, "expenses:delete"))
+    : supervisor && locationAllowed && hasExpensePermission(actor, "expenses:delete");
+  return {
+    isEmployeeExpense,
+    isOwner,
+    canView: view,
+    canEdit: edit,
+    canDelete: remove,
+    canApprove: approver && locationAllowed && isEmployeeExpense && ["submitted", "pending_approval"].includes(expense.status),
+    canUploadReceipt: isEmployeeExpense
+      ? (isOwner && !locked) || (supervisor && locationAllowed)
+      : supervisor && locationAllowed,
+    locked,
+    canRecordReimbursement:
+      approver && locationAllowed && (expense.status === "approved" || expense.status === "reimbursed"),
+  };
+}
 
 const SELECT = `
   SELECT e.*,
@@ -75,6 +169,17 @@ const SELECT = `
          COALESCE(e.dealership_location_id, v.dealership_location_id, c.dealership_location_id) AS dealership_location_id,
          COALESCE(l.name, v.dealership_location, c.dealership_location) AS dealership_location,
          d.name AS dealer_name,
+         emp.name AS employee_name,
+         COALESCE((
+           SELECT SUM(a.amount) FROM expense_reimbursement_allocations a
+            JOIN expense_reimbursements r ON r.id = a.reimbursement_id
+           WHERE a.expense_id = e.id AND a.voided_at IS NULL AND r.voided_at IS NULL
+         ), 0)::float AS reimbursed_amount,
+         GREATEST(e.amount - COALESCE((
+           SELECT SUM(a.amount) FROM expense_reimbursement_allocations a
+            JOIN expense_reimbursements r ON r.id = a.reimbursement_id
+           WHERE a.expense_id = e.id AND a.voided_at IS NULL AND r.voided_at IS NULL
+         ), 0), 0)::float AS outstanding_amount,
          (SELECT COUNT(*)::int FROM attachments a
            WHERE a.entity_type = 'expense' AND a.entity_id = e.id AND a.deleted_at IS NULL) AS receipt_count
     FROM expenses e
@@ -82,6 +187,7 @@ const SELECT = `
     LEFT JOIN dealers d ON d.id = e.dealer_id
     LEFT JOIN customers c ON c.id = COALESCE(e.customer_id, v.customer_id)
     LEFT JOIN locations l ON l.id = COALESCE(e.dealership_location_id, v.dealership_location_id, c.dealership_location_id)
+    LEFT JOIN users emp ON emp.id = e.employee_id
 `;
 
 function buildWhere(filters: ExpenseFilters) {
@@ -97,6 +203,9 @@ function buildWhere(filters: ExpenseFilters) {
   const location = (filters.location ?? "").trim().slice(0, 120);
   const vin = (filters.vin ?? "").trim().slice(0, 60);
   const customerId = isUuid(filters.customerId ?? "") ? filters.customerId : "";
+  const employeeId = isUuid(filters.employeeId ?? "") ? filters.employeeId : "";
+  const status = filters.status && EXPENSE_STATUSES.values.includes(filters.status) ? filters.status : "";
+  const employeeOnly = filters.employeeOnly === true;
   const page = Number.isFinite(filters.page ?? 1) ? Math.max(Math.floor(filters.page ?? 1), 1) : 1;
   const pageSize = Math.min(Math.max(filters.pageSize ?? 25, 1), 100);
   const params: unknown[] = [
@@ -110,6 +219,9 @@ function buildWhere(filters: ExpenseFilters) {
     location ? `%${location}%` : "",
     vin ? `%${vin}%` : "",
     customerId,
+    employeeId,
+    status,
+    employeeOnly,
   ];
   let scopeClause = "";
   if (filters.locationScope) {
@@ -128,6 +240,7 @@ function buildWhere(filters: ExpenseFilters) {
       AND ($3 = '' OR e.category = $3)
       AND ($4 = ''
         OR e.description ILIKE $4
+        OR COALESCE(e.business_purpose, '') ILIKE $4
         OR COALESCE(e.vin_text, '') ILIKE $4
         OR COALESCE(e.notes, '') ILIKE $4
         OR e.amount::text ILIKE $4
@@ -143,6 +256,9 @@ function buildWhere(filters: ExpenseFilters) {
       AND ($8 = '' OR COALESCE(l.name, v.dealership_location, c.dealership_location, '') ILIKE $8)
       AND ($9 = '' OR COALESCE(v.vin, e.vin_text, '') ILIKE $9)
       AND ($10 = '' OR COALESCE(e.customer_id, v.customer_id) = NULLIF($10, '')::uuid)
+      AND ($11 = '' OR e.employee_id = NULLIF($11, '')::uuid)
+      AND ($12 = '' OR e.status = $12)
+      AND ($13 = false OR e.employee_id IS NOT NULL)
       ${scopeClause}
   `;
   return { params, where, page, pageSize };
@@ -193,12 +309,15 @@ export async function listExpensesForExport(filters: ExpenseFilters): Promise<Ex
 
 export async function getExpenseTotals(
   locationScope: LocationScope = { mode: "all" },
+  employeeId?: string | null,
 ): Promise<{ monthTotal: number; ytdTotal: number }> {
+  const scopedEmployee = isUuid(employeeId ?? "") ? employeeId : "";
   const scope = locationScopeClause(
     "COALESCE(e.dealership_location_id, v.dealership_location_id, c.dealership_location_id)",
     locationScope,
-    1,
+    scopedEmployee ? 2 : 1,
   );
+  const params: unknown[] = scopedEmployee ? [scopedEmployee, ...scope.params] : scope.params;
   const rows = await query<{ month_total: number; ytd_total: number }>(
     `SELECT
        COALESCE(SUM(e.amount) FILTER (WHERE e.expense_date >= date_trunc('month', CURRENT_DATE)::date), 0)::float AS month_total,
@@ -206,15 +325,20 @@ export async function getExpenseTotals(
      FROM expenses e
      LEFT JOIN vehicles v ON v.id = e.vehicle_id
      LEFT JOIN customers c ON c.id = COALESCE(e.customer_id, v.customer_id)
-     WHERE e.deleted_at IS NULL AND ${scope.sql}`,
-    scope.params,
+     WHERE e.deleted_at IS NULL
+       ${scopedEmployee ? "AND e.employee_id = $1::uuid AND e.status <> 'draft'" : "AND (e.employee_id IS NULL OR e.status <> 'draft')"}
+       AND ${scope.sql}`,
+    params,
   );
   return { monthTotal: rows[0]?.month_total ?? 0, ytdTotal: rows[0]?.ytd_total ?? 0 };
 }
 
-export async function getExpense(id: string): Promise<Expense | null> {
+export async function getExpense(id: string, options: { includeDeleted?: boolean } = {}): Promise<Expense | null> {
   if (!isUuid(id)) return null;
-  const rows = await query<Expense>(`${SELECT} WHERE e.id = $1 AND e.deleted_at IS NULL LIMIT 1`, [id]);
+  const rows = await query<Expense>(
+    `${SELECT} WHERE e.id = $1 ${options.includeDeleted ? "" : "AND e.deleted_at IS NULL"} LIMIT 1`,
+    [id],
+  );
   return rows[0] ?? null;
 }
 
@@ -297,6 +421,16 @@ export function validateExpenseInput(body: Record<string, unknown>): {
   const dealer_id = optionalText(body.dealer_id);
   if (dealer_id && !isUuid(dealer_id)) errors.dealer_id = "Select a valid dealer.";
 
+  const business_purpose = optionalText(body.business_purpose ?? body.businessPurpose);
+  if (business_purpose && business_purpose.length > 1000) {
+    errors.business_purpose = "Business purpose must be 1000 characters or fewer.";
+  }
+
+  const dealership_location_id = optionalText(body.dealership_location_id ?? body.dealershipLocationId);
+  if (dealership_location_id && !isUuid(dealership_location_id)) {
+    errors.dealership_location_id = "Select a valid dealership.";
+  }
+
   const notes = optionalText(body.notes);
   if (notes && notes.length > 5000) errors.notes = "Notes must be 5000 characters or fewer.";
 
@@ -306,6 +440,7 @@ export function validateExpenseInput(body: Record<string, unknown>): {
     values: {
       expense_date,
       description,
+      business_purpose,
       category,
       amount: Number.isFinite(amountNumber) ? amountNumber.toFixed(2) : "0.00",
       payment_method,
@@ -313,9 +448,21 @@ export function validateExpenseInput(body: Record<string, unknown>): {
       customer_id,
       vin_text,
       dealer_id,
+      dealership_location_id,
       notes,
     },
   };
+}
+
+async function assertDealershipLocation(locationId: string | null): Promise<void> {
+  if (!locationId) return;
+  const rows = await query<{ id: string }>(
+    "SELECT id FROM locations WHERE id = $1 AND active = true LIMIT 1",
+    [locationId],
+  );
+  if (!rows[0]) {
+    throw new ApiError(400, "Selected dealership not found.", { dealership_location_id: "Dealership not found." });
+  }
 }
 
 async function assertLinks(
@@ -371,28 +518,44 @@ async function assertDealer(dealerId: string | null): Promise<void> {
   if (!rows[0]) throw new ApiError(400, "Selected dealer not found.", { dealer_id: "Dealer not found." });
 }
 
-export async function createExpense(values: ExpenseValues, userId: string): Promise<string> {
+export async function createExpense(
+  values: ExpenseValues,
+  userId: string,
+  options: {
+    employeeId?: string | null;
+    status?: string;
+    submittedAt?: boolean;
+    businessPurpose?: string | null;
+  } = {},
+): Promise<string> {
   const { vin: vehicleVin, vehicleCustomerId, vehicleDealershipLocationId } = await assertLinks(values);
   await assertDealer(values.dealer_id);
   await assertCustomer(values.customer_id);
+  await assertDealershipLocation(values.dealership_location_id);
   const customerId = values.customer_id ?? vehicleCustomerId;
-  const dealershipLocationId = await resolveExpenseDealershipLocation(
-    values.vehicle_id,
-    customerId,
-    vehicleDealershipLocationId,
-  );
+  const dealershipLocationId =
+    values.dealership_location_id ??
+    (await resolveExpenseDealershipLocation(
+      values.vehicle_id,
+      customerId,
+      vehicleDealershipLocationId,
+    ));
   // A linked vehicle's VIN always comes from the vehicle record, never from
   // stale free text typed into the form.
   const vinText = values.vehicle_id ? vehicleVin : values.vin_text;
+  const status = options.status && EXPENSE_STATUSES.values.includes(options.status) ? options.status : "approved";
+  const businessPurpose = options.businessPurpose ?? values.business_purpose ?? null;
+  const submittedAt = options.submittedAt ? new Date().toISOString() : null;
   const rows = await query<{ id: string }>(
     `INSERT INTO expenses
-       (expense_date, description, category, amount, payment_method, vehicle_id, customer_id,
-        vin_text, dealer_id, notes, created_by, dealership_location_id)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+       (expense_date, description, business_purpose, category, amount, payment_method, vehicle_id, customer_id,
+        vin_text, dealer_id, notes, created_by, dealership_location_id, employee_id, status, submitted_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
      RETURNING id`,
     [
       values.expense_date,
       values.description,
+      businessPurpose,
       values.category,
       values.amount,
       values.payment_method,
@@ -403,6 +566,9 @@ export async function createExpense(values: ExpenseValues, userId: string): Prom
       values.notes,
       userId,
       dealershipLocationId,
+      options.employeeId ?? null,
+      status,
+      submittedAt,
     ],
   );
   const id = rows[0].id;
@@ -433,25 +599,29 @@ export async function updateExpense(id: string, values: ExpenseValues, userId: s
   const { vin: vehicleVin, vehicleCustomerId, vehicleDealershipLocationId } = await assertLinks(values);
   await assertDealer(values.dealer_id);
   await assertCustomer(values.customer_id);
+  await assertDealershipLocation(values.dealership_location_id);
   const customerId = values.customer_id ?? vehicleCustomerId;
   const linksChanged =
     (existing.vehicle_id ?? null) !== (values.vehicle_id ?? null) ||
     (existing.customer_id ?? null) !== (customerId ?? null);
-  const dealershipLocationId = linksChanged
-    ? await resolveExpenseDealershipLocation(values.vehicle_id, customerId, vehicleDealershipLocationId)
-    : existing.dealership_location_id;
+  const dealershipLocationId =
+    values.dealership_location_id ??
+    (linksChanged
+      ? await resolveExpenseDealershipLocation(values.vehicle_id, customerId, vehicleDealershipLocationId)
+      : existing.dealership_location_id);
   const vinText = values.vehicle_id ? vehicleVin : values.vin_text;
   const rows = await query<{ id: string }>(
     `UPDATE expenses
-        SET expense_date = $2, description = $3, category = $4, amount = $5,
-            payment_method = $6, vehicle_id = $7, customer_id = $8, vin_text = $9,
-            dealer_id = $10, notes = $11, dealership_location_id = $12
+        SET expense_date = $2, description = $3, business_purpose = $4, category = $5, amount = $6,
+            payment_method = $7, vehicle_id = $8, customer_id = $9, vin_text = $10,
+            dealer_id = $11, notes = $12, dealership_location_id = $13
       WHERE id = $1
       RETURNING id`,
     [
       id,
       values.expense_date,
       values.description,
+      values.business_purpose,
       values.category,
       values.amount,
       values.payment_method,
@@ -475,8 +645,12 @@ export async function updateExpense(id: string, values: ExpenseValues, userId: s
   }
 }
 
-export async function deleteExpense(id: string, actor: SessionUser): Promise<void> {
-  if (!canSupervise(actor.role)) {
+export async function deleteExpense(
+  id: string,
+  actor: SessionUser,
+  options: { allowOwner?: boolean } = {},
+): Promise<void> {
+  if (!options.allowOwner && !canSupervise(actor.role)) {
     throw new ApiError(403, "Only managers and administrators can delete expenses.");
   }
   if (!isUuid(id)) throw new ApiError(404, "Expense not found.");

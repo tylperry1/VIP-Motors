@@ -5,7 +5,7 @@ import { EARNINGS_PAYMENT_METHODS, EARNINGS_PAYMENT_STATUSES, TITLE_TRANSACTION_
 import { query, withTransaction } from "./db";
 import { formatDateTime } from "./format";
 import { locationScopeClause, type LocationScope } from "./location-filter";
-import { canSupervise, isAdminRole } from "./roles";
+import { canAccessTitleCompensation, canManageTitleCompensation, canSupervise, isAdminRole } from "./roles";
 import { BUSINESS_TIMEZONE, businessDateIso } from "./timezone";
 import { isUuid, optionalText, text, validDateString } from "./validation";
 import { addDays, currentWeekStart, mondayOf, weekEndFor } from "./weeks";
@@ -243,6 +243,8 @@ export type WeeklyEarningsData = {
   location_breakdown: WeeklyEarningsLocation[];
   payments: PaymentItem[];
   warnings: string[];
+  /** False when title compensation is hidden for the current viewer. */
+  title_compensation_visible?: boolean;
 };
 
 export type PaymentStatusValue = "unpaid" | "partially_paid" | "paid" | "overpaid";
@@ -450,8 +452,8 @@ export async function setCompensationRate(
   actor: EarningsActor,
   input: Record<string, unknown>,
 ): Promise<{ rate: CompensationRate; flaggedReports: number }> {
-  if (!isAdminRole(actor.role)) {
-    throw new ApiError(403, "Only administrators can configure compensation rates.");
+  if (!canManageTitleCompensation(actor.role)) {
+    throw new ApiError(403, "Only the Master Administrator can configure compensation rates.");
   }
   const errors: Record<string, string> = {};
   const userId = text(input.userId ?? input.user_id);
@@ -624,8 +626,8 @@ export async function correctCompensationRate(
   rateId: string,
   input: Record<string, unknown>,
 ): Promise<{ rate: CompensationRate; flaggedReports: number }> {
-  if (!isAdminRole(actor.role)) {
-    throw new ApiError(403, "Only administrators can correct compensation rates.");
+  if (!canManageTitleCompensation(actor.role)) {
+    throw new ApiError(403, "Only the Master Administrator can correct compensation rates.");
   }
   if (!isUuid(rateId)) throw new ApiError(404, "Compensation rate not found.");
 
@@ -1412,6 +1414,9 @@ export async function recordPayment(
       }
       const earningId = optionalText(entry.earningId ?? entry.earning_id);
       if (earningId) {
+        if (!canAccessTitleCompensation(actor.role)) {
+          throw new ApiError(403, "Only authorized roles can allocate payments to title earnings.");
+        }
         if (!isUuid(earningId)) throw new ApiError(400, "Select a valid earnings record.");
         if (seenEarnings.has(earningId)) throw new ApiError(400, "An earning can only be allocated once in a payment.");
         seenEarnings.add(earningId);
@@ -2091,9 +2096,85 @@ function buildWeeklyEarnings(input: WeeklyBuildInput): WeeklyEarningsData {
       (title) => title.submission_date >= input.weekStart && title.submission_date <= weekEnd,
     ),
     hourly_entries: hourlyEntries,
-    location_breakdown: locationBreakdown,
+        location_breakdown: locationBreakdown,
     payments,
     warnings,
+    title_compensation_visible: true,
+  };
+}
+
+function sanitizePaymentAuditValues(values: Record<string, unknown> | null): Record<string, unknown> | null {
+  if (!values) return null;
+  const copy = { ...values };
+  if (Array.isArray(copy.allocations)) {
+    copy.allocations = copy.allocations.filter(
+      (item) => !(item && typeof item === "object" && ("earningId" in item || "earning_id" in item)),
+    );
+  }
+  return copy;
+}
+
+/** Removes title-compensation detail from a payment for unauthorized viewers. */
+export function sanitizePaymentForTitleComp(payment: PaymentItem): PaymentItem {
+  return {
+    ...payment,
+    allocations: payment.allocations.map((allocation) => ({
+      ...allocation,
+      earning_id: null,
+      vehicle_label: null,
+      vin: null,
+      submission_date: null,
+      title_transaction_type: null,
+      earning_amount: null,
+    })),
+    audits: payment.audits.map((audit) => ({
+      ...audit,
+      previous_values: sanitizePaymentAuditValues(audit.previous_values),
+      new_values: sanitizePaymentAuditValues(audit.new_values),
+    })),
+  };
+}
+
+/**
+ * Removes all title-based compensation from weekly earnings data for viewers
+ * who are not Master Administrator or Title Processor. Hourly earnings and
+ * wage payments stay intact; title earnings are excluded from totals.
+ */
+export function sanitizeWeeklyEarningsForTitleComp(w: WeeklyEarningsData): WeeklyEarningsData {
+  const totalExpected = round2(w.hourly_earnings);
+  const status = paymentStatusFor(totalExpected, w.payments_received);
+  const ratesUsed = w.rates_used.map((usage) => ({
+    ...usage,
+    pay_per_title: null,
+    completed_titles: 0,
+    title_earnings: 0,
+    work_start_date: usage.hours > 0 ? usage.work_start_date : null,
+    work_end_date: usage.hours > 0 ? usage.work_end_date : null,
+  }));
+  const matchedRates = ratesUsed.filter((item) => item.rate_id !== null && item.hourly_wage !== null);
+  return {
+    ...w,
+    completed_titles: 0,
+    customer_submissions: 0,
+    auction_submissions: 0,
+    dealer_transfer_submissions: 0,
+    duplicate_submissions: 0,
+    other_submissions: 0,
+    adjusted_titles: 0,
+    pay_per_title: 0,
+    title_earnings: 0,
+    title_adjustments: 0,
+    total_expected: totalExpected,
+    remaining_unpaid: round2(totalExpected - w.payments_received),
+    payment_status: status,
+    payment_status_label: paymentStatusLabel(status),
+    has_multiple_rates: matchedRates.length > 1,
+    rates_used: ratesUsed,
+    titles: [],
+    excluded_titles: [],
+    payments: w.payments.map(sanitizePaymentForTitleComp),
+    warnings: w.warnings.filter((warning) => !/title earnings|BMV|submission/i.test(warning)),
+    title_compensation_visible: false,
   };
 }
 
@@ -2356,6 +2437,7 @@ export type DashboardData = {
   weekly: DashboardWeekRow[];
   payments: PaymentItem[];
   currentRate: CompensationRate | null;
+  canViewTitleCompensation: boolean;
 };
 
 export async function getEarningsDashboard(params: {
@@ -2377,6 +2459,9 @@ export async function getEarningsDashboard(params: {
     throw new ApiError(403, "You can only view your own earnings.");
   }
   const targetUserId = supervise ? requestedUserId : params.viewerId;
+  const canViewTitleComp =
+    canAccessTitleCompensation(params.viewerRole) &&
+    (params.viewerRole === "master_admin" || (targetUserId !== null && targetUserId === params.viewerId));
 
   let users: Array<{ id: string; name: string }>;
   if (supervise) {
@@ -2471,6 +2556,10 @@ export async function getEarningsDashboard(params: {
     const startWeek = [earliestWeek, filterWeekStart, currentWeek].sort()[0];
     const endWeek = [latestPaymentWeek, filterWeekEnd, currentWeek].sort().slice(-1)[0];
     const bundle = await loadUserBundle(userId, startWeek, endWeek, locationScope);
+    if (!canViewTitleComp) {
+      // Title-based earnings are removed before any calculation or total is built.
+      bundle.titles = [];
+    }
     if (transactionTypeFilter) {
       bundle.titles = bundle.titles.filter((title) => title.title_transaction_type === transactionTypeFilter);
     }
@@ -2564,12 +2653,18 @@ export async function getEarningsDashboard(params: {
   const periodExpected = centsToMoney(filterExpectedCents);
   const periodReceived = centsToMoney(filterReceivedCents);
   const periodStatus = paymentStatusFor(periodExpected, periodReceived);
-  const payments = await listPayments({
+  const rawPayments = await listPayments({
     userIds: targetUserIds,
     weekFrom: filterWeekStart,
     weekTo: filterWeekEnd,
     limit: 2000,
   });
+  const payments = canViewTitleComp ? rawPayments : rawPayments.map(sanitizePaymentForTitleComp);
+  const visibleCurrentRate = currentRates
+    ? canViewTitleComp
+      ? currentRates
+      : { ...currentRates, pay_per_title: 0, title_transaction_type: null }
+    : null;
 
   return {
     scope: {
@@ -2626,7 +2721,8 @@ export async function getEarningsDashboard(params: {
     },
     weekly,
     payments,
-    currentRate: currentRates,
+    currentRate: visibleCurrentRate,
+    canViewTitleCompensation: canViewTitleComp,
   };
 }
 
@@ -2998,8 +3094,8 @@ export async function updateSubmissionBmvStatus(
   submissionId: string,
   input: Record<string, unknown>,
 ): Promise<{ bmvStatus: string; reviewFlagged: boolean; flaggedReports: number }> {
-  if (!isAdminRole(actor.role)) {
-    throw new ApiError(403, "Only administrators can update a BMV submission status.");
+  if (!canManageTitleCompensation(actor.role)) {
+    throw new ApiError(403, "Only the Master Administrator can update a BMV submission status.");
   }
   if (!isUuid(submissionId)) throw new ApiError(404, "BMV submission not found.");
   const bmvStatus = text(input.bmv_status ?? input.bmvStatus ?? input.status);
@@ -3190,8 +3286,8 @@ export async function adjustSubmissionEarning(
   submissionId: string,
   input: Record<string, unknown>,
 ): Promise<{ adjustmentId: string; amountDelta: number; newAmount: number; adjustmentTotal: number; flaggedReports: number }> {
-  if (!isAdminRole(actor.role)) {
-    throw new ApiError(403, "Only administrators can adjust per-title earnings.");
+  if (!canManageTitleCompensation(actor.role)) {
+    throw new ApiError(403, "Only the Master Administrator can adjust per-title earnings.");
   }
   if (!isUuid(submissionId)) throw new ApiError(404, "BMV submission not found.");
   const errors: Record<string, string> = {};
@@ -3301,8 +3397,8 @@ export async function retryFailedEarningGeneration(
   actor: EarningsActor,
   submissionId: string,
 ): Promise<{ earningsId: string; created: boolean; status: string }> {
-  if (!isAdminRole(actor.role)) {
-    throw new ApiError(403, "Only administrators can retry earning generation.");
+  if (!canManageTitleCompensation(actor.role)) {
+    throw new ApiError(403, "Only the Master Administrator can retry earning generation.");
   }
   if (!isUuid(submissionId)) throw new ApiError(404, "BMV submission not found.");
   const result = await withTransaction(async (client) => {
@@ -3390,8 +3486,8 @@ export async function reverseSubmissionEarnings(
   submissionId: string,
   input: Record<string, unknown>,
 ): Promise<{ flaggedReports: number }> {
-  if (!isAdminRole(actor.role)) {
-    throw new ApiError(403, "Only administrators can reverse a BMV submission.");
+  if (!canManageTitleCompensation(actor.role)) {
+    throw new ApiError(403, "Only the Master Administrator can reverse a BMV submission.");
   }
   if (!isUuid(submissionId)) throw new ApiError(404, "BMV submission not found.");
   const errors: Record<string, string> = {};
@@ -3486,8 +3582,8 @@ export async function restoreSubmissionEarnings(
   submissionId: string,
   input: Record<string, unknown>,
 ): Promise<{ flaggedReports: number }> {
-  if (!isAdminRole(actor.role)) {
-    throw new ApiError(403, "Only administrators can restore a BMV submission.");
+  if (!canManageTitleCompensation(actor.role)) {
+    throw new ApiError(403, "Only the Master Administrator can restore a BMV submission.");
   }
   if (!isUuid(submissionId)) throw new ApiError(404, "BMV submission not found.");
   const errors: Record<string, string> = {};
@@ -3582,8 +3678,8 @@ export async function correctSubmissionAttribution(
   submissionId: string,
   input: Record<string, unknown>,
 ): Promise<{ flaggedReports: number; userId: string }> {
-  if (!isAdminRole(actor.role)) {
-    throw new ApiError(403, "Only administrators can correct earnings attribution.");
+  if (!canManageTitleCompensation(actor.role)) {
+    throw new ApiError(403, "Only the Master Administrator can correct earnings attribution.");
   }
   if (!isUuid(submissionId)) throw new ApiError(404, "BMV submission not found.");
   const errors: Record<string, string> = {};
@@ -3929,8 +4025,8 @@ export async function reconcileHistoricalSubmissions(
   actor: EarningsActor,
   input: Record<string, unknown>,
 ): Promise<ReconciliationResult> {
-  if (!isAdminRole(actor.role)) {
-    throw new ApiError(403, "Only administrators can run the earnings reconciliation.");
+  if (!canManageTitleCompensation(actor.role)) {
+    throw new ApiError(403, "Only the Master Administrator can run the earnings reconciliation.");
   }
   const dryRun = !(input.apply === true || input.dry_run === false);
   const errors: Record<string, string> = {};
@@ -4101,8 +4197,8 @@ export async function getEarningsReconciliationReport(
   actor: EarningsActor,
   params: { locationScope?: LocationScope } = {},
 ): Promise<ReconciliationReport> {
-  if (!isAdminRole(actor.role)) {
-    throw new ApiError(403, "Only administrators can review earnings reconciliation.");
+  if (!canAccessTitleCompensation(actor.role)) {
+    throw new ApiError(403, "Only authorized roles can review earnings reconciliation.");
   }
   const values: unknown[] = [];
   let scopeSql = "TRUE";

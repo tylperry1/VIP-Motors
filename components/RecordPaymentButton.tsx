@@ -43,6 +43,7 @@ export function RecordPaymentButton({
   today,
   className = "",
   label = "Record Payment Received",
+  canAllocateTitleEarnings = false,
 }: {
   employees: EmployeeOption[];
   defaultUserId?: string;
@@ -50,6 +51,7 @@ export function RecordPaymentButton({
   today: string;
   className?: string;
   label?: string;
+  canAllocateTitleEarnings?: boolean;
 }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -77,8 +79,10 @@ export function RecordPaymentButton({
   const resolvedWeek = mondayOfDate(weekDate) || initialWeek;
 
   useEffect(() => {
-    if (!open || !userId) {
+    if (!open || !userId || !canAllocateTitleEarnings) {
       setOpenEarnings([]);
+      setOpenEarningsLoading(false);
+      setSelectedEarnings({});
       return;
     }
     let active = true;
@@ -101,7 +105,7 @@ export function RecordPaymentButton({
     return () => {
       active = false;
     };
-  }, [open, userId]);
+  }, [open, userId, canAllocateTitleEarnings]);
 
   function openModal() {
     setUserId(initialUser);
@@ -268,9 +272,9 @@ export function RecordPaymentButton({
                   </select>
                 </div>
 
-                {openEarningsLoading ? (
+                {canAllocateTitleEarnings && openEarningsLoading ? (
                   <p className="text-xs text-slate-500">Loading unpaid title earnings…</p>
-                ) : openEarnings.length > 0 ? (
+                ) : canAllocateTitleEarnings && openEarnings.length > 0 ? (
                   <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-3">
                     <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
                       Apply to unpaid title earnings (optional)

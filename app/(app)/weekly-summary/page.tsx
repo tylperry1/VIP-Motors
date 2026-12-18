@@ -12,7 +12,7 @@ import { query } from "@/lib/db";
 import { formatDateTime, todayIso } from "@/lib/format";
 import { isAllLocationScope, resolveLocationFilter } from "@/lib/location-filter";
 import { listReviewFlags } from "@/lib/earnings";
-import { canSupervise } from "@/lib/roles";
+import { canSupervise, canViewTitleCompensationFor } from "@/lib/roles";
 import { normalizeWeekStart, weekEndFor, currentWeekStart } from "@/lib/weeks";
 import {
   WEEKLY_STATUS_TONE,
@@ -20,6 +20,7 @@ import {
   filterWeeklyRevisionForBmvLocation,
   filterWeeklyRevisionForLocation,
   getLatestRevision,
+  sanitizeWeeklyReportForViewer,
 } from "@/lib/weekly-summary";
 import { isUuid } from "@/lib/validation";
 
@@ -60,7 +61,8 @@ export default async function WeeklySummaryPage({ searchParams }: { searchParams
   const weekEnd = weekEndFor(weekStart);
   const current = currentWeekStart();
 
-  const [report, rawLatestRevision, reviewFlags] = await Promise.all([
+  const canViewTitle = canViewTitleCompensationFor(user.role, user.id, targetUserId);
+  const [rawReport, rawLatestRevision, rawReviewFlags] = await Promise.all([
     buildWeeklyReport({
       userId: targetUserId,
       weekStart,
@@ -70,12 +72,20 @@ export default async function WeeklySummaryPage({ searchParams }: { searchParams
     getLatestRevision(targetUserId, weekStart),
     listReviewFlags({ userId: targetUserId, weekStart }),
   ]);
+  const report = sanitizeWeeklyReportForViewer(rawReport, canViewTitle);
+  const reviewFlags = canViewTitle ? rawReviewFlags : [];
   let latestRevision = rawLatestRevision;
   if (latestRevision && filteredLocation) {
     latestRevision = filterWeeklyRevisionForLocation(latestRevision, location.scope);
   }
   if (latestRevision && filteredBmv) {
     latestRevision = filterWeeklyRevisionForBmvLocation(latestRevision, bmvLocationId);
+  }
+  if (latestRevision && !canViewTitle) {
+    latestRevision = {
+      ...latestRevision,
+      snapshot: { ...latestRevision.snapshot, data: sanitizeWeeklyReportForViewer(latestRevision.snapshot.data, false) },
+    };
   }
   const changedSinceSubmission = Boolean(
     !filteredView && rawLatestRevision && rawLatestRevision.snapshot.data.fingerprint !== report.fingerprint,
@@ -270,11 +280,13 @@ export default async function WeeklySummaryPage({ searchParams }: { searchParams
           editable
           canEditTimesheet={targetUserId === user.id || supervise}
           targetUserId={targetUserId}
+          canViewTitleCompensation={canViewTitle}
           paymentContext={
             !filteredView && supervise
               ? {
                   canManagePayments: true,
-                  canCorrectTitles: true,
+                  canCorrectTitles: canViewTitle,
+                  canAllocateTitleEarnings: canViewTitle,
                   userId: targetUserId,
                   employees,
                   today: todayIso(),

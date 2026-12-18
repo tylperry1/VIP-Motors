@@ -9,7 +9,7 @@ import { listBmvLocations } from "@/lib/bmv-locations";
 import { listReviewFlags } from "@/lib/earnings";
 import { formatDateTime, formatLongDate } from "@/lib/format";
 import { isAllLocationScope, resolveLocationFilter } from "@/lib/location-filter";
-import { canSupervise } from "@/lib/roles";
+import { canSupervise, canViewTitleCompensationFor } from "@/lib/roles";
 import { isUuid } from "@/lib/validation";
 import {
   WEEKLY_STATUS_TONE,
@@ -17,6 +17,7 @@ import {
   filterWeeklyRevisionForBmvLocation,
   filterWeeklyRevisionForLocation,
   getRevision,
+  sanitizeWeeklyReportForViewer,
   type WeeklySubmissionMeta,
 } from "@/lib/weekly-summary";
 
@@ -51,10 +52,13 @@ export default async function WeeklyReportSnapshotPage({
     revision = filterWeeklyRevisionForBmvLocation(revision, bmvLocationId);
   }
   if (!revision) notFound();
-  const reviewFlags = await listReviewFlags({ userId: storedRevision.user_id, weekStart: storedRevision.week_start });
+  const canViewTitle = canViewTitleCompensationFor(user.role, user.id, revision.user_id);
+  const rawReviewFlags = await listReviewFlags({ userId: storedRevision.user_id, weekStart: storedRevision.week_start });
+  const reviewFlags = canViewTitle ? rawReviewFlags : [];
 
   // Historical pages render the stored snapshot, narrowed only when a location filter is active.
-  const data = revision.snapshot.data;
+  // Title compensation is stripped on read for unauthorized viewers; stored data is untouched.
+  const data = sanitizeWeeklyReportForViewer(revision.snapshot.data, canViewTitle);
   const submission: WeeklySubmissionMeta = {
     version: revision.version,
     status: revision.status,
@@ -173,6 +177,7 @@ export default async function WeeklyReportSnapshotPage({
           editable={false}
           canEditTimesheet={false}
           targetUserId={revision.user_id}
+          canViewTitleCompensation={canViewTitle}
         />
       </div>
 

@@ -2,17 +2,18 @@ import { ApiError, apiHandler, readJson } from "@/lib/api";
 import { requireAccess } from "@/lib/access";
 import { accessLocationScope } from "@/lib/location-filter";
 import { getEarningsReconciliationReport, retryFailedEarningGeneration } from "@/lib/earnings";
+import { canManageTitleCompensation } from "@/lib/roles";
 import { isUuid, text } from "@/lib/validation";
 
 export const dynamic = "force-dynamic";
 
-/** Administrative reconciliation report. Identifies missing, orphan, duplicate and failed earning records. */
+/** Reconciliation report. Read-only; restricted to authorized title compensation roles. */
 export async function GET() {
   return apiHandler(async () => {
-    const { user, access } = await requireAccess(
-      "earnings:manage",
-      "Only administrators can review earnings reconciliation.",
-    );
+    const { user, access } = await requireAccess("earnings:view");
+    if (!canManageTitleCompensation(access.role) && !access.master) {
+      throw new ApiError(403, "Title compensation reconciliation is restricted to the Master Administrator.");
+    }
     const report = await getEarningsReconciliationReport(user, {
       locationScope: accessLocationScope(access),
     });
@@ -23,10 +24,10 @@ export async function GET() {
 /** Safely retry a failed earning-generation event. Idempotent: never creates a second earning. */
 export async function POST(request: Request) {
   return apiHandler(async () => {
-    const { user } = await requireAccess(
-      "earnings:manage",
-      "Only administrators can retry earning generation.",
-    );
+    const { user, access } = await requireAccess("earnings:view");
+    if (!canManageTitleCompensation(access.role) && !access.master) {
+      throw new ApiError(403, "Only the Master Administrator can retry earning generation.");
+    }
     const body = await readJson(request);
     const action = text(body.action) || "retry_generation";
     const submissionId = text(body.submissionId ?? body.submission_id);

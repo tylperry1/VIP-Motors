@@ -1,8 +1,11 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { ExpenseForm } from "@/components/ExpenseForm";
+import { loadAccessContext } from "@/lib/access";
 import { requirePageUser } from "@/lib/auth";
+import { query } from "@/lib/db";
 import { getCustomer } from "@/lib/customers";
+import { canSuperviseExpenses, type ExpenseAccessActor } from "@/lib/expenses";
 import { getVehicle } from "@/lib/vehicles";
 
 export const dynamic = "force-dynamic";
@@ -11,12 +14,34 @@ export const metadata: Metadata = { title: "Add Expense" };
 type SearchParams = Promise<{ vehicleId?: string; returnTo?: string; customerId?: string }>;
 
 export default async function NewExpensePage({ searchParams }: { searchParams: SearchParams }) {
-  await requirePageUser();
+  const user = await requirePageUser();
+  const access = await loadAccessContext(user);
+  const actor: ExpenseAccessActor = {
+    id: user.id,
+    role: user.role,
+    permissions: access.permissions,
+    master: access.master,
+    allLocations: access.allLocations,
+    locationIds: access.locationIds,
+  };
+  const employeeMode = !canSuperviseExpenses(actor);
   const params = await searchParams;
-  const [vehicle, customer] = await Promise.all([
+  const [vehicle, customer, locationRows] = await Promise.all([
     params.vehicleId ? getVehicle(params.vehicleId) : Promise.resolve(null),
     params.customerId ? getCustomer(params.customerId) : Promise.resolve(null),
+    query<{ id: string; name: string }>(
+      `SELECT id, name FROM locations
+        WHERE active = true AND is_dealership = true
+        ORDER BY name ASC`,
+    ),
   ]);
+  const allowedLocations = access.allLocations
+    ? locationRows
+    : locationRows.filter((location) => access.locationIds.includes(location.id));
+  const locations = (employeeMode && allowedLocations.length === 0 ? locationRows : allowedLocations).map((location) => ({
+    id: location.id,
+    name: location.name,
+  }));
   const presetVehicle = vehicle
     ? {
         id: vehicle.id,
@@ -43,17 +68,24 @@ export default async function NewExpensePage({ searchParams }: { searchParams: S
       <Link href="/expenses" className="inline-flex min-h-[44px] items-center text-sm font-medium text-brand-700 hover:text-brand-600">
         ← Back to Expenses
       </Link>
-      <h1 className="mt-3 text-2xl font-bold tracking-tight text-slate-900">Add Expense</h1>
+      <h1 className="mt-3 text-2xl font-bold tracking-tight text-slate-900">
+        {employeeMode ? "Submit an Expense" : "Add Expense"}
+      </h1>
       <p className="mt-1 text-sm text-slate-500">
-        {vehicle
-          ? `Linked to ${vehicle.year} ${vehicle.make} ${vehicle.model} · VIN ${vehicle.vin}.`
-          : customer
-            ? `Linked to customer ${customer.name}.`
-            : "Customer, vehicle and dealer links are optional. Attach receipts now or add more after saving."}
+        {employeeMode
+          ? "Submit a work-related expense for approval and reimbursement. Attach a receipt now or after saving a draft."
+          : vehicle
+            ? `Linked to ${vehicle.year} ${vehicle.make} ${vehicle.model} · VIN ${vehicle.vin}.`
+            : customer
+              ? `Linked to customer ${customer.name}.`
+              : "Customer, vehicle and dealer links are optional. Attach receipts now or add more after saving."}
       </p>
       <div className="card mt-6 p-5 sm:p-6">
         <ExpenseForm
           mode="create"
+          employeeMode={employeeMode}
+          locations={locations}
+          defaultLocationId={employeeMode ? locations[0]?.id ?? "" : ""}
           presetCustomer={customer ? { id: customer.id, name: customer.name } : null}
           presetVehicle={presetVehicle}
           redirectTo={redirectTo}

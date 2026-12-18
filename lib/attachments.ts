@@ -188,11 +188,52 @@ export async function assertAttachmentParentAccess(
   entityType: AttachmentEntityType,
   entityId: string,
   access: AccessContext,
+  options: { write?: boolean } = {},
 ): Promise<{ locationId: string | null }> {
   if (entityType === "bmv_requirement" || entityType === "bmv_library_form") {
     throw new ApiError(400, "BMV documents are managed from the BMV Document Center.");
   }
   if (entityType === "payment") return { locationId: null };
+  if (entityType === "expense") {
+    if (!isUuid(entityId)) throw new ApiError(404, "The selected record was not found.");
+    const rows = await query<{
+      id: string;
+      location_id: string | null;
+      employee_id: string | null;
+      created_by: string | null;
+      status: string;
+    }>(
+      `SELECT e.id,
+              COALESCE(e.dealership_location_id, v.dealership_location_id, c.dealership_location_id) AS location_id,
+              e.employee_id, e.created_by, e.status
+         FROM expenses e
+         LEFT JOIN vehicles v ON v.id = e.vehicle_id
+         LEFT JOIN customers c ON c.id = e.customer_id
+        WHERE e.id = $1 AND e.deleted_at IS NULL
+        LIMIT 1`,
+      [entityId],
+    );
+    const expense = rows[0];
+    if (!expense) throw new ApiError(404, "The selected record was not found.");
+    const supervisor =
+      canSupervise(access.role) || access.master || accessHas(access, "expenses:approve");
+    const isOwner = Boolean(expense.employee_id && expense.employee_id === access.userId);
+    if (expense.employee_id) {
+      if (!isOwner && !supervisor) throw new ApiError(404, "The selected record was not found.");
+      if (isOwner && !supervisor && options.write && ["approved", "rejected", "reimbursed"].includes(expense.status)) {
+        throw new ApiError(409, "Receipts for reviewed expenses are locked.");
+      }
+      if (isOwner) return { locationId: expense.location_id };
+    } else if (!supervisor) {
+      if (expense.created_by !== access.userId) throw new ApiError(404, "The selected record was not found.");
+      if (options.write) return { locationId: expense.location_id };
+    }
+    if (access.allLocations || accessHas(access, "administration:manage")) return { locationId: expense.location_id };
+    if (!expense.location_id || !access.locationIds.includes(expense.location_id)) {
+      throw new ApiError(403, "You do not have access to this record.");
+    }
+    return { locationId: expense.location_id };
+  }
   const parent = await attachmentParentLocation(entityType, entityId);
   if (!parent.exists) throw new ApiError(404, "The selected record was not found.");
   if (access.allLocations || accessHas(access, "administration:manage")) return { locationId: parent.locationId };

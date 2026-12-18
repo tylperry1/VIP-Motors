@@ -1,6 +1,7 @@
 import { ApiError, apiHandler, readJson } from "@/lib/api";
 import { requireAccess } from "@/lib/access";
 import { accessLocationScope } from "@/lib/location-filter";
+import { canManageTitleCompensation } from "@/lib/roles";
 import {
   adjustSubmissionEarning,
   correctSubmissionAttribution,
@@ -18,7 +19,10 @@ export const dynamic = "force-dynamic";
 /** Lists BMV submissions with their per-title earnings records and audit history. */
 export async function GET(request: Request) {
   return apiHandler(async () => {
-    const { access } = await requireAccess("earnings:view_all", "You do not have permission to review employee earnings.");
+    const { access } = await requireAccess("earnings:view");
+    if (!canManageTitleCompensation(access.role) && !access.master) {
+      throw new ApiError(403, "Only the Master Administrator can view all employees' title compensation.");
+    }
     const url = new URL(request.url);
     const submissions = await listSubmissionEarnings({
       userId: url.searchParams.get("userId"),

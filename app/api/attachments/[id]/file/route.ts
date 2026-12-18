@@ -3,7 +3,7 @@ import { assertAttachmentParentAccess, getAttachment } from "@/lib/attachments";
 import { readStoredDocument } from "@/lib/blob";
 import { query } from "@/lib/db";
 import { fileRouteHeaders } from "@/lib/file-response";
-import { accessHas, requireAccess } from "@/lib/access";
+import { accessHas, requireAccessAny } from "@/lib/access";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -12,10 +12,13 @@ type Params = { params: Promise<{ id: string }> };
 
 export async function GET(request: Request, { params }: Params) {
   return apiHandler(async () => {
-    const { user, access } = await requireAccess("documents:view");
+    const { user, access } = await requireAccessAny(["documents:view", "expenses:view"]);
     const { id } = await params;
     const attachment = await getAttachment(id);
     if (!attachment) return new Response("Not found", { status: 404 });
+    if (attachment.entity_type !== "expense" && !accessHas(access, "documents:view")) {
+      throw new ApiError(403, "You do not have permission to view this document.");
+    }
 
     if (attachment.entity_type === "payment") {
       const rows = await query<{ user_id: string }>(

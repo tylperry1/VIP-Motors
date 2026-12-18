@@ -3,10 +3,19 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
-export function EarningsSubnav({ canAdmin, canReview = false }: { canAdmin: boolean; canReview?: boolean }) {
+export function EarningsSubnav({
+  canAdmin,
+  canReview = false,
+  canMasterOverview = false,
+}: {
+  canAdmin: boolean;
+  canReview?: boolean;
+  canMasterOverview?: boolean;
+}) {
   const pathname = usePathname();
   const links = [
     { href: "/earnings", label: "Earnings Overview", exact: true },
+    ...(canMasterOverview ? [{ href: "/earnings/master-overview", label: "Master Overview", exact: false }] : []),
     ...(canReview ? [{ href: "/earnings/submissions", label: "Submission Review", exact: false }] : []),
     ...(canAdmin
       ? [

@@ -42,15 +42,27 @@ export async function GET(request: Request) {
     const periodLabel = `${dashboard.scope.from} to ${dashboard.scope.to}`;
     const excel = format === "xlsx" || format === "excel";
 
-    const weeklyRows = dashboard.weekly.map((week) => [
-      `${week.week_start} to ${week.week_end}`,
-      Number(week.hours).toFixed(2),
-      String(week.titles),
-      formatMoney(week.expected),
-      formatMoney(week.received),
-      formatMoney(week.remaining),
-      week.status_label || paymentStatusLabel(week.status),
-    ]);
+    const canViewTitleComp = dashboard.canViewTitleCompensation;
+    const weeklyRows = dashboard.weekly.map((week) =>
+      canViewTitleComp
+        ? [
+            `${week.week_start} to ${week.week_end}`,
+            Number(week.hours).toFixed(2),
+            String(week.titles),
+            formatMoney(week.expected),
+            formatMoney(week.received),
+            formatMoney(week.remaining),
+            week.status_label || paymentStatusLabel(week.status),
+          ]
+        : [
+            `${week.week_start} to ${week.week_end}`,
+            Number(week.hours).toFixed(2),
+            formatMoney(week.expected),
+            formatMoney(week.received),
+            formatMoney(week.remaining),
+            week.status_label || paymentStatusLabel(week.status),
+          ],
+    );
     const paymentRows = dashboard.payments.map((payment) => [
       payment.payment_number,
       formatDate(payment.date_received),
@@ -71,7 +83,7 @@ export async function GET(request: Request) {
         columns: [
           { label: "Week", width: 148 },
           { label: "Hours", width: 48, align: "right" },
-          { label: "BMV Submissions", width: 72, align: "right" },
+          ...(canViewTitleComp ? [{ label: "BMV Submissions", width: 72, align: "right" as const }] : []),
           { label: "Expected", width: 68, align: "right" },
           { label: "Received", width: 68, align: "right" },
           { label: "Remaining", width: 68, align: "right" },
@@ -79,7 +91,7 @@ export async function GET(request: Request) {
         ],
         rows: weeklyRows,
         summary: [
-          `Period expected: ${formatMoney(dashboard.period.expected)} · Received: ${formatMoney(dashboard.period.received)} · Outstanding: ${formatMoney(dashboard.period.remaining)} · Hours: ${Number(dashboard.period.hours).toFixed(2)} · BMV submissions: ${dashboard.period.titles}`,
+          `Period expected: ${formatMoney(dashboard.period.expected)} · Received: ${formatMoney(dashboard.period.received)} · Outstanding: ${formatMoney(dashboard.period.remaining)} · Hours: ${Number(dashboard.period.hours).toFixed(2)}${canViewTitleComp ? ` · BMV submissions: ${dashboard.period.titles}` : ""}`,
         ],
         sections: [
           {
@@ -113,7 +125,7 @@ export async function GET(request: Request) {
     summarySheet.columns = [
       { header: "Week", key: "week", width: 26 },
       { header: "Hours", key: "hours", width: 12 },
-      { header: "BMV Submissions", key: "titles", width: 18 },
+      ...(canViewTitleComp ? [{ header: "BMV Submissions", key: "titles", width: 18 }] : []),
       { header: "Expected", key: "expected", width: 14 },
       { header: "Received", key: "received", width: 14 },
       { header: "Remaining", key: "remaining", width: 14 },
@@ -123,7 +135,7 @@ export async function GET(request: Request) {
       summarySheet.addRow({
         week: `${week.week_start} to ${week.week_end}`,
         hours: Number(week.hours),
-        titles: week.titles,
+        ...(canViewTitleComp ? { titles: week.titles } : {}),
         expected: Number(week.expected),
         received: Number(week.received),
         remaining: Number(week.remaining),
@@ -133,7 +145,7 @@ export async function GET(request: Request) {
     const totalRow = summarySheet.addRow({
       week: `TOTAL (${dashboard.weekly.length} weeks)`,
       hours: Number(dashboard.period.hours),
-      titles: dashboard.period.titles,
+      ...(canViewTitleComp ? { titles: dashboard.period.titles } : {}),
       expected: Number(dashboard.period.expected),
       received: Number(dashboard.period.received),
       remaining: Number(dashboard.period.remaining),

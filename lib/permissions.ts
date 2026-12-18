@@ -81,7 +81,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<string, string[]> = {
     "bmv:view", "bmv:create", "bmv:edit", "bmv:delete", "bmv:manage",
     "documents:view", "documents:create", "documents:edit", "documents:delete", "documents:export",
     "timesheets:approve", "timesheets:export", "timesheets:manage",
-    "expenses:view", "expenses:create", "expenses:edit", "expenses:delete", "expenses:export",
+    "expenses:view", "expenses:create", "expenses:edit", "expenses:delete", "expenses:approve", "expenses:export",
     "weekly_summary:approve", "weekly_summary:export",
     "reports:view", "reports:export",
     "users:view", "users:create", "users:edit",

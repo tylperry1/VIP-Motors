@@ -124,6 +124,7 @@ export function buildWeeklyReportPdf(data: WeeklyReportData, submission: ExportS
 
   if (data.earnings) {
     const earnings = data.earnings;
+    const showTitleComp = earnings.title_compensation_visible !== false;
     doc.sectionTitle("Earnings & Pay");
     table(
       doc,
@@ -133,7 +134,7 @@ export function buildWeeklyReportPdf(data: WeeklyReportData, submission: ExportS
       ],
       [
         ["Hourly Earnings", formatMoney(earnings.hourly_earnings)],
-        ["Title Earnings", formatMoney(earnings.title_earnings)],
+        ...(showTitleComp ? [["Title Earnings", formatMoney(earnings.title_earnings)]] : []),
         ["TOTAL EXPECTED", formatMoney(earnings.total_expected)],
         ["Payments Received", formatMoney(earnings.payments_received)],
         ["Remaining Balance", formatMoney(earnings.remaining_unpaid)],
@@ -142,10 +143,14 @@ export function buildWeeklyReportPdf(data: WeeklyReportData, submission: ExportS
     );
     doc.top += 4;
     doc.top = doc.wrapText(
-      `Total hours: ${earnings.total_hours.toFixed(2)}   ·   BMV submissions: ${earnings.completed_titles}   ·   Hourly wage: ${
+      `Total hours: ${earnings.total_hours.toFixed(2)}   ·   ${
+        showTitleComp ? `BMV submissions: ${earnings.completed_titles}   ·   ` : ""
+      }Hourly wage: ${
         earnings.has_multiple_rates ? "Multiple rates" : formatMoney(earnings.hourly_wage)
-      }   ·   Pay per title: ${
-        earnings.has_multiple_rates ? "Multiple rates" : formatMoney(earnings.pay_per_title)
+      }${
+        showTitleComp
+          ? `   ·   Pay per title: ${earnings.has_multiple_rates ? "Multiple rates" : formatMoney(earnings.pay_per_title)}`
+          : ""
       }   ·   Payment status: ${earnings.payment_status_label}   ·   Outstanding balance: ${formatMoney(earnings.remaining_unpaid)}`,
       M,
       doc.top + 8,
@@ -154,39 +159,67 @@ export function buildWeeklyReportPdf(data: WeeklyReportData, submission: ExportS
     );
     doc.top += 4;
 
-    doc.sectionTitle("Compensation Rates Used");
+    doc.sectionTitle(showTitleComp ? "Compensation Rates Used" : "Hourly Rates Used");
     table(
       doc,
-      [
-        { label: "Effective Period", width: 102 },
-        { label: "Applied Dates", width: 96 },
-        { label: "Hourly / Title Rate", width: 132 },
-        { label: "Hours", width: 48, align: "right" },
-        { label: "Titles", width: 44, align: "right" },
-        { label: "Earnings", width: 114, align: "right" },
-      ],
+      showTitleComp
+        ? [
+            { label: "Effective Period", width: 102 },
+            { label: "Applied Dates", width: 96 },
+            { label: "Hourly / Title Rate", width: 132 },
+            { label: "Hours", width: 48, align: "right" },
+            { label: "Titles", width: 44, align: "right" },
+            { label: "Earnings", width: 114, align: "right" },
+          ]
+        : [
+            { label: "Effective Period", width: 140 },
+            { label: "Applied Dates", width: 130 },
+            { label: "Hourly Rate", width: 110 },
+            { label: "Hours", width: 60, align: "right" },
+            { label: "Earnings", width: 96, align: "right" },
+          ],
       earnings.rates_used.map((usage) =>
         usage.rate_id
-          ? [
-              `${formatDate(usage.effective_start_date)} - ${usage.effective_end_date ? formatDate(usage.effective_end_date) : "Present"}`,
-              `${usage.work_start_date ? formatDate(usage.work_start_date) : "-"}${
-                usage.work_end_date && usage.work_end_date !== usage.work_start_date
-                  ? ` - ${formatDate(usage.work_end_date)}`
-                  : ""
-              }`,
-              `${formatMoney(usage.hourly_wage)}/hr - ${formatMoney(usage.pay_per_title)}/title`,
-              usage.hours.toFixed(2),
-              String(usage.completed_titles),
-              formatMoney(usage.hourly_earnings + usage.title_earnings),
-            ]
-          : [
-              "No rate configured",
-              usage.work_start_date ? formatDate(usage.work_start_date) : "-",
-              "-",
-              usage.hours.toFixed(2),
-              String(usage.completed_titles),
-              "$0.00",
-            ],
+          ? showTitleComp
+            ? [
+                `${formatDate(usage.effective_start_date)} - ${usage.effective_end_date ? formatDate(usage.effective_end_date) : "Present"}`,
+                `${usage.work_start_date ? formatDate(usage.work_start_date) : "-"}${
+                  usage.work_end_date && usage.work_end_date !== usage.work_start_date
+                    ? ` - ${formatDate(usage.work_end_date)}`
+                    : ""
+                }`,
+                `${formatMoney(usage.hourly_wage)}/hr - ${formatMoney(usage.pay_per_title)}/title`,
+                usage.hours.toFixed(2),
+                String(usage.completed_titles),
+                formatMoney(usage.hourly_earnings + usage.title_earnings),
+              ]
+            : [
+                `${formatDate(usage.effective_start_date)} - ${usage.effective_end_date ? formatDate(usage.effective_end_date) : "Present"}`,
+                `${usage.work_start_date ? formatDate(usage.work_start_date) : "-"}${
+                  usage.work_end_date && usage.work_end_date !== usage.work_start_date
+                    ? ` - ${formatDate(usage.work_end_date)}`
+                    : ""
+                }`,
+                `${formatMoney(usage.hourly_wage)}/hr`,
+                usage.hours.toFixed(2),
+                formatMoney(usage.hourly_earnings),
+              ]
+          : showTitleComp
+            ? [
+                "No rate configured",
+                usage.work_start_date ? formatDate(usage.work_start_date) : "-",
+                "-",
+                usage.hours.toFixed(2),
+                String(usage.completed_titles),
+                "$0.00",
+              ]
+            : [
+                "No rate configured",
+                usage.work_start_date ? formatDate(usage.work_start_date) : "-",
+                "-",
+                usage.hours.toFixed(2),
+                "$0.00",
+              ],
       ),
       "No compensation rate applied to this week.",
     );
@@ -469,15 +502,18 @@ export async function buildWeeklyReportExcel(
   summary.addRow({ field: "Incomplete Time Entries", value: data.timesheet.incomplete_count });
   summary.addRow({ field: "Duplicate Entries (not counted)", value: data.timesheet.duplicate_count });
   if (data.earnings) {
+    const showTitleComp = data.earnings.title_compensation_visible !== false;
     summary.addRow({});
     const earningsHeader = summary.addRow({ field: "Earnings & Pay", value: "" });
     earningsHeader.font = { bold: true };
     summary.addRow({ field: "Total Hours", value: data.earnings.total_hours });
     summary.addRow({ field: "Hourly Wage", value: data.earnings.has_multiple_rates ? "Multiple rates" : data.earnings.hourly_wage });
     summary.addRow({ field: "Hourly Earnings", value: data.earnings.hourly_earnings });
-    summary.addRow({ field: "BMV Submissions", value: data.earnings.completed_titles });
-    summary.addRow({ field: "Pay Per Title", value: data.earnings.has_multiple_rates ? "Multiple rates" : data.earnings.pay_per_title });
-    summary.addRow({ field: "Title Earnings", value: data.earnings.title_earnings });
+    if (showTitleComp) {
+      summary.addRow({ field: "BMV Submissions", value: data.earnings.completed_titles });
+      summary.addRow({ field: "Pay Per Title", value: data.earnings.has_multiple_rates ? "Multiple rates" : data.earnings.pay_per_title });
+      summary.addRow({ field: "Title Earnings", value: data.earnings.title_earnings });
+    }
     summary.addRow({ field: "Total Expected", value: data.earnings.total_expected });
     summary.addRow({ field: "Payments Received", value: data.earnings.payments_received });
     summary.addRow({ field: "Remaining Balance", value: data.earnings.remaining_unpaid });
@@ -660,6 +696,7 @@ export async function buildWeeklyReportExcel(
 
   if (data.earnings) {
     const earnings = data.earnings;
+    const showTitleComp = earnings.title_compensation_visible !== false;
     const earningsSheet = workbook.addWorksheet("Earnings");
     earningsSheet.columns = [
       { header: "Category / Detail", key: "category", width: 34 },
@@ -670,7 +707,9 @@ export async function buildWeeklyReportExcel(
       { header: "Amount", key: "amount", width: 14 },
     ];
     earningsSheet.addRow({ category: "Hourly Earnings", hours: earnings.total_hours, hourly_rate: earnings.has_multiple_rates ? "Multiple" : earnings.hourly_wage, amount: earnings.hourly_earnings });
-    earningsSheet.addRow({ category: "Title Earnings", titles: earnings.completed_titles, title_rate: earnings.has_multiple_rates ? "Multiple" : earnings.pay_per_title, amount: earnings.title_earnings });
+    if (showTitleComp) {
+      earningsSheet.addRow({ category: "Title Earnings", titles: earnings.completed_titles, title_rate: earnings.has_multiple_rates ? "Multiple" : earnings.pay_per_title, amount: earnings.title_earnings });
+    }
     const expectedRow = earningsSheet.addRow({ category: "Total Expected", amount: earnings.total_expected });
     expectedRow.font = { bold: true };
     earningsSheet.addRow({ category: "Payments Received", amount: earnings.payments_received });
@@ -684,39 +723,64 @@ export async function buildWeeklyReportExcel(
     earningsSheet.getRow(1).font = { bold: true };
 
     const ratesSheet = workbook.addWorksheet("Rates Used");
-    ratesSheet.columns = [
-      { header: "Effective Start", key: "effective_start", width: 14 },
-      { header: "Effective End", key: "effective_end", width: 14 },
-      { header: "Applied Start", key: "applied_start", width: 13 },
-      { header: "Applied End", key: "applied_end", width: 13 },
-      { header: "Hourly Wage", key: "hourly_wage", width: 12 },
-      { header: "Pay Per Title", key: "pay_per_title", width: 12 },
-      { header: "Hours", key: "hours", width: 10 },
-      { header: "Hourly Earnings", key: "hourly_earnings", width: 14 },
-      { header: "BMV Submissions", key: "completed_titles", width: 14 },
-      { header: "Title Earnings", key: "title_earnings", width: 13 },
-      { header: "Total Earnings", key: "total_earnings", width: 13 },
-    ];
+    ratesSheet.columns = showTitleComp
+      ? [
+          { header: "Effective Start", key: "effective_start", width: 14 },
+          { header: "Effective End", key: "effective_end", width: 14 },
+          { header: "Applied Start", key: "applied_start", width: 13 },
+          { header: "Applied End", key: "applied_end", width: 13 },
+          { header: "Hourly Wage", key: "hourly_wage", width: 12 },
+          { header: "Pay Per Title", key: "pay_per_title", width: 12 },
+          { header: "Hours", key: "hours", width: 10 },
+          { header: "Hourly Earnings", key: "hourly_earnings", width: 14 },
+          { header: "BMV Submissions", key: "completed_titles", width: 14 },
+          { header: "Title Earnings", key: "title_earnings", width: 13 },
+          { header: "Total Earnings", key: "total_earnings", width: 13 },
+        ]
+      : [
+          { header: "Effective Start", key: "effective_start", width: 14 },
+          { header: "Effective End", key: "effective_end", width: 14 },
+          { header: "Applied Start", key: "applied_start", width: 13 },
+          { header: "Applied End", key: "applied_end", width: 13 },
+          { header: "Hourly Wage", key: "hourly_wage", width: 12 },
+          { header: "Hours", key: "hours", width: 10 },
+          { header: "Hourly Earnings", key: "hourly_earnings", width: 14 },
+        ];
     if (earnings.rates_used.length === 0) {
       ratesSheet.addRow({ applied_start: "No compensation rate applied" });
     } else {
       earnings.rates_used.forEach((usage) => {
-        ratesSheet.addRow({
-          effective_start: usage.effective_start_date ?? "No rate configured",
-          effective_end: usage.effective_end_date ?? (usage.rate_id ? "Present" : ""),
-          applied_start: usage.work_start_date ?? "",
-          applied_end: usage.work_end_date ?? "",
-          hourly_wage: usage.hourly_wage ?? "",
-          pay_per_title: usage.pay_per_title ?? "",
-          hours: usage.hours,
-          hourly_earnings: usage.hourly_earnings,
-          completed_titles: usage.completed_titles,
-          title_earnings: usage.title_earnings,
-          total_earnings: Math.round((usage.hourly_earnings + usage.title_earnings) * 100) / 100,
-        });
+        ratesSheet.addRow(
+          showTitleComp
+            ? {
+                effective_start: usage.effective_start_date ?? "No rate configured",
+                effective_end: usage.effective_end_date ?? (usage.rate_id ? "Present" : ""),
+                applied_start: usage.work_start_date ?? "",
+                applied_end: usage.work_end_date ?? "",
+                hourly_wage: usage.hourly_wage ?? "",
+                pay_per_title: usage.pay_per_title ?? "",
+                hours: usage.hours,
+                hourly_earnings: usage.hourly_earnings,
+                completed_titles: usage.completed_titles,
+                title_earnings: usage.title_earnings,
+                total_earnings: Math.round((usage.hourly_earnings + usage.title_earnings) * 100) / 100,
+              }
+            : {
+                effective_start: usage.effective_start_date ?? "No rate configured",
+                effective_end: usage.effective_end_date ?? (usage.rate_id ? "Present" : ""),
+                applied_start: usage.work_start_date ?? "",
+                applied_end: usage.work_end_date ?? "",
+                hourly_wage: usage.hourly_wage ?? "",
+                hours: usage.hours,
+                hourly_earnings: usage.hourly_earnings,
+              },
+        );
       });
     }
-    ["hourly_wage", "pay_per_title", "hourly_earnings", "title_earnings", "total_earnings"].forEach((key) => {
+    (showTitleComp
+      ? ["hourly_wage", "pay_per_title", "hourly_earnings", "title_earnings", "total_earnings"]
+      : ["hourly_wage", "hourly_earnings"]
+    ).forEach((key) => {
       ratesSheet.getColumn(key).numFmt = '"$"#,##0.00';
     });
     ratesSheet.getRow(1).font = { bold: true };

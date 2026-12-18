@@ -54,6 +54,8 @@ export async function getDashboardActivity(params: {
   viewerId: string;
   canViewOperational: boolean;
   canViewTeamFinancials: boolean;
+  canViewTitleCompensation?: boolean;
+  canViewAllTitleCompensation?: boolean;
   limit?: number;
 }): Promise<DashboardActivityEvent[]> {
   const scope = params.scope ?? { mode: "all" };
@@ -215,31 +217,35 @@ export async function getDashboardActivity(params: {
   }
 
   const ownEarnings = !params.canViewTeamFinancials;
+  const ownTitleEarnings = ownEarnings || !params.canViewAllTitleCompensation;
+  const showTitleEarnings = params.canViewTitleCompensation ?? ownEarnings;
   const earningScope = locationScopeClause("COALESCE(e.dealership_location_id, v.dealership_location_id)", scope, 1);
-  const earningWhere = ownEarnings ? `AND e.user_id = $${earningScope.nextIndex + 1}` : "";
-  const earningValues = ownEarnings
+  const earningWhere = ownTitleEarnings ? `AND e.user_id = $${earningScope.nextIndex + 1}` : "";
+  const earningValues = ownTitleEarnings
     ? [...earningScope.params, perBranch, params.viewerId]
     : [...earningScope.params, perBranch];
-  const earnings = await query<Record<string, unknown>>(
-    `SELECT e.id, e.vehicle_id, e.amount, e.adjustment_total, e.submission_date, e.created_at, e.status,
-            COALESCE(e.title_transaction_type, s.title_transaction_type) AS transaction_type,
-            coalesce(u.name, 'Employee') AS actor_name,
-            concat_ws(' ', v.year, v.make, v.model) AS vehicle_label, v.vin
-       FROM employee_title_earnings e
-       JOIN vehicles v ON v.id = e.vehicle_id
-       LEFT JOIN title_bmv_submissions s ON s.id = e.submission_id
-       LEFT JOIN users u ON u.id = e.user_id
-      WHERE v.deleted_at IS NULL AND ${earningScope.sql} ${earningWhere}
-      ORDER BY e.created_at DESC LIMIT $${earningScope.nextIndex}`,
-    earningValues,
-  );
+  const earnings = showTitleEarnings
+    ? await query<Record<string, unknown>>(
+        `SELECT e.id, e.vehicle_id, e.amount, e.adjustment_total, e.submission_date, e.created_at, e.status,
+                COALESCE(e.title_transaction_type, s.title_transaction_type) AS transaction_type,
+                coalesce(u.name, 'Employee') AS actor_name,
+                concat_ws(' ', v.year, v.make, v.model) AS vehicle_label, v.vin
+           FROM employee_title_earnings e
+           JOIN vehicles v ON v.id = e.vehicle_id
+           LEFT JOIN title_bmv_submissions s ON s.id = e.submission_id
+           LEFT JOIN users u ON u.id = e.user_id
+          WHERE v.deleted_at IS NULL AND ${earningScope.sql} ${earningWhere}
+          ORDER BY e.created_at DESC LIMIT $${earningScope.nextIndex}`,
+        earningValues,
+      )
+    : [];
   for (const row of earnings) {
     const amount = Number(row.amount ?? 0) + Number(row.adjustment_total ?? 0);
     events.push({
       id: `earning-${String(row.id)}`,
       category: "earnings",
       eventLabel: "Earning generated",
-      subject: ownEarnings ? String(row.vehicle_label || row.vin || "Vehicle") : `${String(row.actor_name)} · ${String(row.vehicle_label || row.vin || "Vehicle")}`,
+      subject: ownTitleEarnings ? String(row.vehicle_label || row.vin || "Vehicle") : `${String(row.actor_name)} · ${String(row.vehicle_label || row.vin || "Vehicle")}`,
       detail: `$${amount.toFixed(2)} · ${String(row.transaction_type || "Title submission")}`,
       actor: String(row.actor_name || "System"),
       occurredAt: iso(row.created_at),

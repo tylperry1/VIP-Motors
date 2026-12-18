@@ -1,6 +1,7 @@
 import { ApiError, apiHandler } from "@/lib/api";
 import { canViewAllEarnings, requireAccess } from "@/lib/access";
 import { query } from "@/lib/db";
+import { canAccessTitleCompensation } from "@/lib/roles";
 import { isUuid } from "@/lib/validation";
 
 export const dynamic = "force-dynamic";
@@ -13,6 +14,9 @@ export const dynamic = "force-dynamic";
 export async function GET(request: Request) {
   return apiHandler(async () => {
     const { user, access } = await requireAccess("payments:create", "You do not have permission to view unpaid earnings.");
+    if (!canAccessTitleCompensation(access.role) && !access.master) {
+      throw new ApiError(403, "Title compensation is restricted to the Master Administrator and Title Processor.");
+    }
     const url = new URL(request.url);
     const requestedUserId = url.searchParams.get("userId") ?? "";
     if (!isUuid(requestedUserId)) {

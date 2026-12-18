@@ -53,6 +53,32 @@ export function roleLabel(role: string): string {
   return USER_ROLES.find((entry) => entry.value === role)?.label ?? role;
 }
 
+/**
+ * Title-based compensation (title pay rates, per-title earnings, title pay
+ * history, calculations and allocations) is restricted to Master
+ * Administrator and Title Processor. This role check is independent of
+ * general payroll permissions such as earnings:view_all or payments:view_all.
+ */
+export function canAccessTitleCompensation(role: string | null | undefined): boolean {
+  return role === "master_admin" || role === "title_processor";
+}
+
+/** Only a Master Administrator may configure or correct title pay rates. */
+export function canManageTitleCompensation(role: string | null | undefined): boolean {
+  return role === "master_admin";
+}
+
+/** Title compensation visibility for a specific viewed employee's records. */
+export function canViewTitleCompensationFor(
+  viewerRole: string | null | undefined,
+  viewerId: string,
+  targetUserId: string | null | undefined,
+): boolean {
+  if (viewerRole === "master_admin") return true;
+  if (viewerRole === "title_processor") return !targetUserId || targetUserId === viewerId;
+  return false;
+}
+
 /** Managers and administrators may confirm a separate transaction for a VIN. */
 export function canOverrideDuplicate(role: string): boolean {
   return role === "manager" || isAdminRole(role);

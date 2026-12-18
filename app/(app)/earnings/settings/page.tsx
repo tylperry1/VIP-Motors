@@ -3,7 +3,8 @@ import Link from "next/link";
 import { Badge } from "@/components/Badge";
 import { EarningsSubnav } from "@/components/EarningsSubnav";
 import { PayRateForm } from "@/components/PayRateForm";
-import { requirePageAdmin } from "@/lib/auth";
+import { redirect } from "next/navigation";
+import { requirePageUser } from "@/lib/auth";
 import { query } from "@/lib/db";
 import {
   currentRateForDate,
@@ -13,7 +14,7 @@ import {
   type CompensationRate,
 } from "@/lib/earnings";
 import { formatDate, formatMoney, todayIso } from "@/lib/format";
-import { isAdminRole } from "@/lib/roles";
+import { canAccessTitleCompensation, canManageTitleCompensation, isMasterAdminRole } from "@/lib/roles";
 import { isUuid } from "@/lib/validation";
 
 export const dynamic = "force-dynamic";
@@ -22,19 +23,29 @@ export const metadata: Metadata = { title: "Pay Rate Settings" };
 type SearchParams = Promise<{ userId?: string }>;
 
 export default async function EarningsSettingsPage({ searchParams }: { searchParams: SearchParams }) {
-  const user = await requirePageAdmin();
+  const user = await requirePageUser();
+  if (!canAccessTitleCompensation(user.role)) redirect("/earnings");
+  const isMaster = isMasterAdminRole(user.role);
+  const canEdit = canManageTitleCompensation(user.role);
   const params = await searchParams;
   const today = todayIso();
 
-  const employees = await query<{ id: string; name: string; email: string; is_active: boolean }>(
-    `SELECT id, name, email, is_active
-       FROM users
-      WHERE is_active = true
-         OR id IN (SELECT user_id FROM employee_compensation_rates)
-      ORDER BY is_active DESC, lower(name) ASC`,
-  );
+  const employees = isMaster
+    ? await query<{ id: string; name: string; email: string; is_active: boolean }>(
+        `SELECT id, name, email, is_active
+           FROM users
+          WHERE is_active = true
+             OR id IN (SELECT user_id FROM employee_compensation_rates)
+          ORDER BY is_active DESC, lower(name) ASC`,
+      )
+    : await query<{ id: string; name: string; email: string; is_active: boolean }>(
+        "SELECT id, name, email, is_active FROM users WHERE id = $1 LIMIT 1",
+        [user.id],
+      );
   const requested = typeof params.userId === "string" ? params.userId : "";
-  const selected = employees.find((employee) => employee.id === requested) ?? employees[0] ?? null;
+  const selected = isMaster
+    ? employees.find((employee) => employee.id === requested) ?? employees[0] ?? null
+    : employees[0] ?? null;
   const rates = selected ? await listCompensationRates({ userId: selected.id, includeSuperseded: true }) : [];
   const unsuperseded = rates.filter((rate) => !rate.superseded_by_id);
   const latestRate: CompensationRate | null = unsuperseded[0] ?? null;
@@ -48,34 +59,39 @@ export default async function EarningsSettingsPage({ searchParams }: { searchPar
           <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-brand-600">VIP Motors</p>
           <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900">Earnings &amp; Pay Settings</h1>
           <p className="mt-1 text-sm text-slate-500">
-            Configure effective-dated hourly and per-title compensation. Rates are restricted to administrators, and
-            previous rates are never overwritten.
+            {canEdit
+              ? "Configure effective-dated hourly and per-title compensation. Rates are restricted to the Master Administrator, and previous rates are never overwritten."
+              : "View your effective-dated hourly and per-title compensation. Only the Master Administrator can change title pay rates."}
           </p>
         </div>
-        <EarningsSubnav canAdmin={isAdminRole(user.role)} canReview={isAdminRole(user.role)} />
+        <EarningsSubnav canAdmin canReview={isMaster} canMasterOverview={isMaster} />
       </div>
 
       {selected ? (
         <>
           <section className="card mt-5 p-4 sm:p-5" aria-label="Select employee">
-            <form method="get" action="/earnings/settings" className="flex flex-col gap-4 sm:flex-row sm:items-end">
-              <div className="w-full sm:max-w-md">
-                <label htmlFor="settings-employee" className="label">
-                  Employee
-                </label>
-                <select id="settings-employee" name="userId" defaultValue={selected.id} className="input">
-                  {employees.map((employee) => (
-                    <option key={employee.id} value={employee.id}>
-                      {employee.name}
-                      {employee.is_active ? "" : " (inactive)"}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <button type="submit" className="btn-secondary w-full sm:w-auto">
-                View employee rates
-              </button>
-            </form>
+            {isMaster ? (
+              <form method="get" action="/earnings/settings" className="flex flex-col gap-4 sm:flex-row sm:items-end">
+                <div className="w-full sm:max-w-md">
+                  <label htmlFor="settings-employee" className="label">
+                    Employee
+                  </label>
+                  <select id="settings-employee" name="userId" defaultValue={selected.id} className="input">
+                    {employees.map((employee) => (
+                      <option key={employee.id} value={employee.id}>
+                        {employee.name}
+                        {employee.is_active ? "" : " (inactive)"}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <button type="submit" className="btn-secondary w-full sm:w-auto">
+                  View employee rates
+                </button>
+              </form>
+            ) : (
+              <p className="text-sm font-semibold text-slate-800">{selected.name} · Your compensation records</p>
+            )}
           </section>
 
           <section className="card mt-5 p-4 sm:p-5" aria-label="Current compensation">
@@ -137,17 +153,28 @@ export default async function EarningsSettingsPage({ searchParams }: { searchPar
             )}
           </section>
 
-          <section className="card mt-5 p-4 sm:p-5" aria-label="Set new compensation rate">
-            <h2 className="text-base font-semibold text-slate-900">Set New Rate for {selected.name}</h2>
-            <p className="mt-0.5 text-xs text-slate-500">
-              Add a new effective-dated rate. If a previous rate was entered incorrectly, use Correct Rate in Compensation
-              History instead so the correction is audited.
-            </p>
-            <div className="mt-4">
-              <PayRateForm userId={selected.id} employeeName={selected.name} latestRate={latestRate} today={today} />
-            </div>
-          </section>
+          {canEdit ? (
+            <section className="card mt-5 p-4 sm:p-5" aria-label="Set new compensation rate">
+              <h2 className="text-base font-semibold text-slate-900">Set New Rate for {selected.name}</h2>
+              <p className="mt-0.5 text-xs text-slate-500">
+                Add a new effective-dated rate. If a previous rate was entered incorrectly, use Correct Rate in Compensation
+                History instead so the correction is audited.
+              </p>
+              <div className="mt-4">
+                <PayRateForm userId={selected.id} employeeName={selected.name} latestRate={latestRate} today={today} />
+              </div>
+            </section>
+          ) : (
+            <section className="card mt-5 p-4 text-sm text-slate-600 sm:p-5" aria-label="Rate editing restricted">
+              <h2 className="text-base font-semibold text-slate-900">Rate changes are restricted</h2>
+              <p className="mt-1">
+                Only the Master Administrator can add or correct title compensation rates. Contact the Master Administrator
+                if a rate needs to be changed.
+              </p>
+            </section>
+          )}
 
+          {canEdit ? (
           <section className="card mt-5 p-4 text-xs text-slate-600 sm:p-5" aria-label="Rate correction guidance">
             <h2 className="text-sm font-semibold text-slate-900">Corrections &amp; historical protection</h2>
             <ul className="mt-2 list-disc space-y-1.5 pl-5">
@@ -155,9 +182,10 @@ export default async function EarningsSettingsPage({ searchParams }: { searchPar
               <li>Weekly earnings always use the hourly or per-title rate effective on each work or BMV submission date.</li>
               <li>Submitted weekly reports keep their stored snapshot and rates. A rate correction flags affected submitted reports for review instead of silently changing them.</li>
               <li>Unsubmitted weekly summaries recalculate automatically after a rate correction.</li>
-              <li>Per-title earning exclusions and restores are handled by authorized administrators in the Earnings section of the Weekly Summary.</li>
+              <li>Per-title earning exclusions and restores are handled by the Master Administrator in the Earnings section of the Weekly Summary.</li>
             </ul>
           </section>
+          ) : null}
         </>
       ) : (
         <section className="card mt-5 p-5 text-sm text-slate-600">
