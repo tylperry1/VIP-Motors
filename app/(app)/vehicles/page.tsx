@@ -2,15 +2,22 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Badge } from "@/components/Badge";
 import { BulkActionBar, BulkSelectCell, BulkSelectCheckbox, BulkSelectHeader, BulkSelectionProvider } from "@/components/BulkSelection";
-import { PlusIcon, SearchIcon } from "@/components/Icons";
+import { FileIcon, PlusIcon, SearchIcon, UploadIcon } from "@/components/Icons";
 import { RecordLocationFilter } from "@/components/RecordLocationFilter";
 import { requirePageUser } from "@/lib/auth";
 import { canBulkArchive, canBulkPermanentDelete } from "@/lib/bulk-action-types";
 import {
+  BMV_SUBMISSION_STATUSES,
   TITLE_HOLDERS,
+  TITLE_PROCESSING_STATUSES,
   TITLE_STATUSES,
+  TITLE_TRANSACTION_CATEGORIES,
   VEHICLE_STATUSES,
 } from "@/lib/constants";
+import { TitleBulkOperations } from "@/components/TitleBulkOperations";
+import { listCustodyLocations } from "@/lib/title-operations";
+import { listBmvLocations } from "@/lib/bmv-locations";
+import { query } from "@/lib/db";
 import { formatDate } from "@/lib/format";
 import { listLocations } from "@/lib/locations";
 import { resolveLocationFilter } from "@/lib/location-filter";
@@ -29,12 +36,33 @@ type SearchParams = Promise<{
   vehicleLocation?: string;
   titleLocation?: string;
   page?: string;
+  processingStatus?: string;
+  processingGroup?: string;
+  physicalLocation?: string;
+  assignedEmployeeId?: string;
+  transactionType?: string;
+  aging?: string;
+  exception?: string;
+  newTitles?: string;
+  missingDocuments?: string;
+  missingEarnings?: string;
+  unverifiedLocation?: string;
+  bmvRejected?: string;
+  overdueFollowUps?: string;
+  waitingOn?: string;
 }>;
 
 export default async function VehiclesPage({ searchParams }: { searchParams: SearchParams }) {
   const user = await requirePageUser();
   const params = await searchParams;
-  const [location, allLocations] = await Promise.all([resolveLocationFilter(params.locations), listLocations()]);
+  const truthy = (value?: string) => value === "1" || value === "true" || value === "yes";
+  const [location, allLocations, custodyLocations, employees, bmvLocations] = await Promise.all([
+    resolveLocationFilter(params.locations),
+    listLocations(),
+    listCustodyLocations().catch(() => []),
+    query<{ id: string; name: string }>("SELECT id, name FROM users WHERE is_active = true ORDER BY lower(name) ASC LIMIT 300").catch(() => []),
+    listBmvLocations({ includeInactive: false }).catch(() => []),
+  ]);
   const filters = {
     search: params.search ?? "",
     status: params.status ?? "",
@@ -45,6 +73,20 @@ export default async function VehiclesPage({ searchParams }: { searchParams: Sea
     titleLocation: params.titleLocation ?? "",
     locationScope: location.scope,
     page: Number(params.page ?? "1") || 1,
+    processingStatus: params.processingStatus ?? "",
+    processingGroup: params.processingGroup ?? "",
+    physicalLocation: params.physicalLocation ?? "",
+    assignedEmployeeId: params.assignedEmployeeId ?? "",
+    transactionType: params.transactionType ?? "",
+    aging: params.aging ?? "",
+    exception: params.exception ?? "",
+    newTitles: truthy(params.newTitles),
+    missingDocuments: truthy(params.missingDocuments),
+    missingEarnings: truthy(params.missingEarnings),
+    unverifiedLocation: truthy(params.unverifiedLocation),
+    bmvRejected: truthy(params.bmvRejected),
+    overdueFollowUps: truthy(params.overdueFollowUps),
+    waitingOn: params.waitingOn ?? "",
   };
   const result = await listVehicles(filters);
   const physicalLocations = Array.from(
@@ -97,32 +139,37 @@ export default async function VehiclesPage({ searchParams }: { searchParams: Sea
             originating deal; vehicle and title locations are filtered separately.
           </p>
         </div>
-        <div className="grid w-full grid-cols-1 gap-2 min-[420px]:grid-cols-2 sm:flex sm:w-auto">
-          <Link href="/title-records" className="btn-secondary w-full sm:w-auto">
-            Title Records
+        <div className="grid w-full shrink-0 grid-cols-1 gap-2 min-[420px]:flex min-[420px]:flex-nowrap min-[420px]:justify-end sm:w-auto">
+          <Link href="/title-records" className="btn-secondary w-full min-[420px]:w-auto">
+            <FileIcon /> Title Records
           </Link>
-          <Link href="/vehicles/new" className="btn-primary w-full sm:w-auto">
-            <PlusIcon className="h-4 w-4" /> Add Vehicle
+          <Link href="/vehicles/import" className="btn-secondary w-full min-[420px]:w-auto">
+            <UploadIcon /> Bulk VIN Import
+          </Link>
+          <Link href="/vehicles/new" className="btn-primary w-full min-[420px]:w-auto">
+            <PlusIcon /> Add Vehicle
           </Link>
         </div>
       </div>
 
       <form method="get" className="card mt-4 grid grid-cols-1 gap-4 p-4 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="relative sm:col-span-2">
+        <div className="sm:col-span-2">
           <label htmlFor="search" className="label">
             Search by VIN or vehicle
           </label>
-          <SearchIcon className="pointer-events-none absolute left-3 top-[42px] h-5 w-5 text-slate-400" />
-          <input
-            id="search"
-            name="search"
-            defaultValue={filters.search}
-            className="input h-12 pl-10 text-base"
-            placeholder="Enter VIN, vehicle, customer, deal, title #…"
-            autoComplete="off"
-            autoCapitalize="characters"
-            enterKeyHint="search"
-          />
+          <div className="relative">
+            <SearchIcon className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <input
+              id="search"
+              name="search"
+              defaultValue={filters.search}
+              className="input pl-9"
+              placeholder="Enter VIN, vehicle, customer, deal, title #…"
+              autoComplete="off"
+              autoCapitalize="characters"
+              enterKeyHint="search"
+            />
+          </div>
         </div>
         <div>
           <label htmlFor="status" className="label">
@@ -195,21 +242,73 @@ export default async function VehiclesPage({ searchParams }: { searchParams: Sea
             ))}
           </select>
         </div>
+        <div>
+          <label htmlFor="processingStatus" className="label">Processing status</label>
+          <select id="processingStatus" name="processingStatus" defaultValue={filters.processingStatus} className="input">
+            <option value="">All processing statuses</option>
+            {TITLE_PROCESSING_STATUSES.items.map((item) => (
+              <option key={item.value} value={item.value}>{item.label}</option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label htmlFor="physicalLocation" className="label">Physical custody location</label>
+          <select id="physicalLocation" name="physicalLocation" defaultValue={filters.physicalLocation} className="input">
+            <option value="">Any custody location</option>
+            {custodyLocations.map((loc) => (
+              <option key={loc.id} value={loc.name}>{loc.name}</option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label htmlFor="transactionType" className="label">Title Transaction Type</label>
+          <select id="transactionType" name="transactionType" defaultValue={filters.transactionType} className="input">
+            <option value="">All transaction types</option>
+            {TITLE_TRANSACTION_CATEGORIES.items.map((item) => (
+              <option key={item.value} value={item.value}>{item.label}</option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label htmlFor="aging" className="label">Title aging</label>
+          <select id="aging" name="aging" defaultValue={filters.aging} className="input">
+            <option value="">Any age</option>
+            <option value="warning">Watch threshold+</option>
+            <option value="alert">Alert threshold+</option>
+            <option value="overdue">Overdue</option>
+          </select>
+        </div>
         {filters.location ? <input type="hidden" name="location" value={filters.location} /> : null}
-        <div className="flex items-end gap-2 sm:col-span-2 lg:col-span-4">
-          <button type="submit" className="btn-primary flex-1 sm:flex-none">
+        {filters.processingGroup ? <input type="hidden" name="processingGroup" value={filters.processingGroup} /> : null}
+        {filters.assignedEmployeeId ? <input type="hidden" name="assignedEmployeeId" value={filters.assignedEmployeeId} /> : null}
+        {filters.exception ? <input type="hidden" name="exception" value={filters.exception} /> : null}
+        {filters.newTitles ? <input type="hidden" name="newTitles" value="1" /> : null}
+        {filters.missingDocuments ? <input type="hidden" name="missingDocuments" value="1" /> : null}
+        {filters.missingEarnings ? <input type="hidden" name="missingEarnings" value="1" /> : null}
+        {filters.unverifiedLocation ? <input type="hidden" name="unverifiedLocation" value="1" /> : null}
+        {filters.bmvRejected ? <input type="hidden" name="bmvRejected" value="1" /> : null}
+        {filters.overdueFollowUps ? <input type="hidden" name="overdueFollowUps" value="1" /> : null}
+        {filters.waitingOn ? <input type="hidden" name="waitingOn" value={filters.waitingOn} /> : null}
+        <div className="flex flex-wrap items-center gap-2 sm:col-span-2 lg:col-span-4">
+          <button type="submit" className="btn-primary flex-1 min-[420px]:flex-none">
             Filter
           </button>
-          <Link href="/vehicles" className="btn-secondary flex-1 sm:flex-none">
+          <Link href="/vehicles" className="btn-secondary flex-1 min-[420px]:flex-none">
             Clear filters
           </Link>
-          <span className="ml-auto self-center text-xs text-slate-500">
+          <span className="w-full text-xs text-slate-500 min-[420px]:ml-auto min-[420px]:w-auto">
             {result.total} vehicle{result.total === 1 ? "" : "s"} match · {location.label}
           </span>
         </div>
       </form>
 
       <BulkActionBar />
+      <TitleBulkOperations
+        employees={employees}
+        custodyLocations={custodyLocations.filter((loc) => loc.active)}
+        bmvLocations={bmvLocations.filter((loc) => loc.active).map((loc) => ({ id: loc.id, name: loc.name }))}
+        exportQuery={new URLSearchParams(Object.entries(params).filter(([, value]) => typeof value === "string" && value) as Array<[string, string]>).toString()}
+      />
 
       <div className="mt-4 space-y-3 lg:hidden">
         {result.vehicles.length === 0 ? (
@@ -239,9 +338,16 @@ export default async function VehiclesPage({ searchParams }: { searchParams: Sea
                   </p>
                   </div>
                 </div>
-                <Badge tone={TITLE_STATUSES.tone(vehicle.title_status)}>
-                  {TITLE_STATUSES.label(vehicle.title_status)}
-                </Badge>
+                <div className="flex flex-col items-end gap-1">
+                  {vehicle.processing_status ? (
+                    <Badge tone={TITLE_PROCESSING_STATUSES.tone(vehicle.processing_status)}>
+                      {TITLE_PROCESSING_STATUSES.label(vehicle.processing_status)}
+                    </Badge>
+                  ) : null}
+                  <Badge tone={TITLE_STATUSES.tone(vehicle.title_status)}>
+                    {TITLE_STATUSES.label(vehicle.title_status)}
+                  </Badge>
+                </div>
               </div>
 
               <div className="mt-3 grid grid-cols-1 gap-2 min-[380px]:grid-cols-2">
@@ -271,6 +377,22 @@ export default async function VehiclesPage({ searchParams }: { searchParams: Sea
                 <div>
                   <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Deal</dt>
                   <dd className="mt-0.5 break-words text-slate-700">{vehicle.deal_number || "—"}</dd>
+                </div>
+                <div>
+                  <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Physical title</dt>
+                  <dd className="mt-0.5 break-words text-slate-700">{vehicle.physical_location || "Unknown / Needs Verification"}{vehicle.physical_location_verified === false ? " · unverified" : ""}</dd>
+                </div>
+                <div>
+                  <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Custodian</dt>
+                  <dd className="mt-0.5 break-words text-slate-700">{vehicle.physical_custodian || "—"}</dd>
+                </div>
+                <div>
+                  <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Assigned employee</dt>
+                  <dd className="mt-0.5 break-words text-slate-700">{vehicle.assigned_employee_name || "—"}</dd>
+                </div>
+                <div>
+                  <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Compensation</dt>
+                  <dd className="mt-0.5 break-words text-slate-700">{vehicle.latest_bmv_status ? `${BMV_SUBMISSION_STATUSES.label(vehicle.latest_bmv_status)}${vehicle.latest_earnings_status ? ` · ${vehicle.latest_earnings_status === "active" ? "earned" : vehicle.latest_earnings_status}` : ""}` : "Not yet earned"}</dd>
                 </div>
                 <div>
                   <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Added</dt>
@@ -358,12 +480,12 @@ export default async function VehiclesPage({ searchParams }: { searchParams: Sea
           </span>
           <div className="flex gap-2">
             {result.page > 1 ? (
-              <Link href={pageHref(result.page - 1)} className="btn-secondary px-3 py-1.5 text-xs">
+              <Link href={pageHref(result.page - 1)} className="btn-secondary btn-sm">
                 Previous
               </Link>
             ) : null}
             {result.page < result.totalPages ? (
-              <Link href={pageHref(result.page + 1)} className="btn-secondary px-3 py-1.5 text-xs">
+              <Link href={pageHref(result.page + 1)} className="btn-secondary btn-sm">
                 Next
               </Link>
             ) : null}

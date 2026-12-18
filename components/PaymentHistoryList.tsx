@@ -181,10 +181,10 @@ export function PaymentHistoryList({
                 </div>
                 {canManage && !voided ? (
                   <div className="flex flex-wrap gap-2">
-                    <button type="button" className="btn-secondary min-h-[40px] px-3 py-1.5 text-xs" onClick={() => openCorrection(payment)}>
+                    <button type="button" className="btn-secondary btn-sm" onClick={() => openCorrection(payment)}>
                       Correct Payment
                     </button>
-                    <button type="button" className="btn-danger min-h-[40px] px-3 py-1.5 text-xs" onClick={() => openVoid(payment)}>
+                    <button type="button" className="btn-danger btn-sm" onClick={() => openVoid(payment)}>
                       Void
                     </button>
                   </div>
@@ -322,7 +322,7 @@ export function PaymentHistoryList({
                     inputMode="decimal"
                     step="0.01"
                     min="0.01"
-                    className="input text-base font-semibold"
+                    className="input font-semibold"
                     value={amount}
                     onChange={(event) => setAmount(event.target.value)}
                     required

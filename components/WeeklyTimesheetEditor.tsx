@@ -550,10 +550,10 @@ function FragmentRow({
               </div>
             </div>
             <div className="mt-3 flex flex-wrap gap-2">
-              <button type="button" className="btn-primary px-3 py-1.5 text-xs" onClick={onSave} disabled={busy}>
+              <button type="button" className="btn-primary btn-sm" onClick={onSave} disabled={busy}>
                 Save Correction
               </button>
-              <button type="button" className="btn-secondary px-3 py-1.5 text-xs" onClick={onCancel} disabled={busy}>
+              <button type="button" className="btn-secondary btn-sm" onClick={onCancel} disabled={busy}>
                 Cancel
               </button>
             </div>

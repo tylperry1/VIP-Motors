@@ -131,14 +131,14 @@ export function WeeklySubmitPanel({
         </div>
         <button
           type="button"
-          className="btn-primary w-full px-6 py-3.5 text-base font-bold uppercase tracking-wider sm:w-auto"
+          className="btn-primary w-full sm:w-auto"
           onClick={() => {
             setOpen(true);
             setError(null);
             setSuccess(null);
           }}
         >
-          SUBMIT WEEKLY REPORT
+          Submit Weekly Report
         </button>
       </div>
 
@@ -298,7 +298,7 @@ export function WeeklySubmitPanel({
                   </button>
                   <button
                     type="button"
-                    className="btn-primary w-full px-5 py-3 text-sm font-bold uppercase tracking-wide"
+                    className="btn-primary w-full"
                     onClick={confirmSubmit}
                     disabled={
                       submitting ||

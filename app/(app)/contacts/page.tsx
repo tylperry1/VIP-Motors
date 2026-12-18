@@ -162,12 +162,12 @@ export default async function ContactsPage({ searchParams }: { searchParams: Sea
                         </p>
                         <div className="mt-2 flex flex-wrap gap-2">
                           {contact.customer_profile_id ? (
-                            <Link href={`/customers/${contact.customer_profile_id}`} className="btn-secondary px-2.5 py-1 text-xs">
+                            <Link href={`/customers/${contact.customer_profile_id}`} className="btn-secondary btn-sm">
                               Customer profile
                             </Link>
                           ) : null}
                           {contact.dealer_profile_id ? (
-                            <Link href={`/dealers/${contact.dealer_profile_id}`} className="btn-secondary px-2.5 py-1 text-xs">
+                            <Link href={`/dealers/${contact.dealer_profile_id}`} className="btn-secondary btn-sm">
                               Dealer profile
                             </Link>
                           ) : null}
@@ -237,12 +237,12 @@ export default async function ContactsPage({ searchParams }: { searchParams: Sea
               </dl>
               <div className="mt-3 flex flex-wrap gap-2">
                 {contact.customer_profile_id ? (
-                  <Link href={`/customers/${contact.customer_profile_id}`} className="btn-secondary min-h-[44px] flex-1 text-sm">
+                  <Link href={`/customers/${contact.customer_profile_id}`} className="btn-secondary flex-1">
                     Customer profile
                   </Link>
                 ) : null}
                 {contact.dealer_profile_id ? (
-                  <Link href={`/dealers/${contact.dealer_profile_id}`} className="btn-secondary min-h-[44px] flex-1 text-sm">
+                  <Link href={`/dealers/${contact.dealer_profile_id}`} className="btn-secondary flex-1">
                     Dealer profile
                   </Link>
                 ) : null}

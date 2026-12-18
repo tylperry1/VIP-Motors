@@ -207,7 +207,7 @@ export function VehicleForm({
         </label>
         <input
           id="vin"
-          className={`input h-12 font-mono text-base uppercase ${fieldErrors.vin ? "input-error" : ""}`}
+          className={`input font-mono uppercase ${fieldErrors.vin ? "input-error" : ""}`}
           value={vin}
           onChange={(event) => setVin(event.target.value.toUpperCase().replace(/[^A-Z0-9\s-]/g, ""))}
           placeholder="Enter the VIN"

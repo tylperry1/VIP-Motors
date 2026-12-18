@@ -409,7 +409,7 @@ export function ExpenseForm({
             Receipts (optional)
           </label>
           <div className="grid grid-cols-1 gap-2 min-[420px]:grid-cols-2">
-            <label className="btn-secondary cursor-pointer px-3 py-2 text-sm">
+            <label className="btn-secondary cursor-pointer">
               Choose photos / files
               <input
                 key={`files-${receiptInputKey}`}
@@ -428,7 +428,7 @@ export function ExpenseForm({
                 }}
               />
             </label>
-            <label className="btn-secondary cursor-pointer px-3 py-2 text-sm">
+            <label className="btn-secondary cursor-pointer">
               Take photo
               <input
                 key={`camera-${receiptInputKey}`}

@@ -1,5 +1,5 @@
 import { ApiError, apiHandler, readJson } from "@/lib/api";
-import { requireAccess } from "@/lib/access";
+import { canViewAllEarnings, requireAccess } from "@/lib/access";
 import { createTitleTransaction, getTitleRecord } from "@/lib/titles";
 import { query } from "@/lib/db";
 import { isUuid } from "@/lib/validation";
@@ -12,21 +12,55 @@ type Params = { params: Promise<{ id: string }> };
 /** Lists BMV submissions for one vehicle. */
 export async function GET(_request: Request, { params }: Params) {
   return apiHandler(async () => {
-    const { user } = await requireAccess("titles:view");
+    const { user, access } = await requireAccess("titles:view");
     const { id } = await params;
     if (!isUuid(id)) throw new ApiError(404, "Vehicle not found.");
     await requireVehicleInScope(id, user.id);
-    const rows = await query(
-      `SELECT s.id, s.submission_date::text AS submission_date, s.submitted_by, u.name AS submitted_by_name,
+    const canSeeAll = canViewAllEarnings(access, "earnings");
+    const rows = await query<{
+      id: string;
+      submitted_by: string | null;
+      earnings_user_id: string | null;
+      [key: string]: unknown;
+    }>(
+      `SELECT s.id, s.title_transaction_id, s.submission_date::text AS submission_date,
+              s.submitted_at, s.submitted_by, COALESCE(s.submitted_by_name, u.name) AS submitted_by_name,
               s.bmv_location_id, s.bmv_location_name, s.customer_name, s.deal_number,
-              s.dealership_location_name, s.rate_id, s.pay_per_title, s.status, s.reversal_reason
+              s.dealership_location_id, s.dealership_location_name,
+              s.title_transaction_type, s.transaction_description,
+              s.rate_id, s.pay_per_title, s.status, s.bmv_status, s.reversal_reason,
+              s.review_flagged_at, s.review_flag_reason, s.idempotency_key, s.submission_key,
+              e.id AS earnings_id, e.user_id AS earnings_user_id, eu.name AS earnings_user_name,
+              e.amount, e.adjustment_total, e.status AS earnings_status,
+              e.week_start::text AS week_start, e.week_end::text AS week_end,
+              e.submitted_at AS earnings_submitted_at, e.review_flagged_at AS earnings_review_flagged_at,
+              COALESCE((SELECT SUM(a.amount) FROM payment_allocations a
+                         WHERE a.user_id = e.user_id AND a.week_start = e.week_start AND a.voided_at IS NULL), 0) AS paid_this_week
          FROM title_bmv_submissions s
          LEFT JOIN users u ON u.id = s.submitted_by
+         LEFT JOIN employee_title_earnings e ON e.submission_id = s.id
+         LEFT JOIN users eu ON eu.id = e.user_id
         WHERE s.vehicle_id = $1
         ORDER BY s.submission_date DESC, s.created_at DESC`,
       [id],
     );
-    return Response.json({ submissions: rows });
+    const submissions = rows.map((row) => {
+      if (canSeeAll || !row.earnings_user_id || row.earnings_user_id === user.id) return row;
+      return {
+        ...row,
+        earnings_id: null,
+        earnings_user_id: null,
+        earnings_user_name: null,
+        amount: null,
+        adjustment_total: null,
+        earnings_status: null,
+        week_start: null,
+        week_end: null,
+        paid_this_week: null,
+        compensation_restricted: true,
+      };
+    });
+    return Response.json({ submissions });
   });
 }
 
@@ -38,13 +72,16 @@ export async function GET(_request: Request, { params }: Params) {
  */
 export async function POST(request: Request, { params }: Params) {
   return apiHandler(async () => {
-    const { user } = await requireAccess("titles:edit", "You do not have permission to record a BMV submission.");
+    const { user, access } = await requireAccess("titles:edit", "You do not have permission to record a BMV submission.");
     const { id } = await params;
     if (!isUuid(id)) throw new ApiError(404, "Vehicle not found.");
     await requireVehicleInScope(id, user.id);
     const record = await getTitleRecord(id);
     if (!record) throw new ApiError(404, "Vehicle or title record not found.");
     const body = await readJson(request);
+    const idempotencyKeyRaw = request.headers.get("Idempotency-Key") ?? body.idempotency_key ?? body.idempotencyKey ?? body.submission_key;
+    const idempotencyKey = typeof idempotencyKeyRaw === "string" ? idempotencyKeyRaw.trim() : null;
+    const allowNewTransaction = body.new_transaction === true || body.newTransaction === true;
     const editingSubmissionId = typeof body.editingSubmissionId === "string" ? body.editingSubmissionId : typeof body.editing_submission_id === "string" ? body.editing_submission_id : null;
     if (editingSubmissionId) {
       // Only the submission of this vehicle can be edited; no cross-vehicle IDOR.
@@ -53,25 +90,49 @@ export async function POST(request: Request, { params }: Params) {
     }
     const requestedLocation = body.dealership_location_id ?? body.location_id;
     if (requestedLocation) await assertLocationAllowed(requestedLocation, { id: user.id, role: user.role });
+    // Replay of an already-saved idempotent request returns the original row.
+    let replay = false;
+    if (idempotencyKey) {
+      const existing = await query<{ title_transaction_id: string }>(
+        "SELECT title_transaction_id FROM title_bmv_submissions WHERE idempotency_key = $1 AND vehicle_id = $2 LIMIT 1",
+        [idempotencyKey, id],
+      );
+      if (existing[0]) replay = true;
+    }
     // The submission activity is always typed bmv_submission.
-    const transaction = await createTitleTransaction(
+    const transaction = (await createTitleTransaction(
       id,
       { ...body, transaction_type: "bmv_submission" },
       user.id,
-      { editingSubmissionId },
-    );
+      { editingSubmissionId, idempotencyKey, allowNewTransaction },
+    )) as { id: string } & { earning_generation_failed?: boolean; earning_generation_error?: string };
     const submission = await query(
       `SELECT s.id, s.submission_date::text AS submission_date, s.submitted_by, u.name AS submitted_by_name,
-              s.bmv_location_name, s.customer_name, s.deal_number, s.pay_per_title, s.status,
-              e.id AS earnings_id, e.amount, e.status AS earnings_status, e.week_start::text AS week_start, e.week_end::text AS week_end
+              s.bmv_location_id, s.bmv_location_name, s.customer_name, s.deal_number,
+              s.dealership_location_id, s.dealership_location_name,
+              s.title_transaction_type, s.transaction_description, s.submitted_at,
+              s.pay_per_title, s.rate_id, s.status, s.bmv_status, s.review_flagged_at, s.review_flag_reason,
+              s.idempotency_key, s.submission_key,
+              e.id AS earnings_id, e.amount, e.status AS earnings_status,
+              e.week_start::text AS week_start, e.week_end::text AS week_end,
+              e.review_flagged_at AS earnings_review_flagged_at,
+              COALESCE(e.adjustment_total, 0) AS adjustment_total
          FROM title_bmv_submissions s
          LEFT JOIN employee_title_earnings e ON e.submission_id = s.id
          LEFT JOIN users u ON u.id = s.submitted_by
         WHERE s.title_transaction_id = $1
            OR s.id = (SELECT title_transaction_id FROM title_bmv_submissions WHERE id = $2::uuid LIMIT 1)
         LIMIT 1`,
-      [transaction.id, editingSubmissionId],
+      [transaction ? (transaction as { id: string }).id : "", editingSubmissionId],
     );
-    return Response.json({ transaction, submission: submission[0] ?? null }, { status: editingSubmissionId ? 200 : 201 });
+    return Response.json(
+      {
+        transaction,
+        submission: submission[0] ?? null,
+        idempotent_replay: replay,
+        warning: (transaction as { earning_generation_error?: string }).earning_generation_error ?? null,
+      },
+      { status: editingSubmissionId || replay ? 200 : 201 },
+    );
   });
 }

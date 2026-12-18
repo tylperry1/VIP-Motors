@@ -508,10 +508,10 @@ export function BmvWorkflowDetail({
           </button>
         </div>
 
-        <div className="mt-3 grid grid-cols-1 gap-2 min-[420px]:grid-cols-2 lg:grid-cols-4">
+        <div className="action-group mt-3">
           <button
             type="button"
-            className="btn-primary w-full"
+            className="btn-secondary w-full min-[420px]:w-auto"
             onClick={() => void updateStatus("ready_for_submission")}
             disabled={!canEdit || busy === "status" || !allRequiredComplete}
             title={!allRequiredComplete ? "Complete all required documents first." : undefined}
@@ -520,7 +520,7 @@ export function BmvWorkflowDetail({
           </button>
           <button
             type="button"
-            className="btn-primary w-full"
+            className="btn-primary w-full min-[420px]:w-auto"
             onClick={() => void updateStatus("submitted")}
             disabled={!canEdit || busy === "status" || !allRequiredComplete}
             title={!allRequiredComplete ? "Complete all required documents first." : undefined}
@@ -529,7 +529,7 @@ export function BmvWorkflowDetail({
           </button>
           <button
             type="button"
-            className="btn-primary w-full"
+            className="btn-primary w-full min-[420px]:w-auto"
             onClick={() => void updateStatus("completed")}
             disabled={!canEdit || busy === "status" || !allRequiredComplete}
             title={!allRequiredComplete ? "Complete all required documents first." : undefined}
@@ -538,7 +538,7 @@ export function BmvWorkflowDetail({
           </button>
           <button
             type="button"
-            className="btn-secondary w-full"
+            className="btn-secondary w-full min-[420px]:w-auto"
             onClick={() => void updateStatus("on_hold")}
             disabled={!canEdit || busy === "status"}
           >
@@ -739,20 +739,20 @@ export function BmvWorkflowDetail({
                               href={`/api/attachments/${document.id}/file`}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="btn-secondary px-3 py-2 text-xs"
+                              className="btn-secondary btn-sm"
                             >
                               <EyeIcon className="h-4 w-4" /> View
                             </a>
                             <a
                               href={`/api/attachments/${document.id}/file?download=1`}
-                              className="btn-secondary px-3 py-2 text-xs"
+                              className="btn-secondary btn-sm"
                             >
                               <DownloadIcon className="h-4 w-4" /> Download
                             </a>
                             {canEdit ? (
                               <>
                                 <label
-                                  className={`btn-secondary cursor-pointer px-3 py-2 text-xs ${
+                                  className={`btn-secondary btn-sm cursor-pointer ${
                                     docBusy === document.id ? "pointer-events-none opacity-60" : ""
                                   }`}
                                 >
@@ -772,7 +772,7 @@ export function BmvWorkflowDetail({
                                 </label>
                                 <button
                                   type="button"
-                                  className="btn-danger px-3 py-2 text-xs"
+                                  className="btn-danger btn-sm"
                                   onClick={() => void removeDocument(document)}
                                   disabled={docBusy === document.id}
                                 >
@@ -869,10 +869,10 @@ export function BmvWorkflowDetail({
                           }
                           placeholder="Explain why this document is not applicable to this transaction."
                         />
-                        <div className="mt-2 grid grid-cols-1 gap-2 min-[380px]:grid-cols-2">
+                        <div className="action-group mt-2">
                           <button
                             type="button"
-                            className="btn-primary w-full"
+                            className="btn-primary w-full min-[380px]:w-auto"
                             onClick={() => void setNotApplicable(requirement.id, true)}
                             disabled={isNaBusy}
                           >
@@ -880,7 +880,7 @@ export function BmvWorkflowDetail({
                           </button>
                           <button
                             type="button"
-                            className="btn-secondary w-full"
+                            className="btn-secondary w-full min-[380px]:w-auto"
                             onClick={() => setNaOpen((current) => ({ ...current, [requirement.id]: false }))}
                             disabled={isNaBusy}
                           >

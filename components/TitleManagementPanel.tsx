@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Badge } from "./Badge";
-import { XIcon } from "./Icons";
+import { PlusIcon, XIcon } from "./Icons";
 import { TitleActivityForm } from "./TitleActivityForm";
 import { TitleRecordForm } from "./TitleRecordForm";
 import type { LocationOption } from "./LocationSelect";
@@ -80,10 +80,10 @@ export function TitleManagementPanel({
       <div className="mt-5 flex flex-col gap-3 border-t border-slate-100 pt-4 sm:flex-row sm:flex-wrap sm:items-center">
         <button
           type="button"
-          className="btn-primary min-h-[52px] w-full text-base font-bold uppercase tracking-wide sm:w-auto sm:text-sm"
+          className="btn-primary w-full sm:w-auto"
           onClick={() => setActivityOpen(true)}
         >
-          + RECORD TITLE ACTIVITY
+          <PlusIcon /> Record Title Activity
         </button>
         <button type="button" className="btn-secondary w-full sm:w-auto" onClick={() => setEditOpen(true)}>
           Edit title details

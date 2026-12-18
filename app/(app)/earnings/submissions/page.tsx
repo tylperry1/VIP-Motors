@@ -10,6 +10,7 @@ import { accessHas, loadAccessContext } from "@/lib/access";
 import { query } from "@/lib/db";
 import { listSubmissionEarnings } from "@/lib/earnings";
 import { formatDate, formatDateTime, formatLongDate, formatMoney } from "@/lib/format";
+import { accessLocationScope } from "@/lib/location-filter";
 import { isUuid } from "@/lib/validation";
 
 export const dynamic = "force-dynamic";
@@ -46,7 +47,7 @@ export default async function EarningsSubmissionsPage({ searchParams }: { search
     : null;
 
   const [submissions, employees] = await Promise.all([
-    listSubmissionEarnings({ userId, from, to, status, limit: 300 }),
+    listSubmissionEarnings({ userId, from, to, status, locationScope: accessLocationScope(access), limit: 300 }),
     query<{ id: string; name: string; is_active: boolean }>(
       `SELECT id, name, is_active
          FROM users

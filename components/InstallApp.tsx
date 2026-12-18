@@ -57,9 +57,9 @@ export function InstallApp() {
       <button
         type="button"
         onClick={handleClick}
-        className="flex w-full items-center gap-2 border-t border-slate-100 px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
+        className="menu-item border-t border-slate-100"
       >
-        <DownloadIcon className="h-4 w-4" />
+        <DownloadIcon />
         Install app
       </button>
 

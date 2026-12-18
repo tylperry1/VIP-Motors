@@ -76,7 +76,7 @@ export default async function BmvDocumentsOverviewPage({ searchParams }: { searc
 
   return (
     <div>
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between lg:gap-6">
         <div className="min-w-0">
           <h1 className="text-2xl font-bold tracking-tight text-slate-900">BMV Document Center</h1>
           <p className="mt-1 text-sm text-slate-500">
@@ -84,12 +84,18 @@ export default async function BmvDocumentsOverviewPage({ searchParams }: { searc
             {selectedBmvOffice ? ` · BMV office: ${selectedBmvOffice.name}` : ""}
           </p>
         </div>
-        <div className="grid w-full grid-cols-1 gap-2 min-[420px]:grid-cols-2 sm:flex sm:w-auto">
-          <Link href="/bmv-documents/library" className="btn-secondary w-full sm:w-auto">
+        <div className="action-group w-full lg:w-auto lg:shrink-0 lg:justify-end">
+          <Link
+            href="/bmv-documents/library"
+            className="btn-secondary w-full min-[420px]:w-auto"
+          >
             Document Library
           </Link>
-          <Link href="/bmv-documents/workflows/new" className="btn-primary w-full sm:w-auto">
-            <PlusIcon className="h-4 w-4" /> Start New Workflow
+          <Link
+            href="/bmv-documents/workflows/new"
+            className="btn-primary w-full min-[420px]:w-auto"
+          >
+            <PlusIcon /> Start New Workflow
           </Link>
         </div>
       </div>
@@ -140,14 +146,14 @@ export default async function BmvDocumentsOverviewPage({ searchParams }: { searc
               dealership and BMV locations.
             </p>
           </div>
-          <div className="flex flex-col gap-2 min-[380px]:flex-row sm:shrink-0">
-            <Link href="/bmv-documents/states" className="btn-secondary w-full sm:w-auto">
+          <div className="action-group w-full sm:w-auto sm:shrink-0 sm:justify-end">
+            <Link href="/bmv-documents/states" className="btn-secondary w-full min-[380px]:w-auto">
               Manage States
             </Link>
             {isAdmin ? (
               <BmvAddStateButton
                 activeCodes={data.states.map((state) => state.code)}
-                className="btn-primary w-full sm:w-auto"
+                className="btn-primary w-full min-[380px]:w-auto"
               />
             ) : null}
           </div>

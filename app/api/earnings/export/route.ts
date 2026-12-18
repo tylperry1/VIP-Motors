@@ -3,6 +3,7 @@ import { ApiError, apiHandler } from "@/lib/api";
 import { canViewAllEarnings, requireAccess } from "@/lib/access";
 import { formatDate, formatMoney } from "@/lib/format";
 import { getEarningsDashboard, paymentStatusLabel } from "@/lib/earnings";
+import { accessLocationScope } from "@/lib/location-filter";
 import { buildTablePdf, reportFilename } from "@/lib/report-export";
 
 export const dynamic = "force-dynamic";
@@ -29,6 +30,10 @@ export async function GET(request: Request) {
       from: url.searchParams.get("from"),
       to: url.searchParams.get("to"),
       canViewAll: canSeeOthers,
+      locationScope: accessLocationScope(access),
+      transactionType: url.searchParams.get("transactionType") ?? url.searchParams.get("transaction_type"),
+      dealershipId: url.searchParams.get("dealershipId") ?? url.searchParams.get("dealership_id"),
+      paymentStatus: url.searchParams.get("paymentStatus") ?? url.searchParams.get("payment_status"),
     });
     const selectedEmployee = dashboard.scope.userId
       ? dashboard.scope.users.find((employee) => employee.id === dashboard.scope.userId) ?? null

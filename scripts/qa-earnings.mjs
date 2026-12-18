@@ -213,6 +213,7 @@ async function main() {
       transaction_date: submissionDate,
       submission_date: submissionDate,
       bmv_location_id: bmvOffice.id,
+      title_transaction_type: "customer_title_transaction",
       notes: `Earnings QA ${label} ${suffix}`,
       submission_reference: `EARN-${label}-${suffix}`,
     });
@@ -267,6 +268,7 @@ async function main() {
     transaction_date: w1Tue,
     submission_date: w1Tue,
     bmv_location_id: bmvOffice.id,
+    title_transaction_type: "customer_title_transaction",
     notes: "Earnings QA duplicate submission attempt",
     submission_reference: `EARN-DUP-${suffix}`,
   });

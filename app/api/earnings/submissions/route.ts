@@ -1,6 +1,16 @@
 import { ApiError, apiHandler, readJson } from "@/lib/api";
 import { requireAccess } from "@/lib/access";
-import { correctSubmissionAttribution, listSubmissionEarnings, restoreSubmissionEarnings, reverseSubmissionEarnings, reconcileHistoricalSubmissions } from "@/lib/earnings";
+import { accessLocationScope } from "@/lib/location-filter";
+import {
+  adjustSubmissionEarning,
+  correctSubmissionAttribution,
+  listSubmissionEarnings,
+  restoreSubmissionEarnings,
+  reverseSubmissionEarnings,
+  reconcileHistoricalSubmissions,
+  retryFailedEarningGeneration,
+  updateSubmissionBmvStatus,
+} from "@/lib/earnings";
 import { isUuid, text } from "@/lib/validation";
 
 export const dynamic = "force-dynamic";
@@ -8,13 +18,16 @@ export const dynamic = "force-dynamic";
 /** Lists BMV submissions with their per-title earnings records and audit history. */
 export async function GET(request: Request) {
   return apiHandler(async () => {
-    await requireAccess("earnings:view_all", "You do not have permission to review employee earnings.");
+    const { access } = await requireAccess("earnings:view_all", "You do not have permission to review employee earnings.");
     const url = new URL(request.url);
     const submissions = await listSubmissionEarnings({
       userId: url.searchParams.get("userId"),
       from: url.searchParams.get("from"),
       to: url.searchParams.get("to"),
       status: url.searchParams.get("status"),
+      transactionType: url.searchParams.get("transactionType") ?? url.searchParams.get("transaction_type"),
+      dealershipId: url.searchParams.get("dealershipId") ?? url.searchParams.get("dealership_id"),
+      locationScope: accessLocationScope(access),
       limit: Number(url.searchParams.get("limit")) || 300,
     });
     return Response.json({ submissions });
@@ -53,6 +66,24 @@ export async function POST(request: Request) {
     if (action === "reconcile") {
       const { user } = await requireAccess("earnings:manage", "Only administrators can run the earnings reconciliation.");
       const result = await reconcileHistoricalSubmissions(user, body);
+      return Response.json({ ok: true, ...result });
+    }
+    if (action === "update_bmv_status" || action === "bmv_status") {
+      const { user } = await requireAccess("earnings:manage", "Only administrators can update a BMV submission status.");
+      const submissionId = text(body.submissionId ?? body.submission_id);
+      const result = await updateSubmissionBmvStatus(user, submissionId, body);
+      return Response.json({ ok: true, ...result });
+    }
+    if (action === "adjust") {
+      const { user } = await requireAccess("earnings:manage", "Only administrators can adjust per-title earnings.");
+      const submissionId = text(body.submissionId ?? body.submission_id);
+      const result = await adjustSubmissionEarning(user, submissionId, body);
+      return Response.json({ ok: true, ...result });
+    }
+    if (action === "retry_generation") {
+      const { user } = await requireAccess("earnings:manage", "Only administrators can retry earning generation.");
+      const submissionId = text(body.submissionId ?? body.submission_id);
+      const result = await retryFailedEarningGeneration(user, submissionId);
       return Response.json({ ok: true, ...result });
     }
     throw new ApiError(400, "Choose a valid earnings action.");

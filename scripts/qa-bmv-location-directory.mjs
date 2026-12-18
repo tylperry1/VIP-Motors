@@ -412,6 +412,7 @@ async function main() {
   const receiptNumber = `RCPT-${suffix}`;
   const trackingNumber = `TRK-${suffix}`;
   const submissionRes = await request(adminCookie, "POST", `/api/vehicles/${vehicleA.id}/bmv-submission`, {
+    title_transaction_type: "customer_title_transaction",
     transaction_date: today,
     bmv_location_id: officeA.id,
     submission_date: today,
@@ -543,6 +544,7 @@ async function main() {
 
   // ---------------------------------------------------------------- BMV submission then BMV return on vehicle B
   const returnVehicleSubmission = await request(adminCookie, "POST", `/api/vehicles/${vehicleB.id}/bmv-submission`, {
+    title_transaction_type: "auction_dealer_acquisition",
     transaction_date: today,
     bmv_location_id: officeA.id,
     submission_date: today,

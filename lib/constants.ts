@@ -97,6 +97,98 @@ export const TRANSACTION_TITLE_STATUS: Record<string, string> = {
   customer_title_transfer: "with_customer",
 };
 
+/**
+ * Required title transaction category. Every qualifying BMV submission uses one
+ * of these values. All five categories qualify for per-title compensation.
+ */
+export const TITLE_TRANSACTION_CATEGORIES = optionList([
+  { value: "customer_title_transaction", label: "Customer Title Transaction", tone: "green" },
+  { value: "auction_dealer_acquisition", label: "Auction / Dealer Acquisition", tone: "blue" },
+  { value: "dealer_to_dealer_transfer", label: "Dealer-to-Dealer Transfer", tone: "purple" },
+  { value: "duplicate_title_application", label: "Duplicate Title Application", tone: "yellow" },
+  { value: "other_title_transaction", label: "Other Title Transaction", tone: "slate" },
+] as const);
+
+export const TITLE_TRANSACTION_CATEGORY_VALUES = TITLE_TRANSACTION_CATEGORIES.values;
+
+/** Internal title processing lifecycle. Public title_status remains supported. */
+export const TITLE_PROCESSING_STATUSES = optionList([
+  { value: "awaiting_original_title", label: "Awaiting Original Title", tone: "yellow" },
+  { value: "title_received", label: "Title Received", tone: "green" },
+  { value: "awaiting_documents", label: "Awaiting Documents", tone: "yellow" },
+  { value: "ready_for_processing", label: "Ready for Processing", tone: "blue" },
+  { value: "in_progress", label: "In Progress", tone: "blue" },
+  { value: "ready_for_bmv", label: "Ready for BMV", tone: "purple" },
+  { value: "submitted_to_bmv", label: "Submitted to BMV", tone: "blue" },
+  { value: "bmv_pending", label: "BMV Pending", tone: "yellow" },
+  { value: "bmv_rejected", label: "BMV Rejected", tone: "red" },
+  { value: "bmv_approved", label: "BMV Approved / Processed", tone: "green" },
+  { value: "awaiting_return", label: "Awaiting Return", tone: "yellow" },
+  { value: "returned_to_dealership", label: "Returned to Dealership", tone: "blue" },
+  { value: "ready_for_filing", label: "Ready for Filing", tone: "purple" },
+  { value: "filed_stored", label: "Filed / Stored", tone: "green" },
+  { value: "completed", label: "Completed", tone: "green" },
+  { value: "exception_needs_attention", label: "Exception / Needs Attention", tone: "red" },
+] as const);
+
+export const TITLE_PROCESSING_STATUS_VALUES = TITLE_PROCESSING_STATUSES.values;
+
+export const TITLE_CUSTODY_LOCATIONS = [
+  "Auction",
+  "In Transit",
+  "Dealership Office",
+  "Title Processing Desk",
+  "Employee Possession",
+  "Indiana BMV",
+  "Ohio BMV",
+  "Kentucky County Clerk",
+  "Customer",
+  "Dealer",
+  "Filing Cabinet / Storage",
+  "Unknown / Needs Verification",
+] as const;
+
+export const TITLE_EXCEPTION_TYPES = optionList([
+  { value: "missing_original_title", label: "Missing Original Title", tone: "red" },
+  { value: "incorrect_vin", label: "Incorrect VIN", tone: "red" },
+  { value: "incorrect_ownership", label: "Incorrect Ownership Assignment", tone: "red" },
+  { value: "bmv_rejection", label: "BMV Rejection", tone: "yellow" },
+  { value: "missing_signature", label: "Missing Signature", tone: "yellow" },
+  { value: "missing_documentation", label: "Missing Documentation", tone: "yellow" },
+  { value: "incorrect_dealership_name", label: "Incorrect Dealership Name", tone: "yellow" },
+  { value: "duplicate_title_issue", label: "Duplicate Title Issue", tone: "purple" },
+  { value: "lost_title", label: "Lost Title", tone: "red" },
+  { value: "shipping_delivery_problem", label: "Shipping or Delivery Problem", tone: "yellow" },
+  { value: "missing_customer_documentation", label: "Missing Customer Documentation", tone: "yellow" },
+  { value: "other", label: "Other", tone: "slate" },
+] as const);
+
+export const TITLE_EXCEPTION_PRIORITIES = optionList([
+  { value: "low", label: "Low", tone: "slate" },
+  { value: "medium", label: "Medium", tone: "yellow" },
+  { value: "high", label: "High", tone: "red" },
+  { value: "urgent", label: "Urgent", tone: "red" },
+] as const);
+
+export const TITLE_WAITING_ON = optionList([
+  { value: "auction", label: "Auction" },
+  { value: "customer", label: "Customer" },
+  { value: "dealership", label: "Dealership" },
+  { value: "bmv", label: "BMV" },
+  { value: "lienholder", label: "Lienholder" },
+  { value: "shipping", label: "Shipping / Courier" },
+  { value: "employee", label: "Employee" },
+  { value: "missing_document", label: "Missing Document" },
+  { value: "other", label: "Other" },
+] as const);
+
+export const BMV_SUBMISSION_STATUSES = optionList([
+  { value: "submitted", label: "Submitted", tone: "blue" },
+  { value: "pending", label: "Pending at BMV", tone: "yellow" },
+  { value: "approved", label: "Approved by BMV", tone: "green" },
+  { value: "rejected", label: "Rejected by BMV", tone: "red" },
+] as const);
+
 export const PARTY_TYPES = optionList([
   { value: "dealer", label: "Dealer" },
   { value: "customer", label: "Customer" },

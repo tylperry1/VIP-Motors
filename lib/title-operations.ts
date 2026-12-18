@@ -1,0 +1,1258 @@
+import type { PoolClient } from "pg";
+import { ApiError } from "./api";
+import {
+  BMV_SUBMISSION_STATUSES,
+  TITLE_EXCEPTION_PRIORITIES,
+  TITLE_EXCEPTION_TYPES,
+  TITLE_PROCESSING_STATUSES,
+  TITLE_PROCESSING_STATUS_VALUES,
+  TITLE_TRANSACTION_CATEGORIES,
+  TITLE_TRANSACTION_CATEGORY_VALUES,
+} from "./constants";
+import { query, withTransaction } from "./db";
+import { locationScopeClause, type LocationScope } from "./location-filter";
+import { isAdminRole, type UserRole } from "./roles";
+import { isUuid, optionalText, text, validDateString } from "./validation";
+import { createTitleTransaction } from "./titles";
+
+export type TitleOpsActor = {
+  id: string;
+  name: string;
+  email?: string | null;
+  role: UserRole | string;
+};
+
+export type TitleOpsVehicle = {
+  id: string;
+  vin: string;
+  year: number;
+  make: string;
+  model: string;
+  vehicle_label: string;
+  status: string;
+  deal_number: string | null;
+  dealership_location_id: string | null;
+  dealership_location: string | null;
+  customer_name: string | null;
+  title_record_id: string;
+  title_status: string;
+  title_state: string | null;
+  title_number: string | null;
+  title_holder: string | null;
+  title_location: string | null;
+  processing_status: string;
+  title_transaction_type: string | null;
+  assigned_employee_id: string | null;
+  assigned_employee_name: string | null;
+  status_entered_at: string;
+  next_required_action: string | null;
+  action_due_date: string | null;
+  waiting_on: string | null;
+  waiting_reason: string | null;
+  follow_up_date: string | null;
+  last_follow_up_at: string | null;
+  follow_up_notes: string | null;
+  physical_location: string | null;
+  physical_custodian: string | null;
+  physical_custodian_user_id: string | null;
+  physical_location_verified: boolean;
+  physical_location_updated_at: string | null;
+  previous_physical_location: string | null;
+  previous_physical_custodian: string | null;
+  created_at: string;
+};
+
+export type TitleMovement = {
+  id: string;
+  vehicle_id: string;
+  vin: string | null;
+  title_record_id: string | null;
+  title_transaction_id: string | null;
+  previous_location: string | null;
+  new_location: string;
+  previous_custodian: string | null;
+  new_custodian: string | null;
+  released_by_user_id: string | null;
+  released_by_name: string | null;
+  received_by_user_id: string | null;
+  received_by_name: string | null;
+  moved_at: string;
+  reason: string;
+  notes: string | null;
+  attachment_id: string | null;
+  attachment_filename?: string | null;
+  handoff_required: boolean;
+  acknowledged_at: string | null;
+  acknowledged_by_name: string | null;
+  acknowledgment_note: string | null;
+  created_by_name: string | null;
+};
+
+export type TitleException = {
+  id: string;
+  vehicle_id: string;
+  exception_type: string;
+  description: string;
+  priority: string;
+  status: string;
+  assigned_employee_id: string | null;
+  assigned_employee_name: string | null;
+  opened_at: string;
+  opened_by_name: string | null;
+  resolution_notes: string | null;
+  resolved_at: string | null;
+  resolved_by_name: string | null;
+  events: Array<{ id: string; event_type: string; note: string | null; actor_name: string | null; created_at: string }>;
+};
+
+export type TitleChecklistItem = {
+  key: string;
+  requirement_id: string | null;
+  source: "title_requirement" | "bmv_workflow";
+  name: string;
+  description: string | null;
+  required: boolean;
+  state_code: string | null;
+  transaction_type: string | null;
+  satisfied: boolean;
+  overridden: boolean;
+  override_reason: string | null;
+  matched_attachments: Array<{ id: string; original_filename: string; category: string }>;
+  not_applicable?: boolean;
+};
+
+export type TitleOperationHistoryItem = {
+  id: string;
+  kind: "transaction" | "movement" | "exception" | "stage" | "bmv";
+  title: string;
+  detail: string;
+  occurred_at: string;
+  actor: string | null;
+};
+
+export type TitleOperationsBundle = {
+  vehicle: TitleOpsVehicle;
+  aging: { days_in_stage: number; level: "ok" | "warning" | "alert" | "overdue"; label: string; thresholds: AgingSettings };
+  employees: Array<{ id: string; name: string }>;
+  custody_locations: Array<{ id: string; name: string; active: boolean }>;
+  movements: TitleMovement[];
+  exceptions: TitleException[];
+  history: TitleOperationHistoryItem[];
+  checklist: {
+    state_code: string | null;
+    transaction_type: string | null;
+    items: TitleChecklistItem[];
+    required_count: number;
+    missing_count: number;
+    complete: boolean;
+    missing: string[];
+  };
+  submissions: Array<Record<string, unknown>>;
+  attachments: Array<{ id: string; original_filename: string; category: string; mime_type: string; file_size: number; created_at: string }>;
+  aging_settings: AgingSettings;
+  next_actions: string[];
+};
+
+export type AgingSettings = { warning_days: number; alert_days: number; overdue_days: number };
+
+export const PROCESSING_STAGE_LEGACY_STATUS: Record<string, string> = {
+  awaiting_original_title: "waiting_to_receive",
+  title_received: "in_house",
+  awaiting_documents: "in_house",
+  ready_for_processing: "in_house",
+  in_progress: "in_house",
+  ready_for_bmv: "in_house",
+  submitted_to_bmv: "at_bmv",
+  bmv_pending: "at_bmv",
+  bmv_rejected: "issue",
+  bmv_approved: "at_bmv",
+  awaiting_return: "sent_out",
+  returned_to_dealership: "in_house",
+  ready_for_filing: "in_house",
+  filed_stored: "in_house",
+  completed: "completed",
+  exception_needs_attention: "issue",
+};
+
+function daysBetween(fromIso: string | Date, to = new Date()): number {
+  const from = new Date(fromIso).getTime();
+  if (!Number.isFinite(from)) return 0;
+  return Math.max(0, Math.floor((to.getTime() - from) / 86_400_000));
+}
+
+function iso(value: unknown): string | null {
+  if (!value) return null;
+  if (value instanceof Date) return value.toISOString();
+  return String(value);
+}
+
+export async function getAgingSettings(): Promise<AgingSettings> {
+  const rows = await query<AgingSettings>(
+    "SELECT warning_days, alert_days, overdue_days FROM title_aging_settings WHERE id = 1 LIMIT 1",
+  );
+  return rows[0] ?? { warning_days: 3, alert_days: 7, overdue_days: 14 };
+}
+
+export async function updateAgingSettings(
+  actor: TitleOpsActor,
+  input: Record<string, unknown>,
+): Promise<AgingSettings> {
+  if (!isAdminRole(actor.role)) throw new ApiError(403, "Only administrators can change title aging settings.");
+  const warning = Math.max(1, Math.min(365, Number(input.warning_days ?? 3) || 3));
+  const alert = Math.max(warning, Math.min(365, Number(input.alert_days ?? 7) || 7));
+  const overdue = Math.max(alert, Math.min(730, Number(input.overdue_days ?? 14) || 14));
+  const rows = await query<AgingSettings>(
+    `INSERT INTO title_aging_settings (id, warning_days, alert_days, overdue_days, updated_by, updated_at)
+     VALUES (1, $1, $2, $3, $4, now())
+     ON CONFLICT (id) DO UPDATE SET warning_days = EXCLUDED.warning_days, alert_days = EXCLUDED.alert_days,
+       overdue_days = EXCLUDED.overdue_days, updated_by = EXCLUDED.updated_by, updated_at = now()
+     RETURNING warning_days, alert_days, overdue_days`,
+    [warning, alert, overdue, actor.id],
+  );
+  return rows[0];
+}
+
+export function agingFor(statusEnteredAt: string | Date, settings: AgingSettings) {
+  const days = daysBetween(statusEnteredAt);
+  let level: "ok" | "warning" | "alert" | "overdue" = "ok";
+  if (days >= settings.overdue_days) level = "overdue";
+  else if (days >= settings.alert_days) level = "alert";
+  else if (days >= settings.warning_days) level = "warning";
+  return {
+    days_in_stage: days,
+    level,
+    label: level === "overdue" ? "Overdue" : level === "alert" ? "Alert" : level === "warning" ? "Watch" : "On track",
+    thresholds: settings,
+  };
+}
+
+export function legacyTitleStatusForStage(stage: string): string {
+  return PROCESSING_STAGE_LEGACY_STATUS[stage] ?? "in_house";
+}
+
+export async function listCustodyLocations(): Promise<Array<{ id: string; name: string; active: boolean }>> {
+  return query<{ id: string; name: string; active: boolean }>(
+    "SELECT id, name, active FROM title_custody_locations ORDER BY active DESC, sort_order ASC, lower(name) ASC",
+  );
+}
+
+export async function createCustodyLocation(
+  actor: TitleOpsActor,
+  input: Record<string, unknown>,
+): Promise<{ id: string; name: string; active: boolean }> {
+  if (!isAdminRole(actor.role)) throw new ApiError(403, "Only administrators can add custody locations.");
+  const name = text(input.name).slice(0, 120);
+  if (!name) throw new ApiError(400, "Enter a location name.", { name: "Location name is required." });
+  const existing = await query<{ id: string }>(
+    "SELECT id FROM title_custody_locations WHERE lower(name) = lower($1) LIMIT 1",
+    [name],
+  );
+  if (existing[0]) throw new ApiError(409, "That custody location already exists.");
+  const rows = await query<{ id: string; name: string; active: boolean }>(
+    "INSERT INTO title_custody_locations (name, active, sort_order, created_by) VALUES ($1, true, 100, $2) RETURNING id, name, active",
+    [name, actor.id],
+  );
+  return rows[0];
+}
+
+async function resolveCustodyLocation(name: string, client?: PoolClient): Promise<string> {
+  const sql = "SELECT name FROM title_custody_locations WHERE lower(name) = lower($1::text) AND active = true LIMIT 1";
+  const found = client
+    ? (await client.query<{ name: string }>(sql, [name])).rows[0]
+    : (await query<{ name: string }>(sql, [name]))[0];
+  if (!found) throw new ApiError(400, "Choose an active physical custody location.", { new_location: "Select a valid custody location." });
+  return found.name;
+}
+
+export async function getTitleOperationsBundle(
+  vehicleId: string,
+  scope: LocationScope = { mode: "all" },
+  options: { maskCompensation?: boolean; viewerId?: string } = {},
+): Promise<TitleOperationsBundle> {
+  if (!isUuid(vehicleId)) throw new ApiError(404, "Vehicle not found.");
+  const scoped = locationScopeClause("v.dealership_location_id", scope, 2);
+  const vehicleRows = await query<TitleOpsVehicle>(
+    `SELECT v.id, v.vin, v.year, v.make, v.model, concat_ws(' ', v.year, v.make, v.model) AS vehicle_label,
+            v.status, COALESCE(tr.deal_number, v.deal_number) AS deal_number,
+            v.dealership_location_id, COALESCE(l.name, v.dealership_location) AS dealership_location,
+            NULLIF(trim(concat_ws(' ', c.first_name, c.last_name)), '') AS customer_name,
+            tr.id AS title_record_id, tr.title_status, tr.title_state, tr.title_number, tr.title_holder, tr.title_location,
+            tr.processing_status, tr.title_transaction_type, tr.assigned_employee_id, u.name AS assigned_employee_name,
+            tr.status_entered_at, tr.next_required_action, tr.action_due_date::text AS action_due_date,
+            tr.waiting_on, tr.waiting_reason, tr.follow_up_date::text AS follow_up_date,
+            tr.last_follow_up_at, tr.follow_up_notes, tr.physical_location, tr.physical_custodian,
+            tr.physical_custodian_user_id, tr.physical_location_verified,
+            tr.physical_location_updated_at, tr.previous_physical_location, tr.previous_physical_custodian,
+            v.created_at
+       FROM vehicles v
+       JOIN title_records tr ON tr.vehicle_id = v.id AND tr.deleted_at IS NULL
+       LEFT JOIN locations l ON l.id = v.dealership_location_id
+       LEFT JOIN customers c ON c.id = v.customer_id
+       LEFT JOIN users u ON u.id = tr.assigned_employee_id
+      WHERE v.id = $1 AND v.deleted_at IS NULL AND ${scoped.sql}
+      LIMIT 1`,
+    [vehicleId, ...scoped.params],
+  );
+  const vehicle = vehicleRows[0];
+  if (!vehicle) throw new ApiError(404, "Vehicle not found or outside your locations.");
+
+  const [aging_settings, custody_locations, employees, movementRows, exceptionRows, attachments, submissions, requirements, workflows] =
+    await Promise.all([
+      getAgingSettings(),
+      listCustodyLocations(),
+      query<{ id: string; name: string }>(
+        "SELECT id, name FROM users WHERE is_active = true ORDER BY lower(name) ASC LIMIT 500",
+      ),
+      query<TitleMovement>(
+        `SELECT m.id, m.vehicle_id, m.vin, m.title_record_id, m.title_transaction_id, m.previous_location,
+                m.new_location, m.previous_custodian, m.new_custodian, m.released_by_user_id, m.released_by_name,
+                m.received_by_user_id, m.received_by_name, m.moved_at, m.reason, m.notes, m.attachment_id,
+                a.original_filename AS attachment_filename, m.handoff_required, m.acknowledged_at,
+                m.acknowledged_by_name, m.acknowledgment_note, m.created_by_name
+           FROM title_movements m
+           LEFT JOIN attachments a ON a.id = m.attachment_id
+          WHERE m.vehicle_id = $1 ORDER BY m.moved_at DESC, m.created_at DESC`,
+        [vehicleId],
+      ),
+      query<Omit<TitleException, "events">>(
+        `SELECT x.id, x.vehicle_id, x.exception_type, x.description, x.priority, x.status,
+                x.assigned_employee_id, COALESCE(x.assigned_employee_name, u.name) AS assigned_employee_name,
+                x.opened_at, x.opened_by_name, x.resolution_notes, x.resolved_at, x.resolved_by_name
+           FROM title_exceptions x LEFT JOIN users u ON u.id = x.assigned_employee_id
+          WHERE x.vehicle_id = $1 ORDER BY (x.status = 'open') DESC, x.opened_at DESC`,
+        [vehicleId],
+      ),
+      query<{ id: string; original_filename: string; category: string; mime_type: string; file_size: number; created_at: string }>(
+        `SELECT a.id, a.original_filename, a.category, a.mime_type, a.file_size, a.created_at
+           FROM attachments a
+          WHERE a.deleted_at IS NULL
+            AND ((a.entity_type = 'vehicle' AND a.entity_id = $1)
+              OR (a.entity_type = 'title_record' AND a.entity_id = $2)
+              OR (a.entity_type = 'title_transaction' AND a.entity_id IN (
+                    SELECT id FROM title_transactions WHERE vehicle_id = $1 AND deleted_at IS NULL)))
+          ORDER BY a.created_at DESC`,
+        [vehicleId, vehicle.title_record_id],
+      ),
+      query<Record<string, unknown>>(
+        `SELECT s.id, s.title_transaction_id, s.submission_date::text AS submission_date, s.submitted_at,
+                s.submitted_by, COALESCE(s.submitted_by_name, u.name) AS submitted_by_name,
+                s.bmv_location_id, s.bmv_location_name, s.title_transaction_type, s.transaction_description,
+                s.bmv_status, s.review_flagged_at, s.review_flag_reason, s.pay_per_title, s.rate_id,
+                s.confirmation_number, s.receipt_number, s.fees_amount, s.proof_notes, s.proof_updated_at,
+                e.id AS earnings_id, e.amount, e.adjustment_total, e.status AS earnings_status,
+                e.week_start::text AS week_start, e.week_end::text AS week_end, e.user_id AS earnings_user_id,
+                eu.name AS earnings_user_name
+           FROM title_bmv_submissions s
+           LEFT JOIN users u ON u.id = s.submitted_by
+           LEFT JOIN employee_title_earnings e ON e.submission_id = s.id
+           LEFT JOIN users eu ON eu.id = e.user_id
+          WHERE s.vehicle_id = $1 ORDER BY s.submission_date DESC, s.created_at DESC`,
+        [vehicleId],
+      ),
+      query<Record<string, unknown>>(
+        `SELECT r.id, r.state_code, r.transaction_type, r.vehicle_type, r.name, r.description, r.required, r.display_order
+           FROM title_document_requirements r
+          WHERE r.active = true
+            AND (r.state_code = COALESCE($1::text, '') OR r.state_code = 'ALL' OR r.state_code = '*')
+            AND (r.transaction_type IS NULL OR r.transaction_type = $2::text)
+            AND (r.vehicle_type IS NULL OR r.vehicle_type = '')
+          ORDER BY r.display_order ASC, r.name ASC`,
+        [vehicle.title_state, vehicle.title_transaction_type],
+      ),
+      query<Record<string, unknown>>(
+        `SELECT w.id AS workflow_id, w.state_code, w.transaction_type, w.status AS workflow_status,
+                w.bmv_location_name_snapshot, w.submission_date::text AS submission_date, w.receipt_number,
+                req.id AS requirement_id, req.name, req.description, req.required, req.not_applicable,
+                req.not_applicable_reason, req.display_order
+           FROM bmv_workflows w
+           JOIN bmv_workflow_requirements req ON req.workflow_id = w.id
+          WHERE w.archived_at IS NULL AND w.vehicle_id = $1
+          ORDER BY w.created_at DESC, req.display_order ASC`,
+        [vehicleId],
+      ),
+    ]);
+
+  const exceptionEvents = exceptionRows.length
+    ? await query<{ id: string; exception_id: string; event_type: string; note: string | null; actor_name: string | null; created_at: string }>(
+        `SELECT id, exception_id, event_type, note, actor_name, created_at
+           FROM title_exception_events WHERE exception_id = ANY($1::uuid[]) ORDER BY created_at ASC`,
+        [exceptionRows.map((row) => row.id)],
+      )
+    : [];
+  const exceptions: TitleException[] = exceptionRows.map((row) => ({
+    ...row,
+    opened_at: iso(row.opened_at) as string,
+    resolved_at: iso(row.resolved_at),
+    events: exceptionEvents
+      .filter((event) => event.exception_id === row.id)
+      .map((event) => ({ ...event, created_at: iso(event.created_at) as string })),
+  }));
+
+  const overrideRows = await query<{ requirement_id: string; reason: string }>(
+    "SELECT requirement_id, reason FROM title_document_overrides WHERE vehicle_id = $1",
+    [vehicleId],
+  );
+  const overrides = new Map(overrideRows.map((row) => [row.requirement_id, row.reason]));
+  const attachmentsList = attachments.map((row) => ({
+    id: row.id,
+    original_filename: row.original_filename,
+    category: row.category,
+    mime_type: row.mime_type,
+    file_size: Number(row.file_size),
+    created_at: iso(row.created_at) as string,
+  }));
+
+  const matchAttachments = (name: string) => {
+    const needle = name.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    if (!needle) return [];
+    const tokens = needle.split(" ").filter((token) => token.length >= 3 && !["the", "and", "for", "with", "document", "form", "copy"].includes(token));
+    return attachmentsList.filter((file) => {
+      const haystack = `${file.original_filename} ${file.category}`.toLowerCase().replace(/[^a-z0-9]+/g, " ");
+      return haystack.includes(needle) || (tokens.length > 0 && tokens.every((token) => haystack.includes(token)));
+    });
+  };
+
+  const checklistItems: TitleChecklistItem[] = [];
+  for (const row of requirements) {
+    const name = String(row.name);
+    const matched = matchAttachments(name);
+    const override = overrides.get(String(row.id)) ?? null;
+    checklistItems.push({
+      key: `req:${row.id}`,
+      requirement_id: String(row.id),
+      source: "title_requirement",
+      name,
+      description: (row.description as string | null) ?? null,
+      required: Boolean(row.required),
+      state_code: (row.state_code as string | null) ?? null,
+      transaction_type: (row.transaction_type as string | null) ?? null,
+      satisfied: matched.length > 0 || Boolean(override),
+      overridden: Boolean(override),
+      override_reason: override,
+      matched_attachments: matched.map((file) => ({ id: file.id, original_filename: file.original_filename, category: file.category })),
+    });
+  }
+  const seenWorkflowReq = new Set<string>();
+  for (const row of workflows) {
+    const key = `wf:${row.requirement_id}`;
+    if (seenWorkflowReq.has(key)) continue;
+    seenWorkflowReq.add(key);
+    const name = String(row.name);
+    const matched = matchAttachments(name);
+    const overridden = Boolean(row.not_applicable);
+    checklistItems.push({
+      key,
+      requirement_id: null,
+      source: "bmv_workflow",
+      name,
+      description: (row.description as string | null) ?? null,
+      required: Boolean(row.required),
+      state_code: (row.state_code as string | null) ?? null,
+      transaction_type: (row.transaction_type as string | null) ?? null,
+      satisfied: matched.length > 0 || overridden,
+      overridden,
+      override_reason: (row.not_applicable_reason as string | null) ?? null,
+      matched_attachments: matched.map((file) => ({ id: file.id, original_filename: file.original_filename, category: file.category })),
+      not_applicable: overridden,
+    });
+  }
+  const requiredItems = checklistItems.filter((item) => item.required);
+  const missing = requiredItems.filter((item) => !item.satisfied).map((item) => item.name);
+
+  const transactions = await query<Record<string, unknown>>(
+    `SELECT t.id, t.transaction_type, t.transaction_date::text AS transaction_date, t.created_at, t.notes,
+            t.previous_location, t.new_location, t.given_by, t.received_by, t.previous_holder, t.new_holder,
+            t.receipt_number, t.submission_reference, t.title_transaction_type, u.name AS created_by_name
+       FROM title_transactions t LEFT JOIN users u ON u.id = t.created_by
+      WHERE t.vehicle_id = $1 AND t.deleted_at IS NULL AND t.excluded_at IS NULL
+      ORDER BY t.transaction_date DESC, t.created_at DESC LIMIT 200`,
+    [vehicleId],
+  );
+  const stageHistory = await query<{ id: string; from_status: string | null; to_status: string; changed_by_name: string | null; changed_at: string; note: string | null }>(
+    "SELECT id, from_status, to_status, changed_by_name, changed_at, note FROM title_processing_history WHERE vehicle_id = $1 ORDER BY changed_at DESC LIMIT 100",
+    [vehicleId],
+  );
+
+  const history: TitleOperationHistoryItem[] = [
+    ...transactions.map((row) => ({
+      id: String(row.id),
+      kind: "transaction" as const,
+      title: String(row.transaction_type),
+      detail: [
+        row.title_transaction_type ? TITLE_TRANSACTION_CATEGORIES.label(String(row.title_transaction_type)) : null,
+        row.previous_location && row.new_location ? `${row.previous_location} → ${row.new_location}` : null,
+        row.notes ? String(row.notes) : null,
+      ].filter(Boolean).join(" · "),
+      occurred_at: iso(row.created_at) as string,
+      actor: (row.created_by_name as string | null) ?? null,
+    })),
+    ...movementRows.map((movement) => ({
+      id: movement.id,
+      kind: "movement" as const,
+      title: "Title movement",
+      detail: `${movement.previous_location || "Unknown"} → ${movement.new_location} · ${movement.reason}`,
+      occurred_at: iso(movement.moved_at) as string,
+      actor: movement.released_by_name || movement.created_by_name || null,
+    })),
+    ...exceptions.flatMap((exception) =>
+      exception.events.map((event) => ({
+        id: event.id,
+        kind: "exception" as const,
+        title: `${TITLE_EXCEPTION_TYPES.label(exception.exception_type)} · ${event.event_type}`,
+        detail: event.note || exception.description,
+        occurred_at: event.created_at,
+        actor: event.actor_name,
+      })),
+    ),
+    ...stageHistory.map((row) => ({
+      id: row.id,
+      kind: "stage" as const,
+      title: "Processing stage",
+      detail: `${TITLE_PROCESSING_STATUSES.label(row.from_status)} → ${TITLE_PROCESSING_STATUSES.label(row.to_status)}${row.note ? ` · ${row.note}` : ""}`,
+      occurred_at: iso(row.changed_at) as string,
+      actor: row.changed_by_name,
+    })),
+    ...submissions.map((row) => ({
+      id: String(row.id),
+      kind: "bmv" as const,
+      title: "BMV submission",
+      detail: `${row.bmv_location_name || "BMV"} · ${BMV_SUBMISSION_STATUSES.label(String(row.bmv_status || "submitted"))}${row.confirmation_number ? ` · Conf ${row.confirmation_number}` : ""}`,
+      occurred_at: iso(row.submitted_at || row.submission_date) as string,
+      actor: (row.submitted_by_name as string | null) ?? null,
+    })),
+  ].sort((a, b) => Date.parse(b.occurred_at) - Date.parse(a.occurred_at));
+
+  return {
+    vehicle,
+    aging: agingFor(vehicle.status_entered_at, aging_settings),
+    employees,
+    custody_locations,
+    movements: movementRows.map((row) => ({ ...row, moved_at: iso(row.moved_at) as string, acknowledged_at: iso(row.acknowledged_at) })),
+    exceptions,
+    history,
+    checklist: {
+      state_code: vehicle.title_state,
+      transaction_type: vehicle.title_transaction_type,
+      items: checklistItems,
+      required_count: requiredItems.length,
+      missing_count: missing.length,
+      complete: missing.length === 0,
+      missing,
+    },
+    submissions: submissions.map((row) => ({
+      ...row,
+      submitted_at: iso(row.submitted_at),
+      proof_updated_at: iso(row.proof_updated_at),
+      review_flagged_at: iso(row.review_flagged_at),
+      ...(options.maskCompensation && (!options.viewerId || row.earnings_user_id !== options.viewerId)
+        ? {
+            earnings_id: null,
+            amount: null,
+            adjustment_total: null,
+            earnings_status: null,
+            week_start: null,
+            week_end: null,
+            earnings_user_id: null,
+            earnings_user_name: null,
+            pay_per_title: null,
+            rate_id: null,
+          }
+        : {}),
+    })),
+    attachments: attachmentsList,
+    aging_settings,
+    next_actions: buildingNextActions(vehicle, checklistItems, exceptions, submissions),
+  };
+}
+
+function buildingNextActions(
+  vehicle: TitleOpsVehicle,
+  checklist: TitleChecklistItem[],
+  exceptions: TitleException[],
+  submissions: Array<Record<string, unknown>>,
+): string[] {
+  const actions: string[] = [];
+  if (exceptions.some((exception) => exception.status === "open")) actions.push("Resolve open exceptions");
+  if (!vehicle.title_transaction_type) actions.push("Set Title Transaction Type");
+  if (!vehicle.assigned_employee_id) actions.push("Assign responsible employee");
+  if (!vehicle.physical_location || !vehicle.physical_location_verified) actions.push("Verify physical title location");
+  const missing = checklist.filter((item) => item.required && !item.satisfied);
+  if (missing.length > 0) actions.push(`Collect missing documents (${missing.length})`);
+  if (["ready_for_bmv"].includes(vehicle.processing_status) && missing.length > 0) actions.push("Verify required documents before BMV submission");
+  if (vehicle.processing_status === "ready_for_bmv" && missing.length === 0) actions.push("Submit title to BMV");
+  if (["submitted_to_bmv", "bmv_pending"].includes(vehicle.processing_status)) actions.push("Track BMV status and upload submission proof");
+  if (vehicle.processing_status === "bmv_rejected") actions.push("Review BMV rejection and correct the submission");
+  if (["bmv_approved", "awaiting_return"].includes(vehicle.processing_status)) actions.push("Record title return from BMV");
+  if (["returned_to_dealership", "ready_for_filing"].includes(vehicle.processing_status)) actions.push("File or store the returned title");
+  if (vehicle.processing_status === "completed" && submissions.length === 0) actions.push("Confirm whether a qualifying BMV submission exists");
+  return Array.from(new Set(actions));
+}
+
+async function assertVehicleOps(vehicleId: string, scope: LocationScope = { mode: "all" }) {
+  if (!isUuid(vehicleId)) throw new ApiError(404, "Vehicle not found.");
+  const scoped = locationScopeClause("v.dealership_location_id", scope, 2);
+  const rows = await query<{
+    id: string;
+    vin: string;
+    title_record_id: string;
+    title_status: string;
+    processing_status: string;
+    assigned_employee_id: string | null;
+    physical_location: string | null;
+    physical_custodian: string | null;
+    physical_custodian_user_id: string | null;
+    dealership_location_id: string | null;
+  }>(
+    `SELECT v.id, v.vin, tr.id AS title_record_id, tr.title_status, tr.processing_status,
+            tr.assigned_employee_id, tr.physical_location, tr.physical_custodian,
+            tr.physical_custodian_user_id, v.dealership_location_id
+       FROM vehicles v
+       JOIN title_records tr ON tr.vehicle_id = v.id AND tr.deleted_at IS NULL
+      WHERE v.id = $1 AND v.deleted_at IS NULL AND ${scoped.sql} LIMIT 1`,
+    [vehicleId, ...scoped.params],
+  );
+  if (!rows[0]) throw new ApiError(404, "Vehicle not found or outside your locations.");
+  return rows[0];
+}
+
+async function userById(id: unknown): Promise<{ id: string; name: string } | null> {
+  if (typeof id !== "string" || !isUuid(id)) return null;
+  const rows = await query<{ id: string; name: string }>("SELECT id, name FROM users WHERE id = $1 AND is_active = true LIMIT 1", [id]);
+  return rows[0] ?? null;
+}
+
+export async function updateTitleOperations(
+  vehicleId: string,
+  actor: TitleOpsActor,
+  input: Record<string, unknown>,
+  scope: LocationScope = { mode: "all" },
+): Promise<TitleOperationsBundle> {
+  const current = await assertVehicleOps(vehicleId, scope);
+  const stage = optionalText(input.processing_status);
+  if (stage && !TITLE_PROCESSING_STATUS_VALUES.includes(stage)) {
+    throw new ApiError(400, "Select a valid processing status.", { processing_status: "Select a valid status." });
+  }
+  const transactionType = input.title_transaction_type === undefined
+    ? undefined
+    : optionalText(input.title_transaction_type);
+  if (transactionType && !TITLE_TRANSACTION_CATEGORY_VALUES.includes(transactionType)) {
+    throw new ApiError(400, "Select a valid Title Transaction Type.", { title_transaction_type: "Select a valid transaction type." });
+  }
+  let assignedId: string | null | undefined;
+  if (input.assigned_employee_id !== undefined) {
+    if (input.assigned_employee_id === null || input.assigned_employee_id === "") assignedId = null;
+    else {
+      const employee = await userById(input.assigned_employee_id);
+      if (!employee) throw new ApiError(400, "Select a valid employee.", { assigned_employee_id: "Employee not found." });
+      assignedId = employee.id;
+    }
+  }
+  const nextAction = input.next_required_action === undefined ? undefined : (optionalText(input.next_required_action)?.slice(0, 500) ?? null);
+  const dateField = (value: unknown): string | null | undefined => {
+    if (value === undefined) return undefined;
+    if (value === null || value === "") return null;
+    const raw = text(value);
+    if (!validDateString(raw)) throw new ApiError(400, "Select a valid date.", { follow_up_date: "Enter a valid date." });
+    return raw;
+  };
+  const actionDueDate = dateField(input.action_due_date);
+  const followUpDate = dateField(input.follow_up_date);
+  const waitingOnRaw = input.waiting_on === undefined ? undefined : optionalText(input.waiting_on);
+  if (waitingOnRaw && !["auction","customer","dealership","bmv","lienholder","shipping","employee","missing_document","other"].includes(waitingOnRaw)) {
+    throw new ApiError(400, "Select a valid waiting-on category.");
+  }
+  const waitingReason = input.waiting_reason === undefined ? undefined : (optionalText(input.waiting_reason)?.slice(0, 1000) ?? null);
+  const followUpNotes = input.follow_up_notes === undefined ? undefined : (optionalText(input.follow_up_notes)?.slice(0, 1000) ?? null);
+  const logFollowUp = input.log_follow_up === true || input.log_follow_up === "true" || input.log_follow_up === "1";
+
+  await withTransaction(async (client) => {
+    const nextStage = stage || current.processing_status;
+    const nextLegacy = stage ? legacyTitleStatusForStage(stage) : current.title_status;
+    await client.query(
+      `UPDATE title_records
+          SET processing_status = $2, title_status = $3,
+              title_transaction_type = COALESCE($4::text, title_transaction_type),
+              assigned_employee_id = CASE WHEN $5::boolean THEN $6::uuid ELSE assigned_employee_id END,
+              next_required_action = CASE WHEN $7::boolean THEN $8::text ELSE next_required_action END,
+              action_due_date = CASE WHEN $9::boolean THEN $10::date ELSE action_due_date END,
+              waiting_on = CASE WHEN $11::boolean THEN $12::text ELSE waiting_on END,
+              waiting_reason = CASE WHEN $13::boolean THEN $14::text ELSE waiting_reason END,
+              follow_up_date = CASE WHEN $15::boolean THEN $16::date ELSE follow_up_date END,
+              follow_up_notes = CASE WHEN $17::boolean THEN $18::text ELSE follow_up_notes END,
+              last_follow_up_at = CASE WHEN $19::boolean THEN now() ELSE last_follow_up_at END,
+              updated_at = now()
+        WHERE id = $1`,
+      [
+        current.title_record_id,
+        nextStage,
+        nextLegacy,
+        transactionType === undefined ? null : transactionType,
+        assignedId !== undefined,
+        assignedId ?? null,
+        nextAction !== undefined,
+        nextAction ?? null,
+        actionDueDate !== undefined,
+        actionDueDate ?? null,
+        waitingOnRaw !== undefined,
+        waitingOnRaw ?? null,
+        waitingReason !== undefined,
+        waitingReason ?? null,
+        followUpDate !== undefined,
+        followUpDate ?? null,
+        followUpNotes !== undefined,
+        followUpNotes ?? null,
+        logFollowUp,
+      ],
+    );
+    if (logFollowUp) {
+      await client.query(
+        `INSERT INTO title_processing_history (vehicle_id, title_record_id, from_status, to_status, changed_by, changed_by_name, note)
+         VALUES ($1,$2,$3,$3,$4,$5,$6)`,
+        [vehicleId, current.title_record_id, current.processing_status, actor.id, actor.name, `Follow-up logged${followUpNotes ? `: ${followUpNotes}` : ""}${followUpDate ? ` · next follow-up ${followUpDate}` : ""}`],
+      );
+    }
+    if (stage && stage !== current.processing_status) {
+      // The trigger writes the stage row; enrich it with the actor and note.
+      const note = optionalText(input.note) || optionalText(input.reason) || null;
+      await client.query(
+        `UPDATE title_processing_history
+            SET changed_by = $4, changed_by_name = $5, note = COALESCE($6::text, note)
+          WHERE id = (
+            SELECT id FROM title_processing_history
+             WHERE vehicle_id = $1 AND from_status = $2 AND to_status = $3 AND changed_by IS NULL
+             ORDER BY changed_at DESC LIMIT 1
+          )`,
+        [vehicleId, current.processing_status, stage, actor.id, actor.name, note],
+      );
+    }
+  });
+  return getTitleOperationsBundle(vehicleId, scope);
+}
+
+export async function recordTitleMovement(
+  vehicleId: string,
+  actor: TitleOpsActor,
+  input: Record<string, unknown>,
+  scope: LocationScope = { mode: "all" },
+): Promise<TitleMovement> {
+  const current = await assertVehicleOps(vehicleId, scope);
+  const rawLocation = text(input.new_location || input.location);
+  if (!rawLocation) throw new ApiError(400, "Select the new physical location.", { new_location: "New location is required." });
+  const reason = text(input.reason).slice(0, 500);
+  if (!reason) throw new ApiError(400, "Enter the reason for the movement.", { reason: "Reason is required." });
+  let receivedByUser: { id: string; name: string } | null = null;
+  if (input.received_by_user_id) {
+    receivedByUser = await userById(input.received_by_user_id);
+    if (!receivedByUser) throw new ApiError(400, "Select a valid receiving employee.", { received_by_user_id: "Employee not found." });
+  }
+  const attachmentId = optionalText(input.attachment_id);
+  if (attachmentId && !isUuid(attachmentId)) throw new ApiError(400, "Select a valid attachment.");
+  const handoffRequired = input.handoff_required === true || input.handoff_required === "true";
+  const releaseName = optionalText(input.released_by_name) || actor.name;
+  const receiveName = optionalText(input.received_by_name) || receivedByUser?.name || null;
+  const newCustodian = optionalText(input.new_custodian) || receiveName || null;
+  const movedAt = optionalText(input.moved_at);
+  const notes = optionalText(input.notes);
+  const rawTransactionId = optionalText(input.title_transaction_id);
+  const transactionId = rawTransactionId && isUuid(rawTransactionId) ? rawTransactionId : null;
+
+  const result = await withTransaction(async (client) => {
+    const locationName = await resolveCustodyLocation(rawLocation, client);
+    const inserted = await client.query<{ id: string }>(
+      `INSERT INTO title_movements
+         (vehicle_id, title_record_id, title_transaction_id, vin, previous_location, new_location,
+          previous_custodian, new_custodian, released_by_user_id, released_by_name, received_by_user_id,
+          received_by_name, moved_at, reason, notes, attachment_id, handoff_required, dealership_location_id,
+          created_by, created_by_name)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,COALESCE($13::timestamptz, now()),$14,$15,$16,$17,$18,$19,$20)
+       RETURNING id`,
+      [
+        current.id,
+        current.title_record_id,
+        transactionId,
+        current.vin,
+        current.physical_location || "Unknown / Needs Verification",
+        locationName,
+        current.physical_custodian,
+        newCustodian,
+        actor.id,
+        releaseName,
+        receivedByUser?.id ?? null,
+        receiveName,
+        movedAt && /^\d{4}-\d{2}-\d{2}/.test(movedAt) ? movedAt : null,
+        reason,
+        notes,
+        attachmentId || null,
+        handoffRequired,
+        current.dealership_location_id,
+        actor.id,
+        actor.name,
+      ],
+    );
+    await client.query(
+      `UPDATE title_records
+          SET previous_physical_location = physical_location,
+              previous_physical_custodian = physical_custodian,
+              physical_location = $2,
+              physical_custodian = $3,
+              physical_custodian_user_id = $4,
+              physical_location_verified = $5,
+              physical_location_updated_at = now(),
+              updated_at = now()
+        WHERE id = $1`,
+      [current.title_record_id, locationName, newCustodian, receivedByUser?.id ?? null, !handoffRequired],
+    );
+    return inserted.rows[0].id;
+  });
+  const rows = await query<TitleMovement>(
+    `SELECT m.*, a.original_filename AS attachment_filename
+       FROM title_movements m LEFT JOIN attachments a ON a.id = m.attachment_id WHERE m.id = $1`,
+    [result],
+  );
+  return { ...rows[0], moved_at: iso(rows[0].moved_at) as string, acknowledged_at: iso(rows[0].acknowledged_at) };
+}
+
+export async function acknowledgeTitleMovement(
+  vehicleId: string,
+  movementId: string,
+  actor: TitleOpsActor,
+  input: Record<string, unknown>,
+  scope: LocationScope = { mode: "all" },
+): Promise<TitleMovement> {
+  await assertVehicleOps(vehicleId, scope);
+  if (!isUuid(movementId)) throw new ApiError(404, "Movement not found.");
+  const rows = await query<{ id: string; received_by_user_id: string | null; new_location: string; new_custodian: string | null; title_record_id: string }>(
+    "SELECT id, received_by_user_id, new_location, new_custodian, title_record_id FROM title_movements WHERE id = $1 AND vehicle_id = $2 LIMIT 1",
+    [movementId, vehicleId],
+  );
+  const movement = rows[0];
+  if (!movement) throw new ApiError(404, "Movement not found.");
+  if (movement.received_by_user_id && movement.received_by_user_id !== actor.id && !isAdminRole(actor.role)) {
+    throw new ApiError(403, "Only the receiving employee or an administrator can acknowledge this handoff.");
+  }
+  const note = optionalText(input.note || input.acknowledgment_note);
+  await withTransaction(async (client) => {
+    await client.query(
+      `UPDATE title_movements SET acknowledged_at = now(), acknowledged_by = $2, acknowledged_by_name = $3,
+              acknowledgment_note = COALESCE($4::text, acknowledgment_note)
+        WHERE id = $1`,
+      [movementId, actor.id, actor.name, note],
+    );
+    await client.query(
+      `UPDATE title_records SET physical_location = $2, physical_location_verified = true, updated_at = now()
+        WHERE id = $1`,
+      [movement.title_record_id, movement.new_location],
+    );
+  });
+  const updated = await query<TitleMovement>(
+    `SELECT m.*, a.original_filename AS attachment_filename
+       FROM title_movements m LEFT JOIN attachments a ON a.id = m.attachment_id WHERE m.id = $1`,
+    [movementId],
+  );
+  return { ...updated[0], moved_at: iso(updated[0].moved_at) as string, acknowledged_at: iso(updated[0].acknowledged_at) };
+}
+
+export async function createTitleException(
+  vehicleId: string,
+  actor: TitleOpsActor,
+  input: Record<string, unknown>,
+  scope: LocationScope = { mode: "all" },
+): Promise<TitleException> {
+  const current = await assertVehicleOps(vehicleId, scope);
+  const type = text(input.exception_type);
+  if (!TITLE_EXCEPTION_TYPES.values.includes(type)) {
+    throw new ApiError(400, "Select a valid exception type.", { exception_type: "Select an exception type." });
+  }
+  const description = text(input.description).slice(0, 2000);
+  if (!description) throw new ApiError(400, "Describe the exception.", { description: "Description is required." });
+  const priority = TITLE_EXCEPTION_PRIORITIES.values.includes(text(input.priority)) ? text(input.priority) : "medium";
+  let assigned: { id: string; name: string } | null = null;
+  if (input.assigned_employee_id) {
+    assigned = await userById(input.assigned_employee_id);
+    if (!assigned) throw new ApiError(400, "Select a valid employee.", { assigned_employee_id: "Employee not found." });
+  }
+  const id = await withTransaction(async (client) => {
+    const inserted = await client.query<{ id: string }>(
+      `INSERT INTO title_exceptions
+         (vehicle_id, title_record_id, exception_type, description, priority, assigned_employee_id,
+          assigned_employee_name, opened_by, opened_by_name, dealership_location_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
+      [vehicleId, current.title_record_id, type, description, priority, assigned?.id ?? null, assigned?.name ?? null, actor.id, actor.name, current.dealership_location_id],
+    );
+    await client.query(
+      "INSERT INTO title_exception_events (exception_id, event_type, note, actor_id, actor_name) VALUES ($1,'opened',$2,$3,$4)",
+      [inserted.rows[0].id, description, actor.id, actor.name],
+    );
+    return inserted.rows[0].id;
+  });
+  const bundle = await getTitleOperationsBundle(vehicleId, scope);
+  const found = bundle.exceptions.find((exception) => exception.id === id);
+  if (!found) throw new ApiError(500, "Exception could not be loaded.");
+  return found;
+}
+
+export async function resolveTitleException(
+  vehicleId: string,
+  exceptionId: string,
+  actor: TitleOpsActor,
+  input: Record<string, unknown>,
+  scope: LocationScope = { mode: "all" },
+): Promise<TitleException> {
+  await assertVehicleOps(vehicleId, scope);
+  if (!isUuid(exceptionId)) throw new ApiError(404, "Exception not found.");
+  const notes = text(input.resolution_notes || input.notes).slice(0, 2000);
+  if (!notes) throw new ApiError(400, "Enter resolution notes.", { resolution_notes: "Resolution notes are required." });
+  const existing = await query<{ id: string; status: string; title_record_id: string | null }>(
+    "SELECT id, status, title_record_id FROM title_exceptions WHERE id = $1 AND vehicle_id = $2 LIMIT 1",
+    [exceptionId, vehicleId],
+  );
+  if (!existing[0]) throw new ApiError(404, "Exception not found.");
+  if (existing[0].status === "resolved") throw new ApiError(409, "This exception is already resolved.");
+  await withTransaction(async (client) => {
+    await client.query(
+      `UPDATE title_exceptions SET status = 'resolved', resolution_notes = $2, resolved_at = now(),
+              resolved_by = $3, resolved_by_name = $4, updated_at = now() WHERE id = $1`,
+      [exceptionId, notes, actor.id, actor.name],
+    );
+    await client.query(
+      "INSERT INTO title_exception_events (exception_id, event_type, note, actor_id, actor_name) VALUES ($1,'resolved',$2,$3,$4)",
+      [exceptionId, notes, actor.id, actor.name],
+    );
+  });
+  const bundle = await getTitleOperationsBundle(vehicleId, scope);
+  const found = bundle.exceptions.find((exception) => exception.id === exceptionId);
+  if (!found) throw new ApiError(500, "Exception could not be loaded.");
+  return found;
+}
+
+export async function overrideDocumentRequirement(
+  vehicleId: string,
+  actor: TitleOpsActor,
+  input: Record<string, unknown>,
+  scope: LocationScope = { mode: "all" },
+): Promise<TitleOperationsBundle> {
+  const current = await assertVehicleOps(vehicleId, scope);
+  const requirementId = optionalText(input.requirement_id);
+  if (!requirementId || !isUuid(requirementId)) throw new ApiError(400, "Select a document requirement.");
+  const req = await query<{ id: string; state_code: string; transaction_type: string | null }>(
+    "SELECT id, state_code, transaction_type FROM title_document_requirements WHERE id = $1 AND active = true LIMIT 1",
+    [requirementId],
+  );
+  if (!req[0]) throw new ApiError(404, "Document requirement not found.");
+  const reason = text(input.reason).slice(0, 1000);
+  if (!reason) throw new ApiError(400, "Enter a reason for the override.", { reason: "Reason is required." });
+  await query(
+    `INSERT INTO title_document_overrides (vehicle_id, requirement_id, reason, overridden_by, overridden_by_name)
+     VALUES ($1,$2,$3,$4,$5)
+     ON CONFLICT (vehicle_id, requirement_id) DO UPDATE SET reason = EXCLUDED.reason,
+       overridden_by = EXCLUDED.overridden_by, overridden_by_name = EXCLUDED.overridden_by_name, created_at = now()`,
+    [current.id, requirementId, reason, actor.id, actor.name],
+  );
+  return getTitleOperationsBundle(vehicleId, scope);
+}
+
+export async function updateSubmissionProof(
+  vehicleId: string,
+  actor: TitleOpsActor,
+  input: Record<string, unknown>,
+  scope: LocationScope = { mode: "all" },
+): Promise<TitleOperationsBundle> {
+  await assertVehicleOps(vehicleId, scope);
+  const submissionId = optionalText(input.submission_id);
+  if (!submissionId || !isUuid(submissionId)) throw new ApiError(400, "Select a BMV submission.");
+  const rows = await query<{ id: string }>(
+    "SELECT id FROM title_bmv_submissions WHERE id = $1 AND vehicle_id = $2 LIMIT 1",
+    [submissionId, vehicleId],
+  );
+  if (!rows[0]) throw new ApiError(404, "BMV submission not found.");
+  const feesRaw = typeof input.fees_amount === "number" ? String(input.fees_amount) : text(input.fees_amount);
+  const fees = feesRaw === "" ? null : Number(feesRaw);
+  if (fees !== null && (!Number.isFinite(fees) || fees < 0)) throw new ApiError(400, "Enter valid BMV fees.");
+  const confirmation = input.confirmation_number !== undefined ? (optionalText(input.confirmation_number)?.slice(0, 200) ?? null) : undefined;
+  const receipt = input.receipt_number !== undefined ? (optionalText(input.receipt_number)?.slice(0, 200) ?? null) : undefined;
+  const notes = input.proof_notes !== undefined ? (optionalText(input.proof_notes)?.slice(0, 2000) ?? null) : undefined;
+  await query(
+    `UPDATE title_bmv_submissions
+        SET confirmation_number = CASE WHEN $3::boolean THEN $4 ELSE confirmation_number END,
+            receipt_number = CASE WHEN $5::boolean THEN $6 ELSE receipt_number END,
+            fees_amount = CASE WHEN $7::boolean THEN $8::numeric ELSE fees_amount END,
+            proof_notes = CASE WHEN $9::boolean THEN $10 ELSE proof_notes END,
+            proof_updated_at = now(), proof_updated_by = $2, updated_at = now()
+      WHERE id = $1`,
+    [
+      submissionId,
+      actor.id,
+      confirmation !== undefined,
+      confirmation ?? null,
+      receipt !== undefined,
+      receipt ?? null,
+      input.fees_amount !== undefined,
+      fees,
+      notes !== undefined,
+      notes ?? null,
+    ],
+  );
+  return getTitleOperationsBundle(vehicleId, scope);
+}
+
+export async function listDocumentRequirements(): Promise<Array<Record<string, unknown>>> {
+  return query<Record<string, unknown>>(
+    `SELECT id, state_code, transaction_type, vehicle_type, name, description, required, active, display_order, created_at, updated_at
+       FROM title_document_requirements ORDER BY state_code ASC, display_order ASC, name ASC`,
+  );
+}
+
+export async function createDocumentRequirement(
+  actor: TitleOpsActor,
+  input: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  if (!isAdminRole(actor.role)) throw new ApiError(403, "Only administrators can configure document requirements.");
+  const state = text(input.state_code).toUpperCase().slice(0, 2);
+  if (!state || state.length !== 2) throw new ApiError(400, "Enter a two-letter state code.", { state_code: "State is required." });
+  const name = text(input.name).slice(0, 200);
+  if (!name) throw new ApiError(400, "Enter a document name.", { name: "Document name is required." });
+  const transactionType = optionalText(input.transaction_type);
+  if (transactionType && !TITLE_TRANSACTION_CATEGORY_VALUES.includes(transactionType)) {
+    throw new ApiError(400, "Select a valid transaction type.");
+  }
+  const vehicleType = optionalText(input.vehicle_type)?.slice(0, 80) ?? null;
+  const description = optionalText(input.description)?.slice(0, 1000) ?? null;
+  const required = input.required !== false && input.required !== "false";
+  const order = Number.isFinite(Number(input.display_order)) ? Math.trunc(Number(input.display_order)) : 100;
+  const rows = await query<Record<string, unknown>>(
+    `INSERT INTO title_document_requirements
+       (state_code, transaction_type, vehicle_type, name, description, required, active, display_order, created_by)
+     VALUES ($1,$2,$3,$4,$5,$6,true,$7,$8)
+     RETURNING id, state_code, transaction_type, vehicle_type, name, description, required, active, display_order, created_at, updated_at`,
+    [state, transactionType || null, vehicleType, name, description, required, order, actor.id],
+  );
+  return rows[0];
+}
+
+export async function listTitleOperationsSearch(
+  params: {
+    search?: string;
+    processingStatus?: string;
+    transactionType?: string;
+    physicalLocation?: string;
+    assignedEmployeeId?: string;
+    dealershipId?: string;
+    aging?: string;
+    exception?: string;
+    missingDocuments?: boolean;
+    missingEarnings?: boolean;
+    unverifiedLocation?: boolean;
+    bmvRejected?: boolean;
+    newTitles?: boolean;
+    overdueFollowUps?: boolean;
+    waitingOn?: string;
+    from?: string;
+    to?: string;
+  },
+  scope: LocationScope = { mode: "all" },
+): Promise<{ records: Array<Record<string, unknown>>; total: number; settings: AgingSettings }> {
+  const settings = await getAgingSettings();
+  const values: unknown[] = [];
+  const clauses: string[] = ["v.deleted_at IS NULL", "tr.deleted_at IS NULL"];
+  const search = (params.search ?? "").trim().slice(0, 120);
+  if (search) {
+    values.push(`%${search}%`);
+    const n = values.length;
+    clauses.push(`(
+      v.vin ILIKE $${n} OR regexp_replace(v.vin, '[[:space:]-]', '', 'g') ILIKE regexp_replace($${n}, '[[:space:]-]', '', 'g')
+      OR concat_ws(' ', v.year, v.make, v.model) ILIKE $${n}
+      OR COALESCE(tr.title_number, '') ILIKE $${n}
+      OR COALESCE(tr.deal_number, v.deal_number, '') ILIKE $${n}
+      OR COALESCE(c.first_name || ' ' || c.last_name, '') ILIKE $${n}
+      OR COALESCE(tr.title_holder, '') ILIKE $${n}
+      OR COALESCE(tr.assigned_employee_id::text, '') ILIKE $${n}
+      OR EXISTS (SELECT 1 FROM title_bmv_submissions s WHERE s.vehicle_id = v.id AND (
+           COALESCE(s.receipt_number, '') ILIKE $${n} OR COALESCE(s.confirmation_number, '') ILIKE $${n}
+           OR s.id::text ILIKE $${n} OR s.title_transaction_id::text ILIKE $${n}))
+      OR EXISTS (SELECT 1 FROM title_transactions t WHERE t.vehicle_id = v.id AND t.deleted_at IS NULL AND (
+           COALESCE(t.receipt_number, '') ILIKE $${n} OR COALESCE(t.submission_reference, '') ILIKE $${n} OR t.id::text ILIKE $${n}))
+      OR EXISTS (SELECT 1 FROM dealers d JOIN title_transactions t ON t.dealer_id = d.id
+                  WHERE t.vehicle_id = v.id AND t.deleted_at IS NULL AND d.name ILIKE $${n})
+      OR EXISTS (SELECT 1 FROM users eu WHERE eu.id = tr.assigned_employee_id AND eu.name ILIKE $${n})
+    )`);
+  }
+  const addEq = (column: string, value: string | undefined) => {
+    if (!value) return;
+    values.push(value);
+    clauses.push(`${column} = $${values.length}`);
+  };
+  addEq("tr.processing_status", params.processingStatus);
+  addEq("tr.title_transaction_type", params.transactionType);
+  addEq("tr.waiting_on", params.waitingOn);
+  if (params.overdueFollowUps) {
+    clauses.push("tr.follow_up_date IS NOT NULL AND tr.follow_up_date < CURRENT_DATE AND tr.processing_status NOT IN ('completed','filed_stored')");
+  }
+  addEq("tr.physical_location", params.physicalLocation);
+  if (params.assignedEmployeeId && isUuid(params.assignedEmployeeId)) {
+    values.push(params.assignedEmployeeId);
+    clauses.push(`tr.assigned_employee_id = $${values.length}`);
+  }
+  if (params.dealershipId && isUuid(params.dealershipId)) {
+    values.push(params.dealershipId);
+    clauses.push(`v.dealership_location_id = $${values.length}`);
+  }
+  if (params.from) {
+    values.push(params.from);
+    clauses.push(`v.created_at >= $${values.length}::date`);
+  }
+  if (params.to) {
+    values.push(params.to);
+    clauses.push(`v.created_at < ($${values.length}::date + interval '1 day')`);
+  }
+  if (params.unverifiedLocation) clauses.push("(tr.physical_location_verified = false OR NULLIF(btrim(COALESCE(tr.physical_location, '')), '') IS NULL OR tr.physical_location = 'Unknown / Needs Verification')");
+  if (params.bmvRejected) clauses.push("(tr.processing_status = 'bmv_rejected' OR EXISTS (SELECT 1 FROM title_bmv_submissions s WHERE s.vehicle_id = v.id AND s.bmv_status = 'rejected'))");
+  if (params.newTitles) clauses.push("v.created_at >= now() - interval '7 days'");
+  if (params.exception) clauses.push("EXISTS (SELECT 1 FROM title_exceptions x WHERE x.vehicle_id = v.id AND x.status = 'open')");
+  if (params.missingEarnings) clauses.push("EXISTS (SELECT 1 FROM title_bmv_submissions s LEFT JOIN employee_title_earnings e ON e.submission_id = s.id WHERE s.vehicle_id = v.id AND s.status = 'qualifying' AND e.id IS NULL)");
+  if (params.missingDocuments) clauses.push(`(
+    EXISTS (SELECT 1 FROM title_document_requirements r
+             WHERE r.active = true AND (r.state_code = COALESCE(tr.title_state, '') OR r.state_code IN ('ALL','*'))
+               AND (r.transaction_type IS NULL OR r.transaction_type = tr.title_transaction_type)
+               AND NOT EXISTS (SELECT 1 FROM title_document_overrides o WHERE o.vehicle_id = v.id AND o.requirement_id = r.id)
+               AND NOT EXISTS (SELECT 1 FROM attachments a WHERE a.deleted_at IS NULL AND a.entity_type = 'vehicle' AND a.entity_id = v.id AND a.original_filename ILIKE '%' || r.name || '%'))
+  )`);
+  const scopeClause = locationScopeClause("v.dealership_location_id", scope, values.length + 1);
+  values.push(...scopeClause.params);
+  clauses.push(scopeClause.sql);
+  if (params.aging) {
+    const days = params.aging === "overdue" ? settings.overdue_days : params.aging === "alert" ? settings.alert_days : params.aging === "warning" ? settings.warning_days : 0;
+    if (days > 0) {
+      values.push(days);
+      clauses.push(`tr.status_entered_at <= now() - ($${values.length}::int || ' days')::interval AND tr.processing_status NOT IN ('completed','filed_stored')`);
+    }
+  }
+  const rows = await query<Record<string, unknown>>(
+    `SELECT v.id AS vehicle_id, v.vin, concat_ws(' ', v.year, v.make, v.model) AS vehicle_label,
+            v.year, v.make, v.model, v.status, COALESCE(v.deal_number, tr.deal_number) AS deal_number,
+            NULLIF(trim(concat_ws(' ', c.first_name, c.last_name)), '') AS customer_name,
+            v.dealership_location_id, COALESCE(l.name, v.dealership_location) AS dealership_location,
+            tr.id AS title_record_id, tr.title_status, tr.processing_status, tr.title_transaction_type,
+            tr.title_state, tr.title_number, tr.title_holder, tr.title_location,
+            tr.assigned_employee_id, u.name AS assigned_employee_name,
+            tr.physical_location, tr.physical_custodian, tr.physical_location_verified,
+            tr.physical_location_updated_at, tr.status_entered_at, tr.next_required_action,
+            tr.action_due_date::text AS action_due_date, tr.waiting_on, tr.waiting_reason,
+            tr.follow_up_date::text AS follow_up_date, tr.last_follow_up_at, tr.follow_up_notes,
+            tr.status_entered_at::date AS stage_since,
+            EXTRACT(EPOCH FROM (now() - tr.status_entered_at)) / 86400 AS days_in_stage_raw,
+            (SELECT COUNT(*)::int FROM title_exceptions x WHERE x.vehicle_id = v.id AND x.status = 'open') AS open_exceptions,
+            (SELECT COUNT(*)::int FROM attachments a WHERE a.deleted_at IS NULL AND a.entity_type = 'vehicle' AND a.entity_id = v.id) AS attachment_count,
+            (SELECT MAX(m.moved_at) FROM title_movements m WHERE m.vehicle_id = v.id) AS last_movement_at,
+            latest.bmv_status AS latest_bmv_status, latest.submission_date::text AS latest_submission_date,
+            latest.earnings_id AS latest_earnings_id, latest.amount AS latest_earnings_amount,
+            latest.earnings_status AS latest_earnings_status, latest.week_start::text AS latest_week_start
+       FROM vehicles v
+       JOIN title_records tr ON tr.vehicle_id = v.id
+       LEFT JOIN customers c ON c.id = v.customer_id
+       LEFT JOIN locations l ON l.id = v.dealership_location_id
+       LEFT JOIN users u ON u.id = tr.assigned_employee_id
+       LEFT JOIN LATERAL (
+         SELECT s.bmv_status, s.submission_date, e.id AS earnings_id, e.amount, e.status AS earnings_status, e.week_start
+           FROM title_bmv_submissions s LEFT JOIN employee_title_earnings e ON e.submission_id = s.id
+          WHERE s.vehicle_id = v.id ORDER BY s.submission_date DESC, s.created_at DESC LIMIT 1
+       ) latest ON true
+      WHERE ${clauses.join(" AND ")}
+      ORDER BY tr.status_entered_at ASC, v.created_at DESC
+      LIMIT 500`,
+    values,
+  );
+  const records = rows.map((row) => {
+    const days = Math.max(0, Math.floor(Number(row.days_in_stage_raw) || 0));
+    const level = days >= settings.overdue_days ? "overdue" : days >= settings.alert_days ? "alert" : days >= settings.warning_days ? "warning" : "ok";
+    return {
+      ...row,
+      days_in_stage: days,
+      aging_level: level,
+      last_movement_at: iso(row.last_movement_at),
+      physical_location_updated_at: iso(row.physical_location_updated_at),
+      status_entered_at: iso(row.status_entered_at),
+      last_follow_up_at: iso(row.last_follow_up_at),
+    };
+  });
+  return { records, total: records.length, settings };
+}
+
+const DASHBOARD_STATUS_GROUPS: Record<string, string[]> = {
+  awaiting_processing: ["awaiting_original_title", "title_received", "awaiting_documents", "ready_for_processing"],
+  in_progress: ["in_progress"],
+  ready_for_bmv: ["ready_for_bmv"],
+  submitted_to_bmv: ["submitted_to_bmv", "bmv_pending", "bmv_approved"],
+  awaiting_return: ["awaiting_return", "returned_to_dealership", "ready_for_filing", "filed_stored"],
+};
+
+export async function getTitleOperationsDashboard(scope: LocationScope = { mode: "all" }): Promise<{
+  settings: AgingSettings;
+  cards: Array<{ key: string; label: string; count: number; href: string; tone: string }>;
+  exceptions_open: number;
+  updated_at: string;
+}> {
+  const settings = await getAgingSettings();
+  const values: unknown[] = [];
+  const scopeClause = locationScopeClause("v.dealership_location_id", scope, 1);
+  values.push(...scopeClause.params);
+  const rows = await query<Record<string, unknown>>(
+    `SELECT tr.id, tr.processing_status, tr.status_entered_at, tr.physical_location, tr.physical_location_verified,
+            tr.title_state, tr.title_transaction_type, tr.follow_up_date, tr.waiting_on,
+            v.id AS vehicle_id, v.created_at AS vehicle_created_at,
+            (SELECT COUNT(*)::int FROM title_exceptions x WHERE x.vehicle_id = v.id AND x.status = 'open') AS open_exceptions,
+            EXISTS (SELECT 1 FROM title_bmv_submissions s WHERE s.vehicle_id = v.id AND s.bmv_status = 'rejected') AS has_rejected_submission,
+            EXISTS (SELECT 1 FROM title_bmv_submissions s LEFT JOIN employee_title_earnings e ON e.submission_id = s.id
+                     WHERE s.vehicle_id = v.id AND s.status = 'qualifying' AND e.id IS NULL) AS missing_earning,
+            EXISTS (SELECT 1 FROM title_document_requirements r
+                     WHERE r.active = true AND r.required = true
+                       AND (r.state_code = COALESCE(tr.title_state, '') OR r.state_code IN ('ALL','*'))
+                       AND (r.transaction_type IS NULL OR r.transaction_type = tr.title_transaction_type)
+                       AND NOT EXISTS (SELECT 1 FROM title_document_overrides o WHERE o.vehicle_id = v.id AND o.requirement_id = r.id)
+                       AND NOT EXISTS (SELECT 1 FROM attachments a WHERE a.deleted_at IS NULL AND a.entity_type = 'vehicle' AND a.entity_id = v.id AND a.original_filename ILIKE '%' || r.name || '%')
+                   ) AS has_configured_missing_doc
+       FROM title_records tr JOIN vehicles v ON v.id = tr.vehicle_id
+      WHERE tr.deleted_at IS NULL AND v.deleted_at IS NULL AND ${scopeClause.sql}`,
+    values,
+  );
+  const now = Date.now();
+  const inStatuses = (status: string, list: string[]) => list.includes(status);
+  const unknownLocation = rows.filter((row) => {
+    const location = String(row.physical_location ?? "").trim();
+    return !location || location === "Unknown / Needs Verification" || row.physical_location_verified === false;
+  });
+  const overdue = rows.filter((row) => {
+    if (["completed", "filed_stored"].includes(String(row.processing_status))) return false;
+    const days = (now - new Date(String(row.status_entered_at)).getTime()) / 86_400_000;
+    return days >= settings.overdue_days;
+  });
+  const countByStatus = (keys: string[]) => rows.filter((row) => inStatuses(String(row.processing_status), keys)).length;
+  const missingDocuments = rows.filter((row) => row.has_configured_missing_doc === true || row.processing_status === "awaiting_documents").length;
+  const rejected = rows.filter((row) => row.processing_status === "bmv_rejected" || row.has_rejected_submission === true).length;
+  const missingEarnings = rows.filter((row) => row.missing_earning === true).length;
+  const todayIso = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+  const overdueFollowUps = rows.filter((row) => row.follow_up_date && String(row.follow_up_date).slice(0, 10) < todayIso && !["completed", "filed_stored"].includes(String(row.processing_status))).length;
+  const cards = [
+    { key: "new", label: "New Titles", count: rows.filter((row) => now - new Date(String(row.vehicle_created_at)).getTime() <= 7 * 86_400_000).length, href: "/vehicles?newTitles=1", tone: "blue" },
+    { key: "awaiting_processing", label: "Awaiting Processing", count: countByStatus(DASHBOARD_STATUS_GROUPS.awaiting_processing), href: "/vehicles?processingGroup=awaiting_processing", tone: "yellow" },
+    { key: "in_progress", label: "In Progress", count: countByStatus(DASHBOARD_STATUS_GROUPS.in_progress), href: "/vehicles?processingStatus=in_progress", tone: "blue" },
+    { key: "ready_for_bmv", label: "Ready for BMV", count: countByStatus(DASHBOARD_STATUS_GROUPS.ready_for_bmv), href: "/vehicles?processingStatus=ready_for_bmv", tone: "purple" },
+    { key: "submitted_to_bmv", label: "Submitted to BMV", count: countByStatus(DASHBOARD_STATUS_GROUPS.submitted_to_bmv), href: "/vehicles?processingGroup=submitted_to_bmv", tone: "blue" },
+    { key: "awaiting_return", label: "Awaiting Return", count: countByStatus(DASHBOARD_STATUS_GROUPS.awaiting_return), href: "/vehicles?processingGroup=awaiting_return", tone: "yellow" },
+    { key: "bmv_rejections", label: "BMV Rejections", count: rejected, href: "/vehicles?bmvRejected=1", tone: "red" },
+    { key: "missing_documents", label: "Missing Documents", count: missingDocuments, href: "/vehicles?missingDocuments=1", tone: "yellow" },
+    { key: "unknown_location", label: "Unknown Physical Location", count: unknownLocation.length, href: "/vehicles?unverifiedLocation=1", tone: "red" },
+    { key: "overdue", label: "Overdue Titles", count: overdue.length, href: "/vehicles?aging=overdue", tone: "red" },
+    { key: "missing_earnings", label: "Missing Earnings", count: missingEarnings, href: "/vehicles?missingEarnings=1", tone: "purple" },
+    { key: "overdue_followups", label: "Overdue Follow-ups", count: overdueFollowUps, href: "/vehicles?overdueFollowUps=1", tone: "red" },
+  ];
+  return {
+    settings,
+    cards,
+    exceptions_open: rows.reduce((sum, row) => sum + Number(row.open_exceptions || 0), 0),
+    updated_at: new Date().toISOString(),
+  };
+}
+
+export function approvalOrAdmin(actor: TitleOpsActor): boolean {
+  return isAdminRole(actor.role);
+}

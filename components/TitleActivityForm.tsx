@@ -7,7 +7,13 @@ import { CustomerPicker } from "./CustomerPicker";
 import { DealerPicker } from "./DealerPicker";
 import { LocationSelect, type LocationOption } from "./LocationSelect";
 import { BmvLocationSelect } from "./BmvLocationSelect";
-import { isBmvTitleTransactionType, TITLE_HOLDERS, TITLE_TRANSACTION_TYPES, US_STATES } from "@/lib/constants";
+import {
+  isBmvTitleTransactionType,
+  TITLE_HOLDERS,
+  TITLE_TRANSACTION_CATEGORIES,
+  TITLE_TRANSACTION_TYPES,
+  US_STATES,
+} from "@/lib/constants";
 import { todayIso } from "@/lib/format";
 import type { Dealer } from "@/lib/dealers";
 import type { BmvLocation } from "@/lib/bmv-locations";
@@ -120,6 +126,13 @@ export function TitleActivityForm({
   const [receiptNumber, setReceiptNumber] = useState("");
   const [trackingNumber, setTrackingNumber] = useState("");
   const [submissionReference, setSubmissionReference] = useState("");
+  const [titleTransactionType, setTitleTransactionType] = useState("");
+  const [transactionDescription, setTransactionDescription] = useState("");
+  const [idempotencyKey, setIdempotencyKey] = useState(() =>
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+  );
   const [notes, setNotes] = useState("");
   const [files, setFiles] = useState<File[]>([]);
 
@@ -224,6 +237,8 @@ export function TitleActivityForm({
     setReceiptNumber("");
     setTrackingNumber("");
     setSubmissionReference("");
+    setTitleTransactionType("");
+    setTransactionDescription("");
     setNotes("");
     setFiles([]);
     if (fileRef.current) fileRef.current.value = "";
@@ -278,6 +293,12 @@ export function TitleActivityForm({
     if (isBmvActivity && !bmvLocationId) {
       clientErrors.bmv_location_id = "Select a BMV location.";
     }
+    if (type === "bmv_submission") {
+      if (!titleTransactionType) clientErrors.title_transaction_type = "Select the Title Transaction Type.";
+      if (titleTransactionType === "other_title_transaction" && !transactionDescription.trim()) {
+        clientErrors.transaction_description = "Describe the other title transaction.";
+      }
+    }
     if (type === "title_reassignment") {
       if (!newHolder) clientErrors.new_holder = "Select a new title holder.";
       if (!newLocation) clientErrors.new_location = "Select a new title location.";
@@ -294,6 +315,14 @@ export function TitleActivityForm({
       transaction_date: transactionDate,
       notes,
     };
+
+    if (type === "bmv_submission") {
+      Object.assign(payload, {
+        title_transaction_type: titleTransactionType,
+        transaction_description: transactionDescription.trim() || null,
+        idempotency_key: idempotencyKey,
+      });
+    }
 
     if (isBmvActivity) {
       Object.assign(payload, {
@@ -371,18 +400,25 @@ export function TitleActivityForm({
           : `/api/vehicles/${vehicleId}/transactions`;
       const response = await fetch(endpoint, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(type === "bmv_submission" ? { "Idempotency-Key": idempotencyKey } : {}),
+        },
         body: JSON.stringify(payload),
       });
       const data = (await response.json().catch(() => ({}))) as {
         transaction?: { id: string };
         error?: string;
         fields?: Record<string, string>;
+        warning?: string | null;
       };
       if (!response.ok || !data.transaction) {
         setError(data.error ?? "Unable to save the activity.");
         setFieldErrors(data.fields ?? {});
         return;
+      }
+      if (data.warning) {
+        setWarning(`The BMV submission was saved, but compensation needs review: ${data.warning}`);
       }
 
       if (files.length > 0) {
@@ -403,6 +439,11 @@ export function TitleActivityForm({
       }
 
       setSaved(true);
+      setIdempotencyKey(
+        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      );
       router.refresh();
     } catch {
       setError("Network error. Please try again.");
@@ -528,6 +569,52 @@ export function TitleActivityForm({
           />
           {fieldErrors.transaction_date ? <p className="field-error">{fieldErrors.transaction_date}</p> : null}
         </div>
+
+        {type === "bmv_submission" ? (
+          <>
+            <div>
+              <label htmlFor="title_transaction_type" className="label">
+                Title Transaction Type
+              </label>
+              <select
+                id="title_transaction_type"
+                className={`input ${fieldErrors.title_transaction_type ? "input-error" : ""}`}
+                value={titleTransactionType}
+                onChange={(event) => setTitleTransactionType(event.target.value)}
+                required
+              >
+                <option value="">Select transaction type…</option>
+                {TITLE_TRANSACTION_CATEGORIES.items.map((item) => (
+                  <option key={item.value} value={item.value}>
+                    {item.label}
+                  </option>
+                ))}
+              </select>
+              <p className="mt-1 text-xs text-slate-500">
+                All transaction types qualify for per-title compensation when the BMV submission is saved. A vehicle does
+                not need to be sold.
+              </p>
+              {fieldErrors.title_transaction_type ? (
+                <p className="field-error">{fieldErrors.title_transaction_type}</p>
+              ) : null}
+            </div>
+            <div>
+              <label htmlFor="transaction_description" className="label">
+                Transaction description {titleTransactionType === "other_title_transaction" ? "(required)" : "(optional)"}
+              </label>
+              <input
+                id="transaction_description"
+                className={`input ${fieldErrors.transaction_description ? "input-error" : ""}`}
+                value={transactionDescription}
+                onChange={(event) => setTransactionDescription(event.target.value)}
+                required={titleTransactionType === "other_title_transaction"}
+              />
+              {fieldErrors.transaction_description ? (
+                <p className="field-error">{fieldErrors.transaction_description}</p>
+              ) : null}
+            </div>
+          </>
+        ) : null}
 
         {isBmvActivity ? (
           <>
@@ -729,7 +816,7 @@ export function TitleActivityForm({
                         </p>
                         <button
                           type="button"
-                          className="btn-secondary mt-1 px-2 py-1 text-[11px]"
+                          className="btn-secondary btn-sm mt-1"
                           disabled={usingDealerContact}
                           onClick={() => void useExistingDealerContact(match)}
                         >
@@ -1105,7 +1192,7 @@ export function TitleActivityForm({
           {fileLabel}
         </label>
         <div className="grid grid-cols-1 gap-2 min-[420px]:grid-cols-2">
-          <label className="btn-secondary cursor-pointer px-3 py-2 text-sm">
+          <label className="btn-secondary cursor-pointer">
             Choose files / photos
             <input
               ref={fileRef}
@@ -1117,7 +1204,7 @@ export function TitleActivityForm({
               onChange={(event) => setFiles(Array.from(event.target.files ?? []))}
             />
           </label>
-          <label className="btn-secondary cursor-pointer px-3 py-2 text-sm">
+          <label className="btn-secondary cursor-pointer">
             Take photo
             <input
               id="activity-camera"

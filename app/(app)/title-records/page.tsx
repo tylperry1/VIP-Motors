@@ -8,7 +8,7 @@ import { RecordLocationFilter } from "@/components/RecordLocationFilter";
 import { requirePageUser } from "@/lib/auth";
 import { listBmvLocations } from "@/lib/bmv-locations";
 import { canBulkArchive, canBulkPermanentDelete } from "@/lib/bulk-action-types";
-import { TITLE_STATUSES } from "@/lib/constants";
+import { TITLE_PROCESSING_STATUSES, TITLE_STATUSES } from "@/lib/constants";
 import { formatDate } from "@/lib/format";
 import { resolveLocationFilter } from "@/lib/location-filter";
 import { listTitleRecords } from "@/lib/titles";
@@ -80,7 +80,7 @@ export default async function TitleRecordsPage({ searchParams }: { searchParams:
               name="search"
               defaultValue={filters.search}
               className="input pl-9"
-              placeholder="VIN, vehicle, customer, title #, holder…"
+              placeholder="VIN, stock #, dealer, title #, employee, BMV receipt, transaction ID…"
             />
           </div>
           <div>
@@ -159,6 +159,13 @@ export default async function TitleRecordsPage({ searchParams }: { searchParams:
                     <dd className="mt-0.5 break-words text-slate-700">{record.customer_name || "—"}</dd>
                   </div>
                   <div>
+                    <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Processing / custody</dt>
+                    <dd className="mt-0.5 break-words text-slate-700">
+                      {record.processing_status ? TITLE_PROCESSING_STATUSES.label(record.processing_status) : "—"}
+                      {" · "}{record.physical_location || "Unknown / Needs Verification"}{record.assigned_employee_name ? ` · ${record.assigned_employee_name}` : ""}
+                    </dd>
+                  </div>
+                  <div>
                     <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Title number</dt>
                     <dd className="mt-0.5 break-words text-slate-700">{record.title_number || "—"}</dd>
                   </div>
@@ -185,7 +192,7 @@ export default async function TitleRecordsPage({ searchParams }: { searchParams:
                 </dl>
                 <div className="mt-3 flex items-center justify-between gap-2">
                   <span className="text-xs text-slate-500">Updated {formatDate(record.updated_at)}</span>
-                  <Link href={`/vehicles/${record.vehicle_id}#title-management`} className="btn-secondary px-3 py-1.5 text-xs">
+                  <Link href={`/vehicles/${record.vehicle_id}#title-management`} className="btn-secondary btn-sm">
                     Open vehicle
                   </Link>
                 </div>

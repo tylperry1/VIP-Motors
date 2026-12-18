@@ -39,8 +39,8 @@ export function RefreshButton({ variant = "header" }: { variant?: "header" | "na
 
   const base =
     variant === "nav"
-      ? "flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-sm font-semibold text-white transition-colors hover:bg-white/10 disabled:cursor-wait disabled:opacity-70"
-      : "flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:cursor-wait disabled:opacity-70 sm:px-3";
+      ? "flex min-h-[38px] w-full items-center justify-center gap-2 rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-sm font-semibold text-white transition-colors hover:bg-white/10 disabled:cursor-wait disabled:opacity-70"
+      : "btn-secondary btn-sm !min-w-[44px] disabled:cursor-wait";
 
   return (
     <div className="flex items-center gap-2">

@@ -39,6 +39,17 @@ export type Vehicle = {
   date_returned: string | null;
   title_tracking_number: string | null;
   title_notes: string | null;
+  processing_status: string | null;
+  title_transaction_type: string | null;
+  physical_location: string | null;
+  physical_custodian: string | null;
+  physical_location_verified: boolean | null;
+  status_entered_at: string | null;
+  assigned_employee_id: string | null;
+  assigned_employee_name: string | null;
+  open_exceptions: number;
+  latest_bmv_status: string | null;
+  latest_earnings_status: string | null;
   created_by: string | null;
   created_at: string;
   updated_at: string;
@@ -87,10 +98,21 @@ const SELECT = `
          v.created_by, v.created_at, v.updated_at,
          t.id AS title_record_id, t.title_status, t.title_state, t.title_number,
          t.title_holder, t.title_location, t.date_received, t.date_sent, t.date_returned,
-         t.tracking_number AS title_tracking_number, t.notes AS title_notes
+         t.tracking_number AS title_tracking_number, t.notes AS title_notes,
+         t.processing_status, t.title_transaction_type, t.physical_location, t.physical_custodian,
+         t.physical_location_verified, t.status_entered_at, t.assigned_employee_id,
+         au.name AS assigned_employee_name,
+         (SELECT COUNT(*)::int FROM title_exceptions x WHERE x.vehicle_id = v.id AND x.status = 'open') AS open_exceptions,
+         latest.bmv_status AS latest_bmv_status, latest.earnings_status AS latest_earnings_status
     FROM vehicles v
     LEFT JOIN customers c ON c.id = v.customer_id
     JOIN title_records t ON t.vehicle_id = v.id
+    LEFT JOIN users au ON au.id = t.assigned_employee_id
+    LEFT JOIN LATERAL (
+      SELECT s.bmv_status, e.status AS earnings_status
+        FROM title_bmv_submissions s LEFT JOIN employee_title_earnings e ON e.submission_id = s.id
+       WHERE s.vehicle_id = v.id ORDER BY s.submission_date DESC, s.created_at DESC LIMIT 1
+    ) latest ON true
 `;
 
 export type VehicleFilters = {
@@ -104,6 +126,20 @@ export type VehicleFilters = {
   locationScope?: LocationScope;
   page?: number;
   pageSize?: number;
+  processingStatus?: string;
+  processingGroup?: string;
+  physicalLocation?: string;
+  assignedEmployeeId?: string;
+  transactionType?: string;
+  aging?: string;
+  exception?: string;
+  newTitles?: boolean;
+  missingDocuments?: boolean;
+  missingEarnings?: boolean;
+  unverifiedLocation?: boolean;
+  bmvRejected?: boolean;
+  overdueFollowUps?: boolean;
+  waitingOn?: string;
 };
 
 function buildWhere(filters: VehicleFilters) {
@@ -131,6 +167,54 @@ function buildWhere(filters: VehicleFilters) {
     params.push(...scope.params);
     scopeClause = `AND ${scope.sql}`;
   }
+  const extra: string[] = [];
+  const add = (clause: string, value: unknown) => {
+    params.push(value);
+    extra.push(clause.replace("$?", `$${params.length}`));
+  };
+  if (filters.processingStatus) add("t.processing_status = $?", filters.processingStatus);
+  const groupMap: Record<string, string[]> = {
+    awaiting_processing: ["awaiting_original_title", "title_received", "awaiting_documents", "ready_for_processing"],
+    in_progress: ["in_progress"],
+    ready_for_bmv: ["ready_for_bmv"],
+    submitted_to_bmv: ["submitted_to_bmv", "bmv_pending", "bmv_approved"],
+    awaiting_return: ["awaiting_return", "returned_to_dealership", "ready_for_filing", "filed_stored"],
+  };
+  if (filters.processingGroup && groupMap[filters.processingGroup]) {
+    add("t.processing_status = ANY($?::text[])", groupMap[filters.processingGroup]);
+  }
+  if (filters.physicalLocation) add("COALESCE(t.physical_location, '') ILIKE $?", `%${filters.physicalLocation.trim().slice(0, 100)}%`);
+  if (filters.assignedEmployeeId && isUuid(filters.assignedEmployeeId)) {
+    add("t.assigned_employee_id = $?::uuid", filters.assignedEmployeeId);
+  }
+  if (filters.transactionType) add("t.title_transaction_type = $?", filters.transactionType);
+  if (filters.exception) add("EXISTS (SELECT 1 FROM title_exceptions x WHERE x.vehicle_id = v.id AND x.status = 'open')", true);
+  if (filters.waitingOn) add("t.waiting_on = $?", filters.waitingOn);
+  if (filters.overdueFollowUps) extra.push("t.follow_up_date IS NOT NULL AND t.follow_up_date < CURRENT_DATE AND t.processing_status NOT IN ('completed','filed_stored')");
+  if (filters.newTitles) extra.push("v.created_at >= now() - interval '7 days'");
+  if (filters.unverifiedLocation) {
+    extra.push("(t.physical_location_verified = false OR NULLIF(btrim(COALESCE(t.physical_location, '')), '') IS NULL OR t.physical_location = 'Unknown / Needs Verification')");
+  }
+  if (filters.bmvRejected) {
+    extra.push("(t.processing_status = 'bmv_rejected' OR EXISTS (SELECT 1 FROM title_bmv_submissions s WHERE s.vehicle_id = v.id AND s.bmv_status = 'rejected'))");
+  }
+  if (filters.missingEarnings) {
+    extra.push("EXISTS (SELECT 1 FROM title_bmv_submissions s LEFT JOIN employee_title_earnings e ON e.submission_id = s.id WHERE s.vehicle_id = v.id AND s.status = 'qualifying' AND e.id IS NULL)");
+  }
+  if (filters.missingDocuments) {
+    extra.push(`(t.processing_status = 'awaiting_documents' OR EXISTS (
+      SELECT 1 FROM title_document_requirements r
+       WHERE r.active = true AND r.required = true
+         AND (r.state_code = COALESCE(t.title_state, '') OR r.state_code IN ('ALL','*'))
+         AND (r.transaction_type IS NULL OR r.transaction_type = t.title_transaction_type)
+         AND NOT EXISTS (SELECT 1 FROM title_document_overrides o WHERE o.vehicle_id = v.id AND o.requirement_id = r.id)
+         AND NOT EXISTS (SELECT 1 FROM attachments a WHERE a.deleted_at IS NULL AND a.entity_type = 'vehicle' AND a.entity_id = v.id AND a.original_filename ILIKE '%' || r.name || '%')
+    ))`);
+  }
+  if (filters.aging) {
+    const column = filters.aging === "overdue" ? "overdue_days" : filters.aging === "alert" ? "alert_days" : "warning_days";
+    extra.push(`t.status_entered_at <= now() - ((SELECT ${column} FROM title_aging_settings WHERE id = 1) || ' days')::interval AND t.processing_status NOT IN ('completed','filed_stored')`);
+  }
   const where = `
     WHERE v.deleted_at IS NULL
     AND t.deleted_at IS NULL
@@ -142,7 +226,15 @@ function buildWhere(filters: VehicleFilters) {
       COALESCE(c.first_name || ' ' || c.last_name, '') ILIKE $1 OR
       COALESCE(c.phone, '') ILIKE $1 OR COALESCE(t.title_number, '') ILIKE $1 OR
       COALESCE(t.title_location, '') ILIKE $1 OR COALESCE(t.title_holder, '') ILIKE $1 OR
-      COALESCE(v.notes, '') ILIKE $1)
+      COALESCE(v.notes, '') ILIKE $1 OR
+      EXISTS (SELECT 1 FROM title_bmv_submissions s WHERE s.vehicle_id = v.id AND (
+        COALESCE(s.receipt_number, '') ILIKE $1 OR COALESCE(s.confirmation_number, '') ILIKE $1 OR
+        s.id::text ILIKE $1 OR s.title_transaction_id::text ILIKE $1)) OR
+      EXISTS (SELECT 1 FROM title_transactions tx WHERE tx.vehicle_id = v.id AND tx.deleted_at IS NULL AND (
+        COALESCE(tx.receipt_number, '') ILIKE $1 OR COALESCE(tx.submission_reference, '') ILIKE $1 OR tx.id::text ILIKE $1)) OR
+      EXISTS (SELECT 1 FROM dealers d JOIN title_transactions tx ON tx.dealer_id = d.id
+               WHERE tx.vehicle_id = v.id AND tx.deleted_at IS NULL AND d.name ILIKE $1) OR
+      EXISTS (SELECT 1 FROM users eu WHERE eu.id = t.assigned_employee_id AND eu.name ILIKE $1))
     AND ($2 = '' OR v.status = $2)
     AND ($3 = '' OR t.title_holder = $3)
     AND ($4 = '' OR t.title_status = $4)
@@ -150,6 +242,7 @@ function buildWhere(filters: VehicleFilters) {
     AND ($6 = '' OR v.vehicle_location ILIKE $6)
     AND ($7 = '' OR COALESCE(t.title_location, '') ILIKE $7)
     ${scopeClause}
+    ${extra.length ? `AND ${extra.join(" AND ")}` : ""}
   `;
   return { params, where, page, pageSize };
 }

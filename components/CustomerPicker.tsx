@@ -293,7 +293,7 @@ export function CustomerPicker({
                           {match.contact_id ? (
                             <button
                               type="button"
-                              className="btn-secondary mt-1 px-2 py-1 text-[11px]"
+                              className="btn-secondary btn-sm mt-1"
                               disabled={creating}
                               onClick={() => void useExistingContact(match)}
                             >
@@ -308,7 +308,7 @@ export function CustomerPicker({
                   <div className="grid grid-cols-1 gap-2 min-[380px]:grid-cols-2">
                     <button
                       type="button"
-                      className="btn-primary w-full px-3 py-1.5 text-xs"
+                      className="btn-primary btn-sm w-full"
                       disabled={creating || !firstName.trim()}
                       onClick={() => void createCustomer(duplicates.length > 0)}
                     >
@@ -316,7 +316,7 @@ export function CustomerPicker({
                     </button>
                     <button
                       type="button"
-                      className="btn-secondary w-full px-3 py-1.5 text-xs"
+                      className="btn-secondary btn-sm w-full"
                       onClick={() => {
                         setAdding(false);
                         setCreateError(null);
@@ -333,10 +333,10 @@ export function CustomerPicker({
                             ) : (
                 <button
                   type="button"
-                  className="flex min-h-[44px] w-full items-center gap-2 rounded-md px-2 py-2 text-left text-sm font-medium text-brand-700 hover:bg-brand-50"
+                  className="btn-tertiary btn-sm w-full"
                   onClick={startAdding}
                 >
-                  <PlusIcon className="h-3.5 w-3.5" />
+                  <PlusIcon />
                   Add new customer
                 </button>
               )}

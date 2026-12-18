@@ -580,6 +580,7 @@ async function main() {
   seeded.rateIds.push(rate.data.rate.id);
 
   const submission = await post(inUser.cookie, `/api/vehicles/${inVehicle.id}/bmv-submission`, {
+    title_transaction_type: "customer_title_transaction",
     transaction_date: today,
     submission_date: today,
     bmv_location_id: bmvOffice.id,

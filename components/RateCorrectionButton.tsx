@@ -65,7 +65,7 @@ export function RateCorrectionButton({ rate }: { rate: CompensationRate }) {
 
   return (
     <>
-      <button type="button" className="btn-secondary min-h-[40px] px-3 py-1.5 text-xs" onClick={openModal}>
+      <button type="button" className="btn-secondary btn-sm" onClick={openModal}>
         Correct Rate
       </button>
       {open ? (
@@ -117,7 +117,7 @@ export function RateCorrectionButton({ rate }: { rate: CompensationRate }) {
                     inputMode="decimal"
                     step="0.01"
                     min="0"
-                    className="input text-base font-semibold"
+                    className="input font-semibold"
                     value={hourlyWage}
                     onChange={(event) => setHourlyWage(event.target.value)}
                     required
@@ -133,7 +133,7 @@ export function RateCorrectionButton({ rate }: { rate: CompensationRate }) {
                     inputMode="decimal"
                     step="0.01"
                     min="0"
-                    className="input text-base font-semibold"
+                    className="input font-semibold"
                     value={payPerTitle}
                     onChange={(event) => setPayPerTitle(event.target.value)}
                     required
