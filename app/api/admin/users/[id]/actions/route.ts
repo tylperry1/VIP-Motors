@@ -1,7 +1,7 @@
-import { ApiError, apiHandler, readJson } from "@/lib/api";
+import { ApiError, apiHandler, checkRateLimit, clientKey, readJson } from "@/lib/api";
 import { requireAdmin } from "@/lib/auth";
 import { clientIp } from "@/lib/audit";
-import { createRecoveryLink, resendInvitation, revokeInvitation } from "@/lib/user-management";
+import { createRecoveryLink, resendInvitation, revokeInvitationLinks } from "@/lib/user-management";
 import { appOrigin } from "@/lib/app-origin";
 
 export const dynamic = "force-dynamic";
@@ -41,17 +41,20 @@ export async function POST(request: Request, { params }: Params) {
     }
     if (action === "resend_invitation") {
       if (actor.id === id) throw new ApiError(400, "You cannot resend your own invitation.");
+      await checkRateLimit(clientKey(request, `users:resend:${actor.id}:${id}`), 10, 15 * 60 * 1000);
       const invitation = await resendInvitation(actor, id, appOrigin(request), clientIp(request));
       return Response.json(invitation);
     }
     if (action === "initiate_recovery") {
       if (actor.id === id) throw new ApiError(400, "Use Account Security to change your own password.");
+      await checkRateLimit(clientKey(request, `users:recovery:${actor.id}:${id}`), 10, 15 * 60 * 1000);
       const invitation = await createRecoveryLink(actor, id, appOrigin(request), clientIp(request));
       return Response.json(invitation);
     }
     if (action === "revoke_invitation") {
-      const result = await revokeInvitation(actor, id, clientIp(request));
-      return Response.json(result);
+      await checkRateLimit(clientKey(request, `users:revoke:${actor.id}:${id}`), 10, 15 * 60 * 1000);
+      const result = await revokeInvitationLinks(actor, id, clientIp(request));
+      return Response.json({ ok: true, ...result });
     }
     throw new ApiError(400, "Choose a valid action.");
   });

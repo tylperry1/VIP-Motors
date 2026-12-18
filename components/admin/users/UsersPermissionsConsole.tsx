@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { formatDateTime } from "@/lib/format";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { formatDate, formatDateTime } from "@/lib/format";
 import { PERMISSION_LABELS, PERMISSION_MODULES } from "@/lib/permissions";
+import { canManageRole } from "@/lib/roles";
 
 type Role = {
   id: string;
@@ -14,6 +15,8 @@ type Role = {
   user_count?: number;
   locked?: boolean;
 };
+
+type AccountStatus = "active" | "invitation_pending" | "invitation_expired" | "deactivated";
 
 type ManagedUser = {
   id: string;
@@ -32,8 +35,11 @@ type ManagedUser = {
   last_login_at?: string | null;
   invitation_sent_at?: string | null;
   invitation_pending?: boolean;
+  invitation_created_at?: string | null;
   invitation_expires_at?: string | null;
-  invitation_delivery_status?: string | null;
+  invitation_accepted_at?: string | null;
+  activated_at?: string | null;
+  account_status?: AccountStatus;
   all_locations?: boolean;
   locations?: Array<{ id: string; name: string }>;
 };
@@ -50,6 +56,24 @@ type Activity = {
 
 type LocationOption = { id: string; name: string };
 
+type EmailDelivery = { ok: boolean; status: string; error?: string | null } | null;
+
+type LinkState = {
+  kind: "invitation" | "recovery";
+  user: ManagedUser;
+  url: string;
+  expiresAt: string;
+  notice?: string | null;
+};
+
+type ConfirmState = {
+  title: string;
+  message: string;
+  confirmLabel: string;
+  tone?: "danger" | "primary";
+  onConfirm: () => void | Promise<void>;
+};
+
 const ACTION_LABEL: Record<string, string> = {
   view: "View",
   create: "Create",
@@ -60,6 +84,20 @@ const ACTION_LABEL: Record<string, string> = {
   manage: "Manage",
   view_all: "View all",
 };
+
+const STATUS_META: Record<AccountStatus, { label: string; className: string }> = {
+  active: { label: "Active", className: "bg-emerald-50 text-emerald-700 ring-emerald-200" },
+  invitation_pending: { label: "Invitation Pending", className: "bg-amber-50 text-amber-800 ring-amber-200" },
+  invitation_expired: { label: "Invitation Expired", className: "bg-rose-50 text-rose-700 ring-rose-200" },
+  deactivated: { label: "Deactivated", className: "bg-slate-100 text-slate-600 ring-slate-200" },
+};
+
+function accountStatus(user: ManagedUser): AccountStatus {
+  if (user.account_status) return user.account_status;
+  if (!user.is_active) return "deactivated";
+  if (user.invitation_pending) return "invitation_pending";
+  return "active";
+}
 
 function permissionLabel(key: string): string {
   const [module, action] = key.split(":");
@@ -81,6 +119,23 @@ function roleBadgeClass(key: string): string {
     default:
       return "bg-slate-100 text-slate-600 ring-slate-200";
   }
+}
+
+function StatusBadge({ status }: { status: AccountStatus }) {
+  const meta = STATUS_META[status];
+  return (
+    <span className={`inline-flex items-center whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${meta.className}`}>
+      {meta.label}
+    </span>
+  );
+}
+
+function RoleBadge({ role, label }: { role: string; label?: string }) {
+  return (
+    <span className={`inline-flex items-center whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${roleBadgeClass(role)}`}>
+      {label ?? role}
+    </span>
+  );
 }
 
 async function api<T>(url: string, options?: RequestInit): Promise<{ ok: boolean; status: number; data: T & { error?: string; fields?: Record<string, string> } }> {
@@ -113,7 +168,7 @@ const EMPTY_FORM: FormState = {
   email: "",
   phone: "",
   job_title: "",
-  role: "employee",
+  role: "user",
   location_ids: [],
   all_locations: false,
   hire_date: "",
@@ -139,17 +194,23 @@ export function UsersPermissionsConsole({
   const [users, setUsers] = useState<ManagedUser[]>(initialUsers);
   const [roles, setRoles] = useState<Role[]>(initialRoles);
   const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"all" | AccountStatus>("all");
   const [form, setForm] = useState<FormState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [activityFor, setActivityFor] = useState<ManagedUser | null>(null);
   const [activity, setActivity] = useState<Activity[]>([]);
-  const [link, setLink] = useState<{ name: string; url: string } | null>(null);
+  const [link, setLink] = useState<LinkState | null>(null);
+  const [confirm, setConfirm] = useState<ConfirmState | null>(null);
+  const [roleDialog, setRoleDialog] = useState<{ user: ManagedUser; role: string } | null>(null);
+  const [locationsDialog, setLocationsDialog] = useState<{ user: ManagedUser; locationIds: string[]; allLocations: boolean } | null>(null);
   const [editingRole, setEditingRole] = useState<Role | null>(null);
   const [rolePermissions, setRolePermissions] = useState<Set<string>>(new Set());
   const [roleName, setRoleName] = useState("");
   const [roleDescription, setRoleDescription] = useState("");
+  // Links live only in this tab's memory so a token is never rendered or persisted in the UI.
+  const inviteCache = useRef<Record<string, { url: string; expiresAt: string }>>({});
 
   const refresh = useCallback(async () => {
     const result = await api<{ users: ManagedUser[]; roles: Role[] }>("/api/admin/users");
@@ -161,23 +222,25 @@ export function UsersPermissionsConsole({
 
   const filtered = useMemo(() => {
     const term = search.trim().toLowerCase();
-    if (!term) return users;
-    return users.filter((user) =>
-      [user.name, user.email, user.job_title ?? "", user.role_label ?? user.role, ...(user.locations ?? []).map((l) => l.name)]
+    return users.filter((user) => {
+      if (statusFilter !== "all" && accountStatus(user) !== statusFilter) return false;
+      if (!term) return true;
+      return [user.name, user.email, user.job_title ?? "", user.role_label ?? user.role, ...(user.locations ?? []).map((l) => l.name)]
         .join(" ")
         .toLowerCase()
-        .includes(term),
-    );
-  }, [users, search]);
+        .includes(term);
+    });
+  }, [users, search, statusFilter]);
 
   function flash(message: string) {
     setNotice(message);
-    window.setTimeout(() => setNotice(null), 5000);
+    window.setTimeout(() => setNotice(null), 6000);
   }
 
   function openAdd() {
     setError(null);
-    setForm({ ...EMPTY_FORM });
+    const defaultRole = roles.find((role) => role.key === "user")?.key ?? roles[0]?.key ?? "user";
+    setForm({ ...EMPTY_FORM, role: defaultRole });
   }
 
   function openEdit(user: ManagedUser) {
@@ -218,59 +281,151 @@ export function UsersPermissionsConsole({
     };
     const result = form.id
       ? await api<{ user: ManagedUser }>(`/api/admin/users/${form.id}`, { method: "PATCH", body: JSON.stringify(payload) })
-      : await api<{ user: ManagedUser; invitationUrl?: string }>("/api/admin/users", { method: "POST", body: JSON.stringify(payload) });
+      : await api<{ user: ManagedUser; invitationUrl?: string; invitationExpiresAt?: string; emailDelivery?: EmailDelivery }>("/api/admin/users", { method: "POST", body: JSON.stringify(payload) });
     setBusy(false);
     if (!result.ok) {
       const fields = result.data.fields ? Object.values(result.data.fields).join(" ") : "";
       setError(`${result.data.error ?? "Unable to save the user."} ${fields}`.trim());
       return;
     }
-    const invitationUrl = (result.data as { invitationUrl?: string }).invitationUrl;
-    if (!form.id && invitationUrl) {
-      const name = `${form.first_name} ${form.last_name}`.trim();
-      setLink({ name, url: invitationUrl });
+    const createdInvitation = result.data as {
+      user: ManagedUser;
+      invitationUrl?: string;
+      invitationExpiresAt?: string;
+      emailDelivery?: EmailDelivery;
+    };
+    if (!form.id && createdInvitation.invitationUrl) {
+      const created = createdInvitation.user;
+      const expiresAt = createdInvitation.invitationExpiresAt ?? new Date(Date.now() + 72 * 3600 * 1000).toISOString();
+      const delivered = Boolean(createdInvitation.emailDelivery?.ok);
+      inviteCache.current[created.id] = {
+        url: createdInvitation.invitationUrl,
+        expiresAt,
+      };
+      setLink({
+        kind: "invitation",
+        user: created,
+        url: createdInvitation.invitationUrl,
+        expiresAt,
+        notice: delivered
+          ? `Invitation email sent to ${created.email}. The raw link is hidden for security — copy or open it directly if needed.`
+          : "Invitation created, but the email could not be delivered. Copy or open the secure link and share it with the employee directly.",
+      });
+      flash(delivered ? "Employee added and invitation email sent." : "Employee added. Email delivery failed; share the secure link manually.");
+    } else {
+      flash("Employee updated.");
     }
     setForm(null);
-    flash(form.id ? "Employee updated." : "Employee added. Share the invitation link so they can set their own password.");
     await refresh();
   }
 
   async function runAction(user: ManagedUser, action: string, extra: Record<string, unknown> = {}) {
     setBusy(true);
     setError(null);
-    const result = await api<{ user?: ManagedUser; url?: string; emailStatus?: string }>(`/api/admin/users/${user.id}/actions`, {
+    const result = await api<{ user?: ManagedUser; url?: string; expiresAt?: string; ok?: boolean; emailDelivery?: EmailDelivery }>(`/api/admin/users/${user.id}/actions`, {
       method: "POST",
       body: JSON.stringify({ action, ...extra }),
     });
     setBusy(false);
     if (!result.ok) {
       setError(result.data.error ?? "Unable to complete the action.");
+      return false;
+    }
+    if (action === "resend_invitation" && result.data.url) {
+      const expiresAt = result.data.expiresAt ?? new Date(Date.now() + 72 * 3600 * 1000).toISOString();
+      inviteCache.current[user.id] = { url: result.data.url, expiresAt };
+      const delivered = Boolean(result.data.emailDelivery?.ok);
+      setLink({
+        kind: "invitation",
+        user,
+        url: result.data.url,
+        expiresAt,
+        notice: delivered
+          ? "A new invitation email was sent. The previous link has been invalidated."
+          : "A new invitation link was generated, but the email could not be delivered. The previous link has been invalidated. Share the secure link directly.",
+      });
+      flash(delivered ? "Invitation email sent. The previous link is now invalid." : "Invitation link regenerated. Email delivery failed; share the link manually.");
+    } else if (action === "initiate_recovery" && result.data.url) {
+      const expiresAt = result.data.expiresAt ?? new Date(Date.now() + 3600 * 1000).toISOString();
+      const delivered = Boolean(result.data.emailDelivery?.ok);
+      setLink({
+        kind: "recovery",
+        user,
+        url: result.data.url,
+        expiresAt,
+        notice: delivered
+          ? "A new password reset email was sent. The previous link has been invalidated."
+          : "A new password reset link was generated, but the email could not be delivered. The previous link has been invalidated. Share the secure link directly.",
+      });
+      flash(delivered ? "Password reset email sent. The previous link is now invalid." : "Password reset link generated. Email delivery failed; share the link manually.");
+    } else if (action === "revoke_invitation") {
+      delete inviteCache.current[user.id];
+      setLink(null);
+      flash(`Invitation link revoked for ${user.name}.`);
+    } else if (action === "deactivate") {
+      flash(`${user.name} deactivated. Active sessions were ended.`);
+    } else if (action === "activate") {
+      flash(`${user.name} reactivated.`);
+    } else if (action === "assign_role") {
+      flash(`Role updated for ${user.name}.`);
+    } else if (action === "assign_locations") {
+      flash(`Locations updated for ${user.name}.`);
+    } else {
+      flash("Done.");
+    }
+    await refresh();
+    return true;
+  }
+
+  async function copyUrl(url: string): Promise<boolean> {
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error("Clipboard unavailable");
+      await navigator.clipboard.writeText(url);
+      return true;
+    } catch {
+      setError("Could not copy automatically. Use Open Link, or copy it manually from the link action.");
+      return false;
+    }
+  }
+
+  async function copyInvitationFromMenu(user: ManagedUser) {
+    const cached = inviteCache.current[user.id];
+    if (cached && new Date(cached.expiresAt).getTime() > Date.now()) {
+      const ok = await copyUrl(cached.url);
+      if (ok) {
+        setLink({ kind: "invitation", user, url: cached.url, expiresAt: cached.expiresAt });
+        flash("Invitation link copied to clipboard.");
+      }
       return;
     }
-    if (result.data.url) setLink({ name: user.name, url: result.data.url });
-    flash(
-      action === "deactivate"
-        ? `${user.name} deactivated.`
-        : action === "activate"
-          ? `${user.name} activated.`
-          : action === "resend_invitation"
-            ? `Invitation regenerated. Email status: ${result.data.emailStatus ?? "queued"}.`
-            : action === "initiate_recovery"
-              ? `Password recovery link created. Email status: ${result.data.emailStatus ?? "queued"}.`
-              : action === "revoke_invitation"
-                ? "Unused invitation and recovery links revoked."
-                : "Done.",
-    );
+    setBusy(true);
+    setError(null);
+    const result = await api<{ url?: string; expiresAt?: string; emailDelivery?: EmailDelivery }>(`/api/admin/users/${user.id}/actions`, {
+      method: "POST",
+      body: JSON.stringify({ action: "resend_invitation" }),
+    });
+    setBusy(false);
+    if (!result.ok || !result.data.url) {
+      setError(result.data.error ?? "Unable to generate an invitation link.");
+      return;
+    }
+    const expiresAt = result.data.expiresAt ?? new Date(Date.now() + 72 * 3600 * 1000).toISOString();
+    const url = result.data.url;
+    const delivered = Boolean(result.data.emailDelivery?.ok);
+    inviteCache.current[user.id] = { url, expiresAt };
+    setLink({
+      kind: "invitation",
+      user,
+      url,
+      expiresAt,
+      notice: delivered
+        ? "A fresh invitation email was sent and the link was copied. Any previous link has been invalidated."
+        : "A fresh invitation link was generated to copy, but the email could not be delivered. Any previous link has been invalidated.",
+    });
+    const ok = await copyUrl(url);
+    if (ok) flash(delivered ? "Invitation email sent and link copied. The previous link is now invalid." : "Invitation link generated and copied. Email delivery failed; share the link manually.");
+    else flash(delivered ? "Invitation email sent. Use Open Link or try copying again." : "Invitation link generated. Email delivery failed; use Open Link or try copying again.");
     await refresh();
-  }
-
-  async function quickRole(user: ManagedUser, role: string) {
-    if (role === user.role) return;
-    await runAction(user, "assign_role", { role });
-  }
-
-  async function quickLocations(user: ManagedUser, locationIds: string[]) {
-    await runAction(user, "assign_locations", { location_ids: locationIds, all_locations: Boolean(user.all_locations) });
   }
 
   async function openActivity(user: ManagedUser) {
@@ -292,14 +447,7 @@ export function UsersPermissionsConsole({
       setRoleName(role.name);
       setRoleDescription(role.description ?? "");
     } else {
-      setEditingRole({
-        id: "",
-        key: "",
-        name: "",
-        description: "",
-        is_system: false,
-        permissions: [],
-      });
+      setEditingRole({ id: "", key: "", name: "", description: "", is_system: false, permissions: [] });
       setRolePermissions(new Set());
       setRoleName("");
       setRoleDescription("");
@@ -340,25 +488,12 @@ export function UsersPermissionsConsole({
     await refresh();
   }
 
-  async function copyLink(url: string) {
-    try {
-      await navigator.clipboard.writeText(url);
-      flash("Link copied.");
-    } catch {
-      flash("Select the link and copy it.");
-    }
-  }
-
-  useEffect(() => {
-    if (activityFor && activityFor.id) {
-      // Refresh activity when switching back from another tab.
-      if (tab !== "users") setActivityFor(null);
-    }
-  }, [tab, activityFor]);
+  const assignableRoles = roles.filter((role) => isMaster || (role.key !== "master_admin" && role.key !== "admin"));
+  const liveLinkUser = link ? users.find((item) => item.id === link.user.id) ?? link.user : null;
 
   return (
     <div className="space-y-4">
-      <div className="no-print flex flex-wrap gap-1.5">
+      <div className="no-print flex flex-wrap gap-1.5" role="tablist" aria-label="User management sections">
         {(
           [
             ["users", "Employees"],
@@ -369,10 +504,14 @@ export function UsersPermissionsConsole({
           <button
             key={value}
             type="button"
+            role="tab"
             onClick={() => setTab(value)}
-            className="btn-secondary btn-sm"
-            aria-pressed={tab === value}
-            aria-current={tab === value ? "page" : undefined}
+            className={
+              tab === value
+                ? "inline-flex min-h-[38px] items-center rounded-lg border border-brand-300 bg-brand-50 px-3 py-1.5 text-xs font-semibold text-brand-800"
+                : "inline-flex min-h-[38px] items-center rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+            }
+            aria-selected={tab === value}
           >
             {label}
           </button>
@@ -384,156 +523,222 @@ export function UsersPermissionsConsole({
           {notice}
         </div>
       ) : null}
-      {error ? (
+      {error && !form && !editingRole ? (
         <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-800">
           {error}
         </div>
       ) : null}
-      {link ? (
-        <div className="rounded-xl border border-brand-200 bg-brand-50 p-4">
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <p className="text-sm font-semibold text-brand-900">Secure link for {link.name}</p>
-              <p className="mt-1 text-xs text-brand-800">Single use, expires in 72 hours for invitations / 1 hour for recovery. The employee sets their own password.</p>
-            </div>
-            <button type="button" className="btn-tertiary btn-sm" onClick={() => setLink(null)}>
-              Close
-            </button>
-          </div>
-          <div className="mt-2 flex flex-col gap-2 sm:flex-row">
-            <input readOnly value={link.url} className="input min-w-0 flex-1 text-xs" onFocus={(e) => e.currentTarget.select()} />
-            <button type="button" className="btn-secondary" onClick={() => copyLink(link.url)}>
-              Copy link
-            </button>
-          </div>
-        </div>
+
+      {link && liveLinkUser ? (
+        <SecureLinkPanel
+          key={link.url}
+          kind={link.kind}
+          user={liveLinkUser}
+          expiresAt={link.expiresAt}
+          notice={link.notice}
+          busy={busy}
+          onCopy={() => copyUrl(link.url)}
+          onOpen={() => window.open(link.url, "_blank", "noopener,noreferrer")}
+          onResend={() => void runAction(liveLinkUser, "resend_invitation")}
+          onGenerateNew={() => {
+            if (link.kind === "recovery") void runAction(liveLinkUser, "initiate_recovery");
+            else void runAction(liveLinkUser, "resend_invitation");
+          }}
+          onRevoke={() =>
+            setConfirm({
+              title: "Revoke invitation link?",
+              message: `The current invitation link for ${liveLinkUser.name} will stop working immediately. You can generate a new link later.`,
+              confirmLabel: "Revoke Link",
+              tone: "danger",
+              onConfirm: async () => {
+                await runAction(liveLinkUser, "revoke_invitation");
+              },
+            })
+          }
+          onClose={() => setLink(null)}
+        />
       ) : null}
 
       {tab === "users" ? (
         <section className="card overflow-hidden">
-          <div className="flex flex-col gap-3 border-b border-slate-100 p-4 sm:flex-row sm:items-center sm:justify-between">
-            <div className="relative w-full sm:max-w-xs">
+          <div className="flex flex-col gap-2.5 border-b border-slate-100 p-3 sm:flex-row sm:items-center sm:justify-between sm:p-4">
+            <div className="flex min-w-0 flex-1 flex-col gap-2 sm:flex-row sm:items-center">
               <input
                 type="search"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search employees…"
-                className="input w-full"
+                className="input w-full sm:max-w-xs"
                 aria-label="Search employees"
               />
+              <select
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value as "all" | AccountStatus)}
+                className="input w-full sm:w-48"
+                aria-label="Filter by account status"
+              >
+                <option value="all">All statuses</option>
+                <option value="active">Active</option>
+                <option value="invitation_pending">Invitation Pending</option>
+                <option value="invitation_expired">Invitation Expired</option>
+                <option value="deactivated">Deactivated</option>
+              </select>
             </div>
-            <button type="button" className="btn-primary w-full sm:w-auto" onClick={openAdd}>
-              Add User
-            </button>
+            <div className="flex items-center justify-between gap-2 sm:justify-end">
+              <span className="text-xs text-slate-500">{filtered.length} of {users.length}</span>
+              <button type="button" className="btn-primary" onClick={openAdd}>
+                Add Employee
+              </button>
+            </div>
           </div>
 
           {/* Mobile cards */}
           <ul className="divide-y divide-slate-100 md:hidden">
-            {filtered.map((user) => (
-              <li key={user.id} className="p-4">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="truncate text-base font-semibold text-slate-900">{user.name}</p>
-                    <p className="truncate text-xs text-slate-500">{user.email}</p>
+            {filtered.map((user) => {
+              const status = accountStatus(user);
+              return (
+                <li key={user.id} className="p-3.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-semibold text-slate-900">{user.name}</p>
+                      <p className="truncate text-xs text-slate-500">{user.email}</p>
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                        <StatusBadge status={status} />
+                        <RoleBadge role={user.role} label={user.role_label} />
+                      </div>
+                    </div>
+                    <EmployeeActionsMenu
+                      user={user}
+                      roles={roles}
+                      actorRole={actorRole}
+                      actorId={actorId}
+                      busy={busy}
+                      onEdit={() => openEdit(user)}
+                      onRole={() => setRoleDialog({ user, role: user.role })}
+                      onLocations={() =>
+                        setLocationsDialog({
+                          user,
+                          locationIds: (user.locations ?? []).map((l) => l.id),
+                          allLocations: Boolean(user.all_locations),
+                        })
+                      }
+                      onResend={() => void runAction(user, "resend_invitation")}
+                      onCopyInvitation={() => void copyInvitationFromMenu(user)}
+                      onResetPassword={() => void runAction(user, "initiate_recovery")}
+                      onViewActivity={() => void openActivity(user)}
+                      onDeactivate={() =>
+                        setConfirm({
+                          title: `Deactivate ${user.name}?`,
+                          message: "They will lose access immediately and any active sessions will be ended. You can reactivate the account later.",
+                          confirmLabel: "Deactivate Account",
+                          tone: "danger",
+                          onConfirm: async () => {
+                            await runAction(user, "deactivate");
+                          },
+                        })
+                      }
+                      onReactivate={() => void runAction(user, "activate")}
+                    />
                   </div>
-                  <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${roleBadgeClass(user.role)}`}>
-                    {user.role_label ?? user.role}
-                  </span>
-                </div>
-                <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
-                  <dt className="text-slate-400">Job title</dt>
-                  <dd className="text-slate-700">{user.job_title || "—"}</dd>
-                  <dt className="text-slate-400">Locations</dt>
-                  <dd className="text-slate-700">{user.all_locations ? "All locations" : (user.locations ?? []).map((l) => l.name).join(", ") || "—"}</dd>
-                  <dt className="text-slate-400">Status</dt>
-                  <dd className={user.is_active ? "font-semibold text-emerald-700" : "font-semibold text-rose-700"}>
-                    {user.is_active ? "Active" : "Deactivated"}
-                    {user.invitation_pending ? <span className="ml-1 font-normal text-amber-700">· Invite pending{user.invitation_delivery_status ? ` · Email ${user.invitation_delivery_status}` : ""}</span> : null}
-                  </dd>
-                  <dt className="text-slate-400">Last login</dt>
-                  <dd className="text-slate-700">{user.last_login_at ? formatDateTime(user.last_login_at) : "Never"}</dd>
-                  <dt className="text-slate-400">Added</dt>
-                  <dd className="text-slate-700">{formatDateTime(user.created_at)}</dd>
-                </dl>
-                <UserActions
-                  user={user}
-                  roles={roles}
-                  locations={locations}
-                  actorRole={actorRole}
-                  actorId={actorId}
-                  busy={busy}
-                  onEdit={() => openEdit(user)}
-                  onRole={(role) => quickRole(user, role)}
-                  onLocations={(ids) => quickLocations(user, ids)}
-                  onAction={(action) => runAction(user, action)}
-                  onActivity={() => openActivity(user)}
-                />
-              </li>
-            ))}
+                  <dl className="mt-2.5 grid grid-cols-2 gap-x-3 gap-y-1.5 border-t border-slate-100 pt-2.5 text-xs">
+                    <dt className="text-slate-400">Job title</dt>
+                    <dd className="truncate text-slate-700">{user.job_title || "—"}</dd>
+                    <dt className="text-slate-400">Locations</dt>
+                    <dd className="truncate text-slate-700" title={locationText(user)}>{locationText(user)}</dd>
+                    <dt className="text-slate-400">Last login</dt>
+                    <dd className="text-slate-700">{user.last_login_at ? formatDateTime(user.last_login_at) : "Never"}</dd>
+                    <dt className="text-slate-400">Date added</dt>
+                    <dd className="text-slate-700">{formatDate(user.created_at)}</dd>
+                  </dl>
+                </li>
+              );
+            })}
+            {filtered.length === 0 ? <li className="p-8 text-center text-sm text-slate-500">No employees match your search.</li> : null}
           </ul>
 
-          {/* Desktop table */}
+          {/* Desktop / tablet table */}
           <div className="hidden overflow-x-auto md:block">
-            <table className="w-full text-left text-sm">
+            <table className="w-full min-w-[1120px] table-fixed text-left text-sm" data-employee-table="1">
               <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
                 <tr>
-                  <th className="px-4 py-2.5">Employee</th>
-                  <th className="px-4 py-2.5">Job title</th>
-                  <th className="px-4 py-2.5">Locations</th>
-                  <th className="px-4 py-2.5">Role</th>
-                  <th className="px-4 py-2.5">Status</th>
-                  <th className="px-4 py-2.5">Last login</th>
-                  <th className="px-4 py-2.5">Added</th>
-                  <th className="w-[200px] px-4 py-2.5">Actions</th>
+                  <th className="w-[15%] px-3 py-2.5 font-semibold">Employee</th>
+                  <th className="w-[17%] px-3 py-2.5 font-semibold">Email</th>
+                  <th className="w-[12%] px-3 py-2.5 font-semibold">Job Title</th>
+                  <th className="w-[14%] px-3 py-2.5 font-semibold">Dealership Locations</th>
+                  <th className="w-[11%] px-3 py-2.5 font-semibold">Role</th>
+                  <th className="w-[11%] px-3 py-2.5 font-semibold">Account Status</th>
+                  <th className="w-[10%] px-3 py-2.5 font-semibold">Last Login</th>
+                  <th className="w-[7%] px-3 py-2.5 font-semibold">Date Added</th>
+                  <th className="w-[3%] px-2 py-2.5 text-right font-semibold"><span className="sr-only">Actions</span></th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {filtered.map((user) => (
-                  <tr key={user.id} className="align-top">
-                    <td className="px-4 py-3">
-                      <p className="font-semibold text-slate-900">{user.name}</p>
-                      <p className="text-xs text-slate-500">{user.email}</p>
-                    </td>
-                    <td className="px-4 py-3 text-slate-700">{user.job_title || "—"}</td>
-                    <td className="px-4 py-3 text-xs text-slate-700">
-                      {user.all_locations ? "All locations" : (user.locations ?? []).map((l) => l.name).join(", ") || "—"}
-                    </td>
-                    <td className="px-4 py-3">
-                      <span className={`inline-block rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${roleBadgeClass(user.role)}`}>
-                        {user.role_label ?? user.role}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3">
-                      <span className={user.is_active ? "font-semibold text-emerald-700" : "font-semibold text-rose-700"}>
-                        {user.is_active ? "Active" : "Deactivated"}
-                      </span>
-                      {user.invitation_pending ? <p className="text-[11px] text-amber-700">Invite pending{user.invitation_delivery_status ? ` · Email ${user.invitation_delivery_status}` : ""}</p> : null}
-                    </td>
-                    <td className="px-4 py-3 text-xs text-slate-600">{user.last_login_at ? formatDateTime(user.last_login_at) : "Never"}</td>
-                    <td className="px-4 py-3 text-xs text-slate-600">{formatDateTime(user.created_at)}</td>
-                    <td className="w-[200px] px-4 py-3">
-                      <UserActions
-                        user={user}
-                        roles={roles}
-                        locations={locations}
-                        actorRole={actorRole}
-                        actorId={actorId}
-                        busy={busy}
-                        compact
-                        onEdit={() => openEdit(user)}
-                        onRole={(role) => quickRole(user, role)}
-                        onLocations={(ids) => quickLocations(user, ids)}
-                        onAction={(action) => runAction(user, action)}
-                        onActivity={() => openActivity(user)}
-                      />
-                    </td>
-                  </tr>
-                ))}
+                {filtered.map((user) => {
+                  const status = accountStatus(user);
+                  return (
+                    <tr key={user.id} className="h-[56px] align-middle hover:bg-slate-50/60" data-employee-row={user.id}>
+                      <td className="px-3 py-2.5">
+                        <p className="truncate font-semibold text-slate-900" title={user.name}>{user.name}</p>
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <p className="truncate text-xs text-slate-600" title={user.email}>{user.email}</p>
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <p className="truncate text-xs text-slate-700" title={user.job_title ?? ""}>{user.job_title || "—"}</p>
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <p className="truncate text-xs text-slate-700" title={locationText(user)}>{locationText(user)}</p>
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <RoleBadge role={user.role} label={user.role_label} />
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <StatusBadge status={status} />
+                      </td>
+                      <td className="px-3 py-2.5 text-xs text-slate-600">
+                        {user.last_login_at ? formatDateTime(user.last_login_at) : "Never"}
+                      </td>
+                      <td className="px-3 py-2.5 text-xs text-slate-600">{formatDate(user.created_at)}</td>
+                      <td className="px-2 py-2.5 text-right">
+                        <EmployeeActionsMenu
+                          user={user}
+                          roles={roles}
+                          actorRole={actorRole}
+                          actorId={actorId}
+                          busy={busy}
+                          onEdit={() => openEdit(user)}
+                          onRole={() => setRoleDialog({ user, role: user.role })}
+                          onLocations={() =>
+                            setLocationsDialog({
+                              user,
+                              locationIds: (user.locations ?? []).map((l) => l.id),
+                              allLocations: Boolean(user.all_locations),
+                            })
+                          }
+                          onResend={() => void runAction(user, "resend_invitation")}
+                          onCopyInvitation={() => void copyInvitationFromMenu(user)}
+                          onResetPassword={() => void runAction(user, "initiate_recovery")}
+                          onViewActivity={() => void openActivity(user)}
+                          onDeactivate={() =>
+                            setConfirm({
+                              title: `Deactivate ${user.name}?`,
+                              message: "They will lose access immediately and any active sessions will be ended. You can reactivate the account later.",
+                              confirmLabel: "Deactivate Account",
+                              tone: "danger",
+                              onConfirm: async () => {
+                                await runAction(user, "deactivate");
+                              },
+                            })
+                          }
+                          onReactivate={() => void runAction(user, "activate")}
+                        />
+                      </td>
+                    </tr>
+                  );
+                })}
                 {filtered.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="px-4 py-8 text-center text-sm text-slate-500">
-                      No employees match your search.
-                    </td>
+                    <td colSpan={9} className="px-4 py-8 text-center text-sm text-slate-500">No employees match your search.</td>
                   </tr>
                 ) : null}
               </tbody>
@@ -549,9 +754,7 @@ export function UsersPermissionsConsole({
               Permissions are enforced on the server for every request. Employees always keep access to their own time clock, timesheets, weekly summaries, earnings and payments.
             </p>
             {isMaster ? (
-              <button type="button" className="btn-primary" onClick={() => openRole(null)}>
-                New Custom Role
-              </button>
+              <button type="button" className="btn-primary" onClick={() => openRole(null)}>New Custom Role</button>
             ) : (
               <span className="text-xs font-medium text-slate-500">Only a Master Administrator can change permissions.</span>
             )}
@@ -581,16 +784,12 @@ export function UsersPermissionsConsole({
                       <summary className="cursor-pointer text-xs font-semibold text-brand-700">View permissions</summary>
                       <ul className="mt-2 flex flex-wrap gap-1">
                         {role.permissions.map((perm) => (
-                          <li key={perm} className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-700">
-                            {permissionLabel(perm)}
-                          </li>
+                          <li key={perm} className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-700">{permissionLabel(perm)}</li>
                         ))}
                       </ul>
                     </details>
                     {isMaster ? (
-                      <button type="button" className="btn-secondary mt-3" onClick={() => openRole(role)}>
-                        Edit permissions
-                      </button>
+                      <button type="button" className="btn-secondary mt-3" onClick={() => openRole(role)}>Edit permissions</button>
                     ) : null}
                   </>
                 ) : null}
@@ -607,10 +806,8 @@ export function UsersPermissionsConsole({
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/40 sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-label={form.id ? "Edit employee" : "Add employee"}>
           <form onSubmit={saveForm} className="max-h-[92vh] w-full overflow-y-auto rounded-t-2xl bg-white p-4 shadow-xl sm:max-w-2xl sm:rounded-2xl sm:p-5">
             <div className="flex items-center justify-between">
-              <h2 className="text-lg font-bold text-slate-900">{form.id ? "Edit Employee" : "Add User"}</h2>
-              <button type="button" className="btn-tertiary btn-sm" onClick={() => setForm(null)}>
-                Close
-              </button>
+              <h2 className="text-lg font-bold text-slate-900">{form.id ? "Edit Employee" : "Add Employee"}</h2>
+              <button type="button" className="btn-tertiary btn-sm" onClick={() => setForm(null)}>Close</button>
             </div>
             <p className="mt-1 text-xs text-slate-500">
               {form.id
@@ -642,11 +839,9 @@ export function UsersPermissionsConsole({
                 <label className="label" htmlFor="u-role">Role</label>
                 <select id="u-role" className="input" value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>
                   {roles
-                    .filter((role) => (isMaster ? true : role.key !== "master_admin" && role.key !== "admin"))
+                    .filter((role) => isMaster || (role.key !== "master_admin" && role.key !== "admin"))
                     .map((role) => (
-                      <option key={role.key} value={role.key}>
-                        {role.name}
-                      </option>
+                      <option key={role.key} value={role.key}>{role.name}</option>
                     ))}
                 </select>
               </div>
@@ -698,14 +893,154 @@ export function UsersPermissionsConsole({
             </div>
             {error ? <p className="mt-3 text-sm font-medium text-rose-700" role="alert">{error}</p> : null}
             <div className="mt-4 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-              <button type="button" className="btn-secondary" onClick={() => setForm(null)}>
-                Cancel
-              </button>
-              <button type="submit" className="btn-primary" disabled={busy}>
-                {busy ? "Saving…" : form.id ? "Save Changes" : "Add User"}
-              </button>
+              <button type="button" className="btn-secondary" onClick={() => setForm(null)}>Cancel</button>
+              <button type="submit" className="btn-primary" disabled={busy}>{busy ? "Saving…" : form.id ? "Save Changes" : "Add Employee"}</button>
             </div>
           </form>
+        </div>
+      ) : null}
+
+      {/* Role change dialog */}
+      {roleDialog ? (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/40 sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-label={`Change role for ${roleDialog.user.name}`}>
+          <div className="w-full rounded-t-2xl bg-white p-4 shadow-xl sm:max-w-md sm:rounded-2xl sm:p-5">
+            <h2 className="text-base font-bold text-slate-900">Change Role</h2>
+            <p className="mt-1 text-xs text-slate-500">{roleDialog.user.name} · {roleDialog.user.email}</p>
+            <label className="label mt-3" htmlFor="change-role">Role</label>
+            <select id="change-role" className="input" value={roleDialog.role} onChange={(e) => setRoleDialog({ ...roleDialog, role: e.target.value })}>
+              {assignableRoles.map((role) => (
+                <option key={role.key} value={role.key}>{role.name}</option>
+              ))}
+            </select>
+            <p className="mt-2 text-[11px] text-slate-500">Changing a role updates permissions and ends the employee&apos;s active sessions.</p>
+            <div className="mt-4 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+              <button type="button" className="btn-secondary" onClick={() => setRoleDialog(null)}>Cancel</button>
+              <button
+                type="button"
+                className="btn-primary"
+                disabled={busy || roleDialog.role === roleDialog.user.role}
+                onClick={async () => {
+                  const { user, role } = roleDialog;
+                  setRoleDialog(null);
+                  await runAction(user, "assign_role", { role });
+                }}
+              >
+                Save Role
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Locations dialog */}
+      {locationsDialog ? (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/40 sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-label={`Manage locations for ${locationsDialog.user.name}`}>
+          <div className="w-full rounded-t-2xl bg-white p-4 shadow-xl sm:max-w-lg sm:rounded-2xl sm:p-5">
+            <h2 className="text-base font-bold text-slate-900">Manage Locations</h2>
+            <p className="mt-1 text-xs text-slate-500">{locationsDialog.user.name} · {locationsDialog.user.email}</p>
+            <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {locations.map((location) => {
+                const checked = locationsDialog.locationIds.includes(location.id);
+                return (
+                  <label key={location.id} className="flex min-h-[44px] items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-800">
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={(e) =>
+                        setLocationsDialog({
+                          ...locationsDialog,
+                          locationIds: e.target.checked
+                            ? [...locationsDialog.locationIds, location.id]
+                            : locationsDialog.locationIds.filter((id) => id !== location.id),
+                        })
+                      }
+                    />
+                    {location.name}
+                  </label>
+                );
+              })}
+            </div>
+            {isMaster ? (
+              <label className="mt-2 flex min-h-[44px] items-center gap-2 text-sm font-medium text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={locationsDialog.allLocations}
+                  onChange={(e) => setLocationsDialog({ ...locationsDialog, allLocations: e.target.checked })}
+                />
+                All dealership locations
+              </label>
+            ) : null}
+            <div className="mt-4 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+              <button type="button" className="btn-secondary" onClick={() => setLocationsDialog(null)}>Cancel</button>
+              <button
+                type="button"
+                className="btn-primary"
+                disabled={busy}
+                onClick={async () => {
+                  const { user, locationIds, allLocations } = locationsDialog;
+                  setLocationsDialog(null);
+                  await runAction(user, "assign_locations", { location_ids: locationIds, all_locations: allLocations });
+                }}
+              >
+                Save Locations
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Employee activity dialog */}
+      {activityFor ? (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/40 sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-label={`Activity for ${activityFor.name}`}>
+          <div className="max-h-[88vh] w-full overflow-y-auto rounded-t-2xl bg-white p-4 shadow-xl sm:max-w-2xl sm:rounded-2xl sm:p-5">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">Employee Activity</h2>
+                <p className="text-xs text-slate-500">{activityFor.name} · {activityFor.email}</p>
+              </div>
+              <button type="button" className="btn-tertiary btn-sm" onClick={() => setActivityFor(null)}>Close</button>
+            </div>
+            {activity.length === 0 ? (
+              <p className="mt-4 text-sm text-slate-500">No activity recorded for this employee yet.</p>
+            ) : (
+              <ul className="mt-3 divide-y divide-slate-100">
+                {activity.map((item) => (
+                  <li key={item.id} className="py-2.5">
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <p className="text-sm font-medium text-slate-900">{item.description ?? item.action_type}</p>
+                      <p className="text-[11px] text-slate-500">{formatDateTime(item.created_at)}</p>
+                    </div>
+                    <p className="mt-0.5 text-xs text-slate-500">{item.action_type} · by {item.actor_name ?? "System"}</p>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      ) : null}
+
+      {/* Confirmation dialog */}
+      {confirm ? (
+        <div className="fixed inset-0 z-[70] flex items-end justify-center bg-slate-900/40 sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-label={confirm.title}>
+          <div className="w-full rounded-t-2xl bg-white p-4 shadow-xl sm:max-w-md sm:rounded-2xl sm:p-5">
+            <h2 className="text-base font-bold text-slate-900">{confirm.title}</h2>
+            <p className="mt-2 text-sm text-slate-600">{confirm.message}</p>
+            <div className="mt-4 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+              <button type="button" className="btn-secondary" onClick={() => setConfirm(null)}>Cancel</button>
+              <button
+                type="button"
+                className={confirm.tone === "danger" ? "btn-danger" : "btn-primary"}
+                disabled={busy}
+                onClick={async () => {
+                  const action = confirm.onConfirm;
+                  setConfirm(null);
+                  await action();
+                }}
+              >
+                {confirm.confirmLabel}
+              </button>
+            </div>
+          </div>
         </div>
       ) : null}
 
@@ -715,9 +1050,7 @@ export function UsersPermissionsConsole({
           <form onSubmit={saveRole} className="max-h-[92vh] w-full overflow-y-auto rounded-t-2xl bg-white p-4 shadow-xl sm:max-w-3xl sm:rounded-2xl sm:p-5">
             <div className="flex items-center justify-between">
               <h2 className="text-lg font-bold text-slate-900">{editingRole.id ? `Edit ${editingRole.name}` : "New Custom Role"}</h2>
-              <button type="button" className="btn-tertiary btn-sm" onClick={() => setEditingRole(null)}>
-                Close
-              </button>
+              <button type="button" className="btn-tertiary btn-sm" onClick={() => setEditingRole(null)}>Close</button>
             </div>
             <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
@@ -755,12 +1088,8 @@ export function UsersPermissionsConsole({
             </div>
             {error ? <p className="mt-3 text-sm font-medium text-rose-700" role="alert">{error}</p> : null}
             <div className="mt-4 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-              <button type="button" className="btn-secondary" onClick={() => setEditingRole(null)}>
-                Cancel
-              </button>
-              <button type="submit" className="btn-primary" disabled={busy}>
-                {busy ? "Saving…" : "Save Role"}
-              </button>
+              <button type="button" className="btn-secondary" onClick={() => setEditingRole(null)}>Cancel</button>
+              <button type="submit" className="btn-primary" disabled={busy}>{busy ? "Saving…" : "Save Role"}</button>
             </div>
           </form>
         </div>
@@ -769,144 +1098,238 @@ export function UsersPermissionsConsole({
   );
 }
 
-function UserActions({
+function locationText(user: ManagedUser): string {
+  if (user.all_locations) return "All locations";
+  const names = (user.locations ?? []).map((l) => l.name);
+  return names.length > 0 ? names.join(", ") : "—";
+}
+
+function SecureLinkPanel({
+  kind,
   user,
-  roles,
-  locations,
+  expiresAt,
+  notice,
+  busy,
+  onCopy,
+  onOpen,
+  onResend,
+  onGenerateNew,
+  onRevoke,
+  onClose,
+}: {
+  kind: "invitation" | "recovery";
+  user: ManagedUser;
+  expiresAt: string;
+  notice?: string | null;
+  busy: boolean;
+  onCopy: () => Promise<boolean>;
+  onOpen: () => void;
+  onResend: () => void;
+  onGenerateNew: () => void;
+  onRevoke: () => void;
+  onClose: () => void;
+}) {
+  const [copied, setCopied] = useState(false);
+  const status = accountStatus(user);
+  const isInvitation = kind === "invitation";
+  const title = isInvitation ? "EMPLOYEE INVITATION" : "PASSWORD RESET LINK";
+
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 4000);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+
+  return (
+    <section className="rounded-xl border border-brand-200 bg-white p-3.5 shadow-sm sm:p-4" aria-label={title} data-secure-link-panel={kind}>
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-brand-700">{title}</p>
+          <dl className="mt-1.5 grid grid-cols-1 gap-x-6 gap-y-0.5 text-xs sm:grid-cols-2">
+            <div className="flex gap-1.5"><dt className="text-slate-500">Employee:</dt><dd className="truncate font-semibold text-slate-900">{user.name}</dd></div>
+            <div className="flex gap-1.5"><dt className="text-slate-500">Email:</dt><dd className="truncate text-slate-700">{user.email}</dd></div>
+            <div className="flex items-center gap-1.5"><dt className="text-slate-500">Status:</dt><dd><StatusBadge status={status} /></dd></div>
+            <div className="flex gap-1.5"><dt className="text-slate-500">Expires:</dt><dd className="font-medium text-slate-800">{formatDateTime(expiresAt)}</dd></div>
+          </dl>
+          <p className="mt-1.5 text-[11px] text-slate-500">
+            For security the link is hidden. It is single-use and validated on the server. Copy or open it directly.
+          </p>
+        </div>
+        <button type="button" className="btn-tertiary btn-sm shrink-0" onClick={onClose}>Close</button>
+      </div>
+
+      {notice ? (
+        <p className="mt-2.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800" role="status">{notice}</p>
+      ) : null}
+
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          className="btn-primary btn-sm"
+          disabled={busy}
+          onClick={async () => {
+            const ok = await onCopy();
+            if (ok) setCopied(true);
+          }}
+        >
+          {isInvitation ? "Copy Invitation Link" : "Copy Reset Link"}
+        </button>
+        <button type="button" className="btn-secondary btn-sm" disabled={busy} onClick={onOpen}>Open Link</button>
+        {isInvitation ? (
+          <>
+            <button type="button" className="btn-secondary btn-sm" disabled={busy} onClick={onResend}>Resend Invitation</button>
+            <button type="button" className="btn-danger btn-sm" disabled={busy} onClick={onRevoke}>Revoke</button>
+          </>
+        ) : (
+          <button type="button" className="btn-secondary btn-sm" disabled={busy} onClick={onGenerateNew}>Generate New Link</button>
+        )}
+        {copied ? <span className="text-xs font-semibold text-emerald-700" role="status">Copied to clipboard.</span> : null}
+      </div>
+    </section>
+  );
+}
+
+function EmployeeActionsMenu({
+  user,
   actorRole,
   actorId,
   busy,
-  compact,
   onEdit,
   onRole,
   onLocations,
-  onAction,
-  onActivity,
+  onResend,
+  onCopyInvitation,
+  onResetPassword,
+  onViewActivity,
+  onDeactivate,
+  onReactivate,
 }: {
   user: ManagedUser;
   roles: Role[];
-  locations: LocationOption[];
   actorRole: string;
   actorId: string;
   busy: boolean;
-  compact?: boolean;
   onEdit: () => void;
-  onRole: (role: string) => void;
-  onLocations: (locationIds: string[]) => void;
-  onAction: (action: string) => void;
-  onActivity: () => void;
+  onRole: () => void;
+  onLocations: () => void;
+  onResend: () => void;
+  onCopyInvitation: () => void;
+  onResetPassword: () => void;
+  onViewActivity: () => void;
+  onDeactivate: () => void;
+  onReactivate: () => void;
 }) {
-  const isMaster = actorRole === "master_admin";
   const isSelf = user.id === actorId;
   const isMasterTarget = user.role === "master_admin";
-  const protectedTarget = isMasterTarget && (isSelf || !isMaster);
-  const [locOpen, setLocOpen] = useState(false);
-  const [selectedLocations, setSelectedLocations] = useState<string[]>((user.locations ?? []).map((l) => l.id));
-  const buttonClass = compact ? "btn-secondary btn-sm" : "btn-secondary";
-  const dangerButtonClass = compact ? "btn-danger btn-sm" : "btn-danger";
+  const canManageTarget = canManageRole(actorRole, user.role);
+  const status = accountStatus(user);
+  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  const canEdit = isSelf || canManageTarget;
+  const canChangeRole = !isSelf && !isMasterTarget && canManageTarget;
+  const canLocations = isSelf || canManageTarget;
+  const canInvite = !isSelf && !isMasterTarget && user.is_active && (status === "invitation_pending" || status === "invitation_expired");
+  const canResetPassword = !isSelf && !isMasterTarget && user.is_active && canManageTarget;
+  const canDeactivate = !isSelf && !isMasterTarget && user.is_active && canManageTarget;
+  const canReactivate = !isSelf && !isMasterTarget && !user.is_active && canManageTarget;
+
+  function toggle(event: React.MouseEvent<HTMLButtonElement>) {
+    event.stopPropagation();
+    if (pos) {
+      setPos(null);
+      return;
+    }
+    const rect = event.currentTarget.getBoundingClientRect();
+    const menuWidth = 232;
+    setPos({
+      top: Math.min(rect.bottom + 6, Math.max(8, window.innerHeight - 360)),
+      left: Math.max(8, Math.min(rect.right - menuWidth, window.innerWidth - menuWidth - 8)),
+    });
+  }
+
+  useEffect(() => {
+    if (!pos) return;
+    const close = (event: Event) => {
+      if (event.type === "mousedown" && menuRef.current && event.target instanceof Node && menuRef.current.contains(event.target)) return;
+      if (event.type === "mousedown" && buttonRef.current && event.target instanceof Node && buttonRef.current.contains(event.target)) return;
+      setPos(null);
+    };
+    document.addEventListener("mousedown", close);
+    window.addEventListener("scroll", close, true);
+    window.addEventListener("resize", close);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("resize", close);
+    };
+  }, [pos]);
+
+  type Item = { label: string; onClick?: () => void; danger?: boolean; disabled?: boolean };
+  const items: Item[] = [];
+  if (canEdit) items.push({ label: "Edit Employee", onClick: onEdit });
+  if (canChangeRole) items.push({ label: "Change Role", onClick: onRole });
+  if (canLocations) items.push({ label: "Manage Locations", onClick: onLocations });
+  if (canInvite) {
+    items.push({ label: "Resend Invitation", onClick: onResend });
+    items.push({ label: "Copy Invitation Link", onClick: onCopyInvitation });
+  }
+  if (canResetPassword) items.push({ label: "Reset Password", onClick: onResetPassword });
+  items.push({ label: "View Activity", onClick: onViewActivity });
+  if (canDeactivate) items.push({ label: "Deactivate Account", onClick: onDeactivate, danger: true });
+  if (canReactivate) items.push({ label: "Reactivate Account", onClick: onReactivate });
+
+  if (items.length === 0) return null;
 
   return (
-    <div className={compact ? "flex flex-wrap gap-1.5" : "mt-3 flex flex-wrap gap-2"}>
-      <button type="button" className={buttonClass} disabled={busy} onClick={onEdit}>
-        Edit
+    <>
+      <button
+        ref={buttonRef}
+        type="button"
+        aria-label={`Actions for ${user.name}`}
+        aria-haspopup="menu"
+        aria-expanded={Boolean(pos)}
+        disabled={busy}
+        onClick={toggle}
+        className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-transparent text-slate-500 transition-colors hover:border-slate-200 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400 disabled:opacity-50"
+      >
+        <svg viewBox="0 0 24 24" className="h-5 w-5" fill="currentColor" aria-hidden="true">
+          <circle cx="5" cy="12" r="1.8" />
+          <circle cx="12" cy="12" r="1.8" />
+          <circle cx="19" cy="12" r="1.8" />
+        </svg>
       </button>
-      {isSelf ? null : (
-        <>
-          <select
-            aria-label={`Role for ${user.name}`}
-            className="select-sm w-auto min-w-[7.5rem]"
-            value={user.role}
-            disabled={busy || protectedTarget}
-            onChange={(e) => onRole(e.target.value)}
-          >
-            {roles
-              .filter((role) => isMaster || (role.key !== "master_admin" && role.key !== "admin"))
-              .map((role) => (
-                <option key={role.key} value={role.key}>
-                  {role.name}
-                </option>
-              ))}
-          </select>
-          <button
-            type="button"
-            className={buttonClass}
-            disabled={busy}
-            onClick={() => {
-              setSelectedLocations((user.locations ?? []).map((l) => l.id));
-              setLocOpen((open) => !open);
-            }}
-          >
-            Locations
-          </button>
-          {user.is_active ? (
-            <button type="button" className={dangerButtonClass} disabled={busy || protectedTarget} onClick={() => onAction("deactivate")}>
-              Deactivate
-            </button>
-          ) : (
-            <button type="button" className={buttonClass} disabled={busy} onClick={() => onAction("activate")}>
-              Activate
-            </button>
-          )}
-          {!isMasterTarget ? (
-            <>
-              <button type="button" className={buttonClass} disabled={busy} onClick={() => onAction("resend_invitation")}>
-                Resend Invitation
-              </button>
-              <button type="button" className={buttonClass} disabled={busy} onClick={() => onAction("initiate_recovery")}>
-                Reset Password
-              </button>
-              {user.invitation_pending ? (
-                <button type="button" className={dangerButtonClass} disabled={busy} onClick={() => onAction("revoke_invitation")}>
-                  Revoke Invitation
-                </button>
-              ) : null}
-            </>
-          ) : null}
-          <button type="button" className={buttonClass} onClick={onActivity}>
-            Activity
-          </button>
-        </>
-      )}
-      {locOpen ? (
-        <div className="basis-full rounded-lg border border-slate-200 bg-slate-50 p-3">
-          <p className="text-xs font-semibold text-slate-700">Assigned dealership locations for {user.name}</p>
-          <div className="mt-2 flex flex-wrap gap-2">
-            {locations.map((location) => {
-              const checked = selectedLocations.includes(location.id);
-              return (
-                <label key={location.id} className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700">
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    onChange={(e) =>
-                      setSelectedLocations((prev) => (e.target.checked ? [...prev, location.id] : prev.filter((id) => id !== location.id)))
-                    }
-                  />
-                  {location.name}
-                </label>
-              );
-            })}
-          </div>
-          {user.all_locations ? <p className="mt-1 text-[11px] text-slate-500">Currently has All Locations access.</p> : null}
-          <div className="mt-2 flex gap-2">
+      {pos ? (
+        <div
+          ref={menuRef}
+          role="menu"
+          aria-label={`Actions for ${user.name}`}
+          className="fixed z-[60] max-h-[min(70vh,360px)] w-[232px] overflow-y-auto rounded-xl border border-slate-200 bg-white p-1.5 text-left shadow-xl"
+          style={{ top: pos.top, left: pos.left }}
+        >
+          {items.map((item, index) => (
             <button
+              key={item.label}
               type="button"
-              className="btn-primary"
-              disabled={busy}
+              role="menuitem"
+              disabled={busy || item.disabled}
               onClick={() => {
-                setLocOpen(false);
-                onLocations(selectedLocations);
+                setPos(null);
+                item.onClick?.();
               }}
+              className={`flex min-h-[38px] w-full items-center rounded-lg px-2.5 py-1.5 text-left text-xs font-medium transition-colors disabled:opacity-50 ${
+                item.danger
+                  ? "text-rose-700 hover:bg-rose-50"
+                  : "text-slate-700 hover:bg-slate-100 hover:text-slate-900"
+              } ${item.danger && index > 0 ? "mt-1 border-t border-slate-100 pt-2" : ""}`}
             >
-              Save locations
+              {item.label}
             </button>
-            <button type="button" className="btn-secondary" onClick={() => setLocOpen(false)}>
-              Cancel
-            </button>
-          </div>
+          ))}
         </div>
       ) : null}
-    </div>
+    </>
   );
 }
 
@@ -937,9 +1360,7 @@ function ActivityLogPanel({ users }: { users: ManagedUser[] }) {
         <select className="input w-full sm:w-64" value={selected} onChange={(e) => setSelected(e.target.value)} aria-label="Filter activity by employee">
           <option value="">All employees</option>
           {users.map((user) => (
-            <option key={user.id} value={user.id}>
-              {user.name}
-            </option>
+            <option key={user.id} value={user.id}>{user.name}</option>
           ))}
         </select>
       </div>
@@ -952,9 +1373,7 @@ function ActivityLogPanel({ users }: { users: ManagedUser[] }) {
               <p className="text-sm font-semibold text-slate-900">{item.description ?? item.action_type}</p>
               <p className="text-[11px] text-slate-500">{formatDateTime(item.created_at)}</p>
             </div>
-            <p className="mt-0.5 text-xs text-slate-500">
-              {item.action_type} · by {item.actor_name ?? "System"}
-            </p>
+            <p className="mt-0.5 text-xs text-slate-500">{item.action_type} · by {item.actor_name ?? "System"}</p>
             {item.previous_value || item.new_value ? (
               <p className="mt-1 break-words text-[11px] text-slate-500">
                 {item.previous_value ? `From: ${JSON.stringify(item.previous_value)}` : ""}

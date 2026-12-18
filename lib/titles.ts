@@ -1164,6 +1164,116 @@ export async function listTitleRecords(
 }
 
 
+export type WorkspaceTitleTransaction = {
+  id: string;
+  vehicle_id: string;
+  vin: string;
+  vehicle_label: string;
+  transaction_type: string;
+  title_transaction_type: string | null;
+  transaction_date: string;
+  previous_holder: string | null;
+  new_holder: string | null;
+  previous_location: string | null;
+  new_location: string | null;
+  party_type: string | null;
+  party_name: string | null;
+  customer_id: string | null;
+  customer_name: string | null;
+  dealer_id: string | null;
+  dealer_name: string | null;
+  bmv_location_name: string | null;
+  receipt_number: string | null;
+  submission_reference: string | null;
+  notes: string | null;
+  processing_status: string | null;
+  assigned_employee_name: string | null;
+  created_by_name: string | null;
+  attachment_count: number;
+  created_at: string;
+};
+
+/** Lists individual title transactions across all vehicles in the unified workspace. */
+export async function listTitleTransactionsWorkspace(
+  filters: {
+    search?: string;
+    locationScope?: LocationScope;
+    page?: number;
+    pageSize?: number;
+    sort?: string;
+  } = {},
+): Promise<{ transactions: WorkspaceTitleTransaction[]; total: number; page: number; pageSize: number; totalPages: number }> {
+  const search = (filters.search ?? "").trim().slice(0, 100);
+  const page = Number.isFinite(filters.page ?? 1) ? Math.max(Math.floor(filters.page ?? 1), 1) : 1;
+  const pageSize = Math.min(Math.max(filters.pageSize ?? 25, 1), 100);
+  const params: unknown[] = [search ? `%${search}%` : ""];
+  let scopeClause = "";
+  if (filters.locationScope) {
+    const scope = locationScopeClause(
+      "COALESCE(t.dealership_location_id, v.dealership_location_id)",
+      filters.locationScope,
+      params.length + 1,
+    );
+    params.push(...scope.params);
+    scopeClause = `AND ${scope.sql}`;
+  }
+  const orderBy =
+    filters.sort === "oldest"
+      ? "t.transaction_date ASC, t.created_at ASC"
+      : filters.sort === "type"
+        ? "t.transaction_type ASC, t.transaction_date DESC"
+        : filters.sort === "vin"
+          ? "v.vin ASC, t.transaction_date DESC"
+          : "t.transaction_date DESC, t.created_at DESC";
+  const where = `
+    FROM title_transactions t
+    JOIN vehicles v ON v.id = t.vehicle_id
+    LEFT JOIN title_records tr ON tr.vehicle_id = v.id AND tr.deleted_at IS NULL
+    LEFT JOIN customers c ON c.id = t.customer_id
+    LEFT JOIN dealers d ON d.id = t.dealer_id
+    LEFT JOIN bmv_locations b ON b.id = t.bmv_location_id
+    LEFT JOIN users u ON u.id = t.created_by
+    LEFT JOIN users au ON au.id = tr.assigned_employee_id
+    WHERE t.deleted_at IS NULL AND v.deleted_at IS NULL
+      AND ($1 = ''
+        OR t.id::text ILIKE $1
+        OR v.vin ILIKE $1
+        OR concat_ws(' ', v.year, v.make, v.model) ILIKE $1
+        OR COALESCE(t.transaction_type, '') ILIKE $1
+        OR COALESCE(t.notes, '') ILIKE $1
+        OR COALESCE(t.receipt_number, '') ILIKE $1
+        OR COALESCE(t.submission_reference, '') ILIKE $1
+        OR COALESCE(c.first_name || ' ' || c.last_name, '') ILIKE $1
+        OR COALESCE(d.name, '') ILIKE $1)
+      ${scopeClause}
+  `;
+  const limitIndex = params.length + 1;
+  const offsetIndex = params.length + 2;
+  const [rows, countRows] = await Promise.all([
+    query<WorkspaceTitleTransaction>(
+      `SELECT t.id, t.vehicle_id, v.vin, concat_ws(' ', v.year, v.make, v.model) AS vehicle_label,
+              t.transaction_type, t.title_transaction_type, t.transaction_date::text AS transaction_date,
+              t.previous_holder, t.new_holder, t.previous_location, t.new_location,
+              t.party_type, t.party_name, t.customer_id,
+              NULLIF(trim(concat_ws(' ', c.first_name, c.last_name)), '') AS customer_name,
+              t.dealer_id, d.name AS dealer_name,
+              COALESCE(t.bmv_location_name_snapshot, b.name) AS bmv_location_name,
+              t.receipt_number, t.submission_reference, t.notes,
+              tr.processing_status, au.name AS assigned_employee_name, u.name AS created_by_name,
+              (SELECT COUNT(*)::int FROM attachments a
+                WHERE a.entity_type = 'title_transaction' AND a.entity_id = t.id AND a.deleted_at IS NULL) AS attachment_count,
+              t.created_at
+         ${where}
+        ORDER BY ${orderBy}
+        LIMIT $${limitIndex} OFFSET $${offsetIndex}`,
+      [...params, pageSize, (page - 1) * pageSize],
+    ),
+    query<{ total: number }>(`SELECT COUNT(*)::int AS total ${where}`, params),
+  ]);
+  const total = countRows[0]?.total ?? 0;
+  return { transactions: rows, total, page, pageSize, totalPages: Math.max(1, Math.ceil(total / pageSize)) };
+}
+
 /* ------------------------------------------------------------------ BMV submission helpers */
 
 async function vehicleLabelFor(client: PoolClient, vehicleId: string): Promise<string> {

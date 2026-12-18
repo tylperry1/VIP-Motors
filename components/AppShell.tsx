@@ -142,6 +142,7 @@ export function AppShell({
 
   const perms = user.permissions ?? [];
   const isAdmin = can(perms, "users:manage") || can(perms, "administration:manage") || can(perms, "administration:edit");
+  const isMasterAdmin = user.role === "master_admin";
   const canSeeUsers = can(perms, "users:view") || isAdmin;
 
   const groups: NavGroup[] = [
@@ -153,11 +154,8 @@ export function AppShell({
         ...(can(perms, "vehicles:view") || can(perms, "titles:view")
           ? [{ href: "/vehicles", label: "Vehicles & Titles", icon: CarIcon }]
           : []),
-        ...(can(perms, "titles:view") ? [{ href: "/title-records", label: "Title Records", icon: FileIcon }] : []),
         ...(can(perms, "titles:view") ? [{ href: "/insurance", label: "Insurance Total Loss", icon: FileIcon }] : []),
         ...(can(perms, "customers:view") ? [{ href: "/customers", label: "Customers", icon: UsersIcon }] : []),
-        ...(can(perms, "transfers:view") ? [{ href: "/transfers", label: "Customer Title Transfers", icon: SendIcon }] : []),
-        ...(can(perms, "transfers:view") ? [{ href: "/title-deadlines", label: "Customer Title Deadlines", icon: ClockIcon }] : []),
         ...(can(perms, "bmv:view") ? [{ href: "/bmv-documents", label: "BMV Documents", icon: FileIcon }] : []),
       ],
     },
@@ -188,6 +186,7 @@ export function AppShell({
       label: "ADMINISTRATION",
       items: [
         ...(canSeeUsers ? [{ href: "/settings/admin/users", label: "User Management", icon: UsersIcon }] : []),
+        ...(isMasterAdmin ? [{ href: "/admin/email", label: "Email Template Library", icon: SendIcon }] : []),
         ...(can(perms, "administration:view") ? [{ href: "/settings/admin/email", label: "Email & Communications", icon: SendIcon }] : []),
         ...(can(perms, "administration:manage") ? [{ href: "/settings/admin/system-health", label: "System Health", icon: ClockIcon }] : []),
         ...(can(perms, "administration:manage") ? [{ href: "/settings/admin/insurance", label: "Insurance Configuration", icon: CarIcon }] : []),

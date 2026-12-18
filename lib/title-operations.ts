@@ -15,12 +15,8 @@ import { isAdminRole, type UserRole } from "./roles";
 import { isUuid, optionalText, text, validDateString } from "./validation";
 import { createTitleTransaction } from "./titles";
 import { businessDateIso } from "./timezone";
-import {
-  notifyMissingDocument,
-  notifyOutstandingException,
-  notifyTitleAssigned,
-  notifyTitleReturned,
-} from "./email-notifications";
+import { emailDateTime, emailOrigin, employeeEmailData, sendTemplateEmail } from "./email/service";
+import type { EmailDetail } from "./email/templates";
 
 export type TitleOpsActor = {
   id: string;
@@ -640,6 +636,75 @@ async function userById(id: unknown): Promise<{ id: string; name: string } | nul
   return rows[0] ?? null;
 }
 
+type TitleEmailContext = {
+  year: number | string;
+  make: string;
+  model: string;
+  vin: string;
+  user_id: string | null;
+  user_name: string | null;
+  user_email: string | null;
+  next_required_action: string | null;
+};
+
+async function titleEmailContext(vehicleId: string, recipientId?: string | null): Promise<TitleEmailContext | null> {
+  const rows = await query<TitleEmailContext>(
+    `SELECT v.year, v.make, v.model, v.vin,
+            u.id AS user_id, u.name AS user_name, u.email AS user_email,
+            tr.next_required_action
+       FROM vehicles v
+       LEFT JOIN title_records tr ON tr.vehicle_id = v.id AND tr.deleted_at IS NULL
+       LEFT JOIN users u ON u.id = COALESCE($2::uuid, tr.assigned_employee_id)
+      WHERE v.id = $1 AND v.deleted_at IS NULL
+      LIMIT 1`,
+    [vehicleId, recipientId ?? null],
+  );
+  return rows[0] ?? null;
+}
+
+async function sendTitleEmail(input: {
+  key: string;
+  vehicleId: string;
+  recipientId?: string | null;
+  actorId?: string | null;
+  nextAction: string;
+  extraDetails?: EmailDetail[];
+  extraValues?: Record<string, string>;
+}): Promise<void> {
+  try {
+    const ctx = await titleEmailContext(input.vehicleId, input.recipientId);
+    if (!ctx?.user_email) return;
+    const vehicleLabel = `${ctx.year} ${ctx.make} ${ctx.model}`;
+    const details: EmailDetail[] = [
+      { label: "Vehicle", value: vehicleLabel },
+      { label: "VIN", value: ctx.vin },
+      ...(input.extraDetails ?? []),
+    ];
+    const values: Record<string, string> = {
+      year: String(ctx.year),
+      make: ctx.make,
+      model: ctx.model,
+      vin: ctx.vin,
+      next_action: input.nextAction,
+      ...(input.extraValues ?? {}),
+    };
+    await sendTemplateEmail({
+      key: input.key,
+      to: { email: ctx.user_email, name: ctx.user_name },
+      origin: emailOrigin(),
+      actorId: input.actorId ?? null,
+      data: employeeEmailData({
+        recipientName: ctx.user_name,
+        actionUrl: `${emailOrigin()}/vehicles/${input.vehicleId}`,
+        details,
+        values,
+      }),
+    });
+  } catch (error) {
+    console.error("[title-email] failed", input.key, error instanceof Error ? error.message : "error");
+  }
+}
+
 export async function updateTitleOperations(
   vehicleId: string,
   actor: TitleOpsActor,
@@ -745,15 +810,35 @@ export async function updateTitleOperations(
       );
     }
   });
-  if (assignedId !== undefined && assignedId && assignedId !== current.assigned_employee_id) {
-    await notifyTitleAssigned({
+  if (assignedId && assignedId !== current.assigned_employee_id) {
+    const info = await query<{ previous_name: string | null }>(
+      `SELECT (SELECT name FROM users WHERE id = $1) AS previous_name`,
+      [current.assigned_employee_id],
+    );
+    const requiredAction = nextAction || "Review the title transaction and complete the next required action.";
+    const employeeName = (await userById(assignedId))?.name ?? "Team member";
+    const isReassignment = Boolean(current.assigned_employee_id);
+    const details: EmailDetail[] = [
+      { label: isReassignment ? "New assigned employee" : "Assigned employee", value: employeeName },
+      ...(isReassignment ? [{ label: "Previous assigned employee", value: info[0]?.previous_name ?? "Unassigned" }] : []),
+      { label: isReassignment ? "Reassigned by" : "Assigned by", value: actor.name },
+      { label: isReassignment ? "Reassignment date" : "Assignment date", value: emailDateTime(new Date().toISOString()) },
+      { label: "Next required action", value: requiredAction },
+    ];
+    await sendTitleEmail({
+      key: isReassignment ? "title_reassignment" : "title_assignment",
       vehicleId,
-      employeeId: assignedId,
+      recipientId: assignedId,
       actorId: actor.id,
-      reassigned: Boolean(current.assigned_employee_id),
-      status: stage || current.processing_status,
-      nextAction: nextAction ?? null,
-    }).catch(() => undefined);
+      nextAction: requiredAction,
+      extraDetails: details,
+      extraValues: {
+        assigned_employee_name: employeeName,
+        assigned_by_name: actor.name,
+        assigned_at: emailDateTime(new Date().toISOString()),
+        previous_assignee_name: info[0]?.previous_name ?? "Unassigned",
+      },
+    });
   }
   return getTitleOperationsBundle(vehicleId, scope);
 }
@@ -961,6 +1046,27 @@ async function completeTitleStageAction(
       ],
     );
   });
+  if (config.stage === "returned_to_dealership") {
+    const returnedOn = emailDateTime(new Date().toISOString());
+    const nextAction = "Review the title record and complete any remaining follow-up.";
+    await sendTitleEmail({
+      key: "title_returned",
+      vehicleId,
+      actorId: actor.id,
+      nextAction,
+      extraDetails: [
+        { label: "Returned on", value: rawDate },
+        { label: "Received by", value: newCustodian },
+        { label: "Next required action", value: nextAction },
+      ],
+      extraValues: {
+        returned_at: rawDate,
+        received_by_name: newCustodian,
+        next_action: nextAction,
+      },
+    });
+    void returnedOn;
+  }
   return getTitleOperationsBundle(vehicleId, scope);
 }
 
@@ -990,12 +1096,6 @@ export async function recordTitleReturn(
     dateColumn: "date_returned",
     reason: "Title returned from BMV",
   });
-  await notifyTitleReturned({
-    vehicleId,
-    actorId: actor.id,
-    status: "Returned to Dealership",
-    nextAction: "File title",
-  }).catch(() => undefined);
   return bundle;
 }
 
@@ -1088,30 +1188,31 @@ export async function createTitleException(
     );
     return inserted.rows[0].id;
   });
+  if (assigned) {
+    await sendTitleEmail({
+      key: "processing_exception",
+      vehicleId,
+      recipientId: assigned.id,
+      actorId: actor.id,
+      nextAction: "Review the exception and record a resolution.",
+      extraDetails: [
+        { label: "Exception type", value: TITLE_EXCEPTION_TYPES.label(type) },
+        { label: "Priority", value: TITLE_EXCEPTION_PRIORITIES.label(priority) },
+        { label: "Description", value: description },
+        { label: "Opened on", value: emailDateTime(new Date().toISOString()) },
+        { label: "Next required action", value: "Review the exception and record a resolution." },
+      ],
+      extraValues: {
+        exception_type: TITLE_EXCEPTION_TYPES.label(type),
+        priority: TITLE_EXCEPTION_PRIORITIES.label(priority),
+        exception_description: description,
+        opened_at: emailDateTime(new Date().toISOString()),
+      },
+    });
+  }
   const bundle = await getTitleOperationsBundle(vehicleId, scope);
   const found = bundle.exceptions.find((exception) => exception.id === id);
   if (!found) throw new ApiError(500, "Exception could not be loaded.");
-  const targetEmployee = assigned?.id ?? actor.id;
-  const missingDocument = type === "missing_documentation" || type === "missing_customer_documentation" || type === "missing_original_title";
-  if (missingDocument) {
-    await notifyMissingDocument({
-      vehicleId,
-      exceptionId: id,
-      employeeId: targetEmployee,
-      actorId: actor.id,
-      document: type === "missing_original_title" ? "Original title" : "Required documentation",
-      description,
-    }).catch(() => undefined);
-  } else {
-    await notifyOutstandingException({
-      vehicleId,
-      exceptionId: id,
-      employeeId: targetEmployee,
-      actorId: actor.id,
-      description,
-      priority,
-    }).catch(() => undefined);
-  }
   return found;
 }
 

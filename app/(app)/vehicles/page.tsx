@@ -5,6 +5,7 @@ import { BulkActionBar, BulkSelectCell, BulkSelectCheckbox, BulkSelectHeader, Bu
 import { FileIcon, PlusIcon, SearchIcon, UploadIcon } from "@/components/Icons";
 import { RecordLocationFilter } from "@/components/RecordLocationFilter";
 import { requirePageUser } from "@/lib/auth";
+import { accessHas, loadAccessContext } from "@/lib/access";
 import { canBulkArchive, canBulkPermanentDelete } from "@/lib/bulk-action-types";
 import {
   BMV_SUBMISSION_STATUSES,
@@ -13,6 +14,7 @@ import {
   TITLE_PROCESSING_STATUSES,
   TITLE_STATUSES,
   TITLE_TRANSACTION_CATEGORIES,
+  TITLE_TRANSACTION_TYPES,
   VEHICLE_STATUSES,
 } from "@/lib/constants";
 import { TitleBulkOperations } from "@/components/TitleBulkOperations";
@@ -22,6 +24,13 @@ import { query } from "@/lib/db";
 import { formatDate } from "@/lib/format";
 import { listLocations } from "@/lib/locations";
 import { resolveLocationFilter } from "@/lib/location-filter";
+import { listTitleTransactionsWorkspace } from "@/lib/titles";
+import {
+  WORKSPACE_VIEWS,
+  resolveWorkspaceView,
+  workspaceViewFilters,
+  workspaceViewLabel,
+} from "@/lib/title-workspace";
 import { listVehicles } from "@/lib/vehicles";
 
 export const dynamic = "force-dynamic";
@@ -52,12 +61,18 @@ type SearchParams = Promise<{
   bmvRejected?: string;
   overdueFollowUps?: string;
   waitingOn?: string;
+  view?: string;
+  sort?: string;
 }>;
 
 export default async function VehiclesPage({ searchParams }: { searchParams: SearchParams }) {
   const user = await requirePageUser();
+  const access = await loadAccessContext(user);
   const params = await searchParams;
   const truthy = (value?: string) => value === "1" || value === "true" || value === "yes";
+  const view = resolveWorkspaceView(params.view);
+  const transactionView = view === "all_title_transactions";
+  const viewFilters = workspaceViewFilters(view, user.id);
   const [location, allLocations, custodyLocations, employees, bmvLocations] = await Promise.all([
     resolveLocationFilter(params.locations),
     listLocations(),
@@ -90,8 +105,20 @@ export default async function VehiclesPage({ searchParams }: { searchParams: Sea
     bmvRejected: truthy(params.bmvRejected),
     overdueFollowUps: truthy(params.overdueFollowUps),
     waitingOn: params.waitingOn ?? "",
+    sort: params.sort ?? "",
+    ...viewFilters,
   };
-  const result = await listVehicles(filters);
+  const [result, transactionResult] = await Promise.all([
+    listVehicles(filters),
+    transactionView
+      ? listTitleTransactionsWorkspace({
+          search: params.search ?? "",
+          locationScope: location.scope,
+          page: Number(params.page ?? "1") || 1,
+          sort: params.sort ?? "",
+        })
+      : Promise.resolve(null),
+  ]);
   const physicalLocations = Array.from(
     new Set(
       [
@@ -138,8 +165,10 @@ export default async function VehiclesPage({ searchParams }: { searchParams: Sea
         <div className="min-w-0">
           <h1 className="text-2xl font-bold tracking-tight text-slate-900">Vehicles &amp; Titles</h1>
           <p className="mt-1 text-sm text-slate-500">
-            {result.total} vehicle{result.total === 1 ? "" : "s"} match {location.label} · Dealership location is the
-            originating deal; vehicle and title locations are filtered separately.
+            {workspaceViewLabel(view)} · {location.label}
+            {transactionView && transactionResult
+              ? ` · ${transactionResult.total} title transaction${transactionResult.total === 1 ? "" : "s"}`
+              : ` · ${result.total} vehicle${result.total === 1 ? "" : "s"}`}
           </p>
           {location.selection.kind === "location" ? (
             <p className="mt-1 text-xs text-slate-500">
@@ -149,8 +178,8 @@ export default async function VehiclesPage({ searchParams }: { searchParams: Sea
           ) : null}
         </div>
         <div className="grid w-full shrink-0 grid-cols-1 gap-2 min-[420px]:flex min-[420px]:flex-wrap min-[420px]:justify-end sm:w-auto">
-          <Link href="/title-records" className="btn-secondary w-full min-[420px]:w-auto">
-            <FileIcon /> Title Records
+          <Link href="/vehicles?view=all_title_transactions" className="btn-secondary w-full min-[420px]:w-auto">
+            <FileIcon /> All Title Transactions
           </Link>
           <Link href="/insurance" className="btn-secondary w-full min-[420px]:w-auto">
             Insurance Total Loss
@@ -164,7 +193,147 @@ export default async function VehiclesPage({ searchParams }: { searchParams: Sea
         </div>
       </div>
 
+      <nav aria-label="Vehicles and Titles views" className="mt-4 -mx-1 flex gap-1.5 overflow-x-auto px-1 pb-1" data-workspace-views="1">
+        {WORKSPACE_VIEWS.map((item) => {
+          const active = view === item.key;
+          return (
+            <Link
+              key={item.key}
+              href={item.key === "all_vehicles" ? "/vehicles" : `/vehicles?view=${item.key}`}
+              aria-current={active ? "page" : undefined}
+              data-workspace-view={item.key}
+              title={item.description}
+              className={`inline-flex min-h-[40px] shrink-0 items-center rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                active
+                  ? "border-brand-300 bg-brand-50 text-brand-800"
+                  : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+              }`}
+            >
+              {item.label}
+            </Link>
+          );
+        })}
+      </nav>
+
+      {accessHas(access, "transfers:view") ? (
+        <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-medium text-slate-500" data-title-workflows="1">
+          <span className="uppercase tracking-wide text-[10px] text-slate-400">Title workflows</span>
+          <Link href="/transfers" className="text-brand-700 underline-offset-2 hover:underline">Customer Title Transfers</Link>
+          <Link href="/title-deadlines" className="text-brand-700 underline-offset-2 hover:underline">Customer Title Deadlines</Link>
+        </div>
+      ) : null}
+
+      {transactionView && transactionResult ? (
+        <>
+          <form method="get" className="card mt-4 grid grid-cols-1 gap-3 p-4 sm:grid-cols-2 lg:grid-cols-4">
+            <input type="hidden" name="view" value="all_title_transactions" />
+            {location.pageTokens.map((token) => (
+              <input key={token} type="hidden" name="locations" value={token} />
+            ))}
+            <div className="sm:col-span-2">
+              <label htmlFor="tx-search" className="label">Search title transactions</label>
+              <div className="relative">
+                <SearchIcon className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <input
+                  id="tx-search"
+                  name="search"
+                  defaultValue={params.search ?? ""}
+                  className="input pl-9"
+                  placeholder="Transaction ID, VIN, vehicle, customer, dealer, receipt #…"
+                />
+              </div>
+            </div>
+            <div>
+              <label htmlFor="tx-sort" className="label">Sort</label>
+              <select id="tx-sort" name="sort" defaultValue={params.sort ?? "newest"} className="input">
+                <option value="newest">Newest first</option>
+                <option value="oldest">Oldest first</option>
+                <option value="type">Transaction type</option>
+                <option value="vin">VIN</option>
+              </select>
+            </div>
+            <div className="flex items-end gap-2">
+              <button type="submit" className="btn-primary flex-1">Filter</button>
+              <Link href="/vehicles?view=all_title_transactions" className="btn-secondary flex-1">Clear</Link>
+            </div>
+          </form>
+
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+            <span>
+              {transactionResult.total} transaction{transactionResult.total === 1 ? "" : "s"} · each transaction has its own ID and one vehicle can have many transactions.
+            </span>
+          </div>
+
+          <div className="card mt-3 overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[980px] text-left text-sm" data-title-transactions-table="1">
+                <thead>
+                  <tr className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
+                    <th className="px-4 py-3 font-semibold">Transaction ID</th>
+                    <th className="px-4 py-3 font-semibold">Vehicle / VIN</th>
+                    <th className="px-4 py-3 font-semibold">Type</th>
+                    <th className="px-4 py-3 font-semibold">Date</th>
+                    <th className="px-4 py-3 font-semibold">Customer / dealer</th>
+                    <th className="px-4 py-3 font-semibold">BMV office</th>
+                    <th className="px-4 py-3 font-semibold">Assigned</th>
+                    <th className="px-4 py-3 font-semibold">Files</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {transactionResult.transactions.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} className="px-4 py-10 text-center text-slate-500">No title transactions match these filters.</td>
+                    </tr>
+                  ) : (
+                    transactionResult.transactions.map((tx) => (
+                      <tr key={tx.id} className="hover:bg-slate-50/70">
+                        <td className="px-4 py-3">
+                          <Link href={`/vehicles/${tx.vehicle_id}?titleOps=1&tab=activity#tx-${tx.id}`} className="font-mono text-xs font-semibold text-brand-700 hover:underline">
+                            {tx.id.slice(0, 8)}
+                          </Link>
+                          <p className="text-[11px] text-slate-400">{formatDate(tx.created_at)}</p>
+                        </td>
+                        <td className="px-4 py-3">
+                          <Link href={`/vehicles/${tx.vehicle_id}`} className="font-semibold text-slate-900 hover:text-brand-700">
+                            {tx.vehicle_label}
+                          </Link>
+                          <p className="font-mono text-xs text-slate-500">{tx.vin}</p>
+                        </td>
+                        <td className="px-4 py-3">
+                          <Badge tone={TITLE_TRANSACTION_TYPES.tone(tx.transaction_type)}>
+                            {TITLE_TRANSACTION_TYPES.label(tx.transaction_type)}
+                          </Badge>
+                          {tx.title_transaction_type ? (
+                            <p className="mt-1 text-[11px] text-slate-500">{TITLE_TRANSACTION_CATEGORIES.label(tx.title_transaction_type)}</p>
+                          ) : null}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3 text-slate-600">{formatDate(tx.transaction_date)}</td>
+                        <td className="px-4 py-3 text-slate-600">{tx.customer_name || tx.dealer_name || tx.party_name || "—"}</td>
+                        <td className="px-4 py-3 text-slate-600">{tx.bmv_location_name || "—"}</td>
+                        <td className="px-4 py-3 text-slate-600">{tx.assigned_employee_name || "—"}</td>
+                        <td className="px-4 py-3 text-slate-600">{tx.attachment_count}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {transactionResult.totalPages > 1 ? (
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-sm">
+              <span className="text-slate-500">Page {transactionResult.page} of {transactionResult.totalPages}</span>
+              <div className="flex gap-2">
+                {transactionResult.page > 1 ? <Link href={pageHref(transactionResult.page - 1)} className="btn-secondary btn-sm">Previous</Link> : null}
+                {transactionResult.page < transactionResult.totalPages ? <Link href={pageHref(transactionResult.page + 1)} className="btn-secondary btn-sm">Next</Link> : null}
+              </div>
+            </div>
+          ) : null}
+        </>
+      ) : (
+      <>
       <form method="get" className="card mt-4 grid grid-cols-1 gap-4 p-4 sm:grid-cols-2 lg:grid-cols-4">
+        {view !== "all_vehicles" ? <input type="hidden" name="view" value={view} /> : null}
         <div className="sm:col-span-2">
           <label htmlFor="search" className="label">
             Search by VIN or vehicle
@@ -310,6 +479,18 @@ export default async function VehiclesPage({ searchParams }: { searchParams: Sea
         {filters.bmvRejected ? <input type="hidden" name="bmvRejected" value="1" /> : null}
         {filters.overdueFollowUps ? <input type="hidden" name="overdueFollowUps" value="1" /> : null}
         {filters.waitingOn ? <input type="hidden" name="waitingOn" value={filters.waitingOn} /> : null}
+        <div>
+          <label htmlFor="sort" className="label">Sort</label>
+          <select id="sort" name="sort" defaultValue={params.sort ?? "newest"} className="input">
+            <option value="newest">Newest first</option>
+            <option value="oldest">Oldest first</option>
+            <option value="updated">Recently updated</option>
+            <option value="year_desc">Year (newest)</option>
+            <option value="year_asc">Year (oldest)</option>
+            <option value="vin">VIN</option>
+          </select>
+        </div>
+        {view !== "all_vehicles" ? <input type="hidden" name="view" value={view} /> : null}
         <div className="flex flex-wrap items-center gap-2 sm:col-span-2 lg:col-span-4">
           <button type="submit" className="btn-primary flex-1 min-[420px]:flex-none">
             Filter
@@ -521,6 +702,8 @@ export default async function VehiclesPage({ searchParams }: { searchParams: Sea
           </div>
         </div>
       ) : null}
+      </>
+      )}
     </div>
     </BulkSelectionProvider>
   );

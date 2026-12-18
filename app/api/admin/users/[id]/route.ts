@@ -18,7 +18,7 @@ export async function GET(_request: Request, { params }: Params) {
     const rows = await query(
       `SELECT u.id, u.name, u.email, u.role, u.is_active, u.first_name, u.last_name, u.phone, u.job_title,
               u.hire_date, u.employee_notes, u.last_login_at, u.invitation_sent_at, u.must_accept_invite,
-              u.all_locations, u.created_at
+              u.invitation_accepted_at, u.activated_at, u.all_locations, u.created_at
          FROM users u WHERE u.id = $1 LIMIT 1`,
       [id],
     );

@@ -1,14 +1,12 @@
 import { createHash, randomBytes } from "node:crypto";
 import { ApiError } from "./api";
 import { query, withTransaction } from "./db";
-import { queueEmail } from "./email";
-import { notifyAccountStatus } from "./email-notifications";
-import { completePasswordReset } from "./password-reset";
 import { hashPassword } from "./password";
 import { isMasterAdminRole, roleLabel } from "./roles";
 import { ALL_PERMISSION_KEYS, IMPLICIT_SELF_PERMISSIONS, PERMISSION_MODULES } from "./permissions";
 import { logUserActivity } from "./user-activity";
 import { isUuid, optionalText, text } from "./validation";
+import { emailDateTime, emailOrigin, employeeEmailData, sendTemplateEmail, type EmailDeliveryResult } from "./email/service";
 
 /* ------------------------------------------------------------------ types */
 
@@ -34,9 +32,11 @@ export type ManagedUser = {
   last_login_at?: string | null;
   invitation_sent_at?: string | null;
   invitation_pending?: boolean;
-  invitation_revoked_at?: string | null;
+  invitation_created_at?: string | null;
   invitation_expires_at?: string | null;
-  invitation_delivery_status?: string | null;
+  invitation_accepted_at?: string | null;
+  activated_at?: string | null;
+  account_status?: "active" | "invitation_pending" | "invitation_expired" | "deactivated";
   all_locations?: boolean;
   locations?: Array<{ id: string; name: string }>;
 };
@@ -64,17 +64,23 @@ function toIso(value: unknown): string | null {
   return new Date(String(value)).toISOString();
 }
 
+function expiryHours(envName: string, fallback: number): number {
+  const raw = Number(process.env[envName]);
+  if (!Number.isFinite(raw) || raw <= 0) return fallback;
+  return Math.min(Math.max(raw, 0.25), 24 * 30);
+}
+
 /** The invitation token is random, single-use and only its hash is stored. */
-async function issueInvitation(client: import("pg").PoolClient, userId: string, actorId: string, expiresHours = 72): Promise<{ token: string; expiresAt: string }> {
-  // Invalidate every older unused invitation/recovery token for this user,
-  // regardless of which administrator issued it.
+async function issueInvitation(client: import("pg").PoolClient, userId: string, actorId: string, expiresHours?: number): Promise<{ token: string; expiresAt: string }> {
+  const hours = expiresHours ?? expiryHours("INVITATION_EXPIRES_HOURS", 72);
+  // Every earlier unused link for this user is revoked before a new one is issued.
   await client.query(
     "UPDATE password_reset_tokens SET used_at = now() WHERE user_id = $1 AND used_at IS NULL",
     [userId],
   );
   const token = randomBytes(32).toString("hex");
   const tokenHash = createHash("sha256").update(token).digest("hex");
-  const expiresAt = new Date(Date.now() + expiresHours * 60 * 60 * 1000);
+  const expiresAt = new Date(Date.now() + hours * 60 * 60 * 1000);
   await client.query(
     `INSERT INTO password_reset_tokens (user_id, token_hash, expires_at, created_by)
      VALUES ($1, $2, $3, $4)`,
@@ -85,64 +91,6 @@ async function issueInvitation(client: import("pg").PoolClient, userId: string, 
 
 export function inviteUrlFor(origin: string, token: string): string {
   return `${origin}/reset-password?token=${token}`;
-}
-
-/** Queues an invitation or recovery email after the token transaction commits. */
-async function queueAccountLinkEmail(input: {
-  userId: string;
-  name: string;
-  email: string;
-  origin: string;
-  token: string;
-  kind: "invitation" | "recovery";
-  expiresLabel: string;
-}): Promise<string> {
-  const tokenHash = createHash("sha256").update(input.token).digest("hex");
-  const result = await queueEmail({
-    type: input.kind === "invitation" ? "employee_invitation" : "password_reset",
-    to: input.email,
-    toName: input.name,
-    userId: input.userId,
-    variables: {
-      name: input.name || "there",
-      action_url: inviteUrlFor(input.origin, input.token),
-      expires_in: input.expiresLabel,
-    },
-    idempotencyKey: `${input.kind}:${input.userId}:${tokenHash.slice(0, 24)}`,
-    critical: true,
-    attemptNow: true,
-  }).catch((error) => {
-    console.error("[user-management] invitation email queue failed", input.kind, error instanceof Error ? error.message : "unknown");
-    return { id: null, status: "failed", duplicate: false };
-  });
-  return result.status;
-}
-
-export async function revokeInvitation(actor: UsersActor, userId: string, ip?: string | null): Promise<{ revoked: boolean }> {
-  if (!isUuid(userId)) throw new ApiError(404, "User not found.");
-  const rows = await query<{ id: string; name: string; email: string; role: string; is_active: boolean }>(
-    "SELECT id, name, email, role, is_active FROM users WHERE id = $1 LIMIT 1",
-    [userId],
-  );
-  const target = rows[0];
-  if (!target) throw new ApiError(404, "User not found.");
-  if (!(await canActorManageTarget(actor, target))) throw new ApiError(403, "You cannot manage this account.");
-  const revoked = await withTransaction(async (client) => {
-    const updatedTokens = await client.query(
-      "UPDATE password_reset_tokens SET used_at = now() WHERE user_id = $1 AND used_at IS NULL RETURNING id",
-      [userId],
-    );
-    await client.query("UPDATE users SET invitation_revoked_at = now() WHERE id = $1", [userId]);
-    return updatedTokens.rows.length > 0;
-  });
-  await logUserActivity({
-    actorId: actor.id, actorName: actor.name, actorEmail: actor.email,
-    affectedUserId: userId, affectedUserName: target.name,
-    actionType: "user.invitation_revoked",
-    description: `Unused invitation or recovery links revoked for ${target.email}.`,
-    ip,
-  });
-  return { revoked };
 }
 
 async function canActorManageTarget(actor: UsersActor, target: { id: string; role: string; is_active?: boolean }): Promise<boolean> {
@@ -167,51 +115,75 @@ export async function listManagedUsers(): Promise<{ users: ManagedUser[]; roles:
       employee_notes: string | null;
       last_login_at: unknown;
       invitation_sent_at: unknown;
+      invitation_accepted_at: unknown;
+      activated_at: unknown;
       must_accept_invite: boolean;
-      invitation_revoked_at: unknown;
-      invitation_expires_at: unknown;
-      invitation_delivery_status: string | null;
       all_locations: boolean;
+      invitation_created_at: unknown;
+      invitation_expires_at: unknown;
     }
   >(
     `SELECT u.id, u.name, u.email, u.role, COALESCE(u.role_key, u.role) AS role_key, u.is_active, u.created_at,
             u.first_name, u.last_name, u.phone, u.job_title, u.hire_date, u.employee_notes,
-            u.last_login_at, u.invitation_sent_at, u.must_accept_invite, u.invitation_revoked_at, u.all_locations,
-            (SELECT max(t.expires_at) FROM password_reset_tokens t WHERE t.user_id = u.id AND t.used_at IS NULL AND t.expires_at > now()) AS invitation_expires_at,
-            (SELECT d.status FROM email_deliveries d WHERE d.user_id = u.id AND d.email_type IN ('employee_invitation','password_reset') ORDER BY d.created_at DESC LIMIT 1) AS invitation_delivery_status,
+            u.last_login_at, u.invitation_sent_at, u.invitation_accepted_at, u.activated_at,
+            u.must_accept_invite, u.all_locations,
+            latest_invite.created_at AS invitation_created_at,
+            latest_invite.expires_at AS invitation_expires_at,
             COALESCE((
               SELECT jsonb_agg(jsonb_build_object('id', l.id, 'name', l.name) ORDER BY l.name)
                 FROM user_locations ul JOIN locations l ON l.id = ul.location_id
                WHERE ul.user_id = u.id
             ), '[]'::jsonb) AS locations
        FROM users u
+       LEFT JOIN LATERAL (
+         SELECT t.created_at, t.expires_at
+           FROM password_reset_tokens t
+          WHERE t.user_id = u.id AND t.used_at IS NULL
+          ORDER BY t.created_at DESC
+          LIMIT 1
+       ) latest_invite ON true
       ORDER BY u.is_active DESC, u.created_at ASC`,
   );
   const roles = await listRoles();
-  const users: ManagedUser[] = rows.map((row) => ({
-    id: row.id,
-    name: row.name,
-    email: row.email,
-    role: row.role_key || row.role,
-    role_key: row.role_key || row.role,
-    role_label: roles.find((role) => role.key === (row.role_key || row.role))?.name ?? roleLabel(row.role),
-    is_active: row.is_active,
-    created_at: toIso(row.created_at) ?? "",
-    first_name: row.first_name,
-    last_name: row.last_name,
-    phone: row.phone,
-    job_title: row.job_title,
-    hire_date: row.hire_date,
-    employee_notes: row.employee_notes,
-    last_login_at: toIso(row.last_login_at),
-    invitation_sent_at: toIso(row.invitation_sent_at),
-    invitation_revoked_at: toIso(row.invitation_revoked_at),
-    invitation_expires_at: toIso(row.invitation_expires_at),
-    invitation_delivery_status: row.invitation_delivery_status,
-    invitation_pending: Boolean(row.must_accept_invite) && !row.invitation_revoked_at && Boolean(row.invitation_expires_at),
-    all_locations: row.all_locations,
-    locations: Array.isArray(row.locations) ? (row.locations as Array<{ id: string; name: string }>) : [],
-  }));
+  const now = Date.now();
+  const users: ManagedUser[] = rows.map((row) => {
+    const invitationExpiresAt = toIso(row.invitation_expires_at);
+    const invitationPending = Boolean(row.is_active && row.must_accept_invite);
+    const invitationExpired = invitationPending && (!invitationExpiresAt || new Date(invitationExpiresAt).getTime() <= now);
+    const accountStatus: ManagedUser["account_status"] = !row.is_active
+      ? "deactivated"
+      : !invitationPending
+        ? "active"
+        : invitationExpired
+          ? "invitation_expired"
+          : "invitation_pending";
+    return {
+      id: row.id,
+      name: row.name,
+      email: row.email,
+      role: row.role_key || row.role,
+      role_key: row.role_key || row.role,
+      role_label: roles.find((role) => role.key === (row.role_key || row.role))?.name ?? roleLabel(row.role),
+      is_active: row.is_active,
+      created_at: toIso(row.created_at) ?? "",
+      first_name: row.first_name,
+      last_name: row.last_name,
+      phone: row.phone,
+      job_title: row.job_title,
+      hire_date: row.hire_date,
+      employee_notes: row.employee_notes,
+      last_login_at: toIso(row.last_login_at),
+      invitation_sent_at: toIso(row.invitation_sent_at),
+      invitation_pending: invitationPending && !invitationExpired,
+      invitation_created_at: invitationPending ? toIso(row.invitation_created_at) : null,
+      invitation_expires_at: invitationPending ? invitationExpiresAt : null,
+      invitation_accepted_at: toIso(row.invitation_accepted_at),
+      activated_at: toIso(row.activated_at),
+      account_status: accountStatus,
+      all_locations: row.all_locations,
+      locations: Array.isArray(row.locations) ? (row.locations as Array<{ id: string; name: string }>) : [],
+    };
+  });
   return { users, roles };
 }
 
@@ -411,7 +383,7 @@ export async function createManagedUser(
   input: CreateUserInput,
   origin: string,
   ip?: string | null,
-): Promise<{ user: ManagedUser; invitationUrl?: string; invitationExpiresAt?: string; invitationEmailStatus?: string }> {
+): Promise<{ user: ManagedUser; invitationUrl?: string; invitationExpiresAt?: string; emailDelivery?: EmailDeliveryResult | null; emailStatus?: string }> {
   const firstName = text(input.first_name ?? input.firstName);
   const lastName = text(input.last_name ?? input.lastName);
   const email = text(input.email).toLowerCase();
@@ -520,6 +492,9 @@ export async function createManagedUser(
       );
     }
     const invitation = input.send_invitation === false ? null : await issueInvitation(client, userId, actor.id);
+    if (!invitation) {
+      await client.query("UPDATE users SET activated_at = COALESCE(activated_at, now()) WHERE id = $1", [userId]);
+    }
     return { userId, invitation };
   });
 
@@ -534,17 +509,7 @@ export async function createManagedUser(
     newValue: { name, email, role, locationIds, jobTitle, hireDate: hireDate || null, is_active: isActive },
     ip,
   });
-  let invitationEmailStatus: string | undefined;
   if (result.invitation) {
-    invitationEmailStatus = await queueAccountLinkEmail({
-      userId: result.userId,
-      name,
-      email,
-      origin,
-      token: result.invitation.token,
-      kind: "invitation",
-      expiresLabel: "72 hours",
-    });
     await logUserActivity({
       actorId: actor.id,
       actorName: actor.name,
@@ -552,18 +517,34 @@ export async function createManagedUser(
       affectedUserId: result.userId,
       affectedUserName: name,
       actionType: "user.invitation_sent",
-      description: `Invitation email queued for ${email}.`,
-      newValue: { email, expiresAt: result.invitation.expiresAt, emailStatus: invitationEmailStatus },
+      description: `Invitation link created for ${email}.`,
+      newValue: { email, expiresAt: result.invitation.expiresAt },
       ip,
     });
   }
   const { users } = await listManagedUsers();
   const user = users.find((item) => item.id === result.userId) as ManagedUser;
+  const invitationUrl = result.invitation ? inviteUrlFor(origin, result.invitation.token) : undefined;
+  let emailDelivery: EmailDeliveryResult | null = null;
+  if (result.invitation && invitationUrl) {
+    emailDelivery = await sendTemplateEmail({
+      key: "employee_invitation",
+      to: { email, name },
+      origin,
+      actorId: actor.id,
+      data: employeeEmailData({
+        recipientName: name,
+        actionUrl: invitationUrl,
+        expiresAt: result.invitation.expiresAt,
+      }),
+    }).catch(() => null);
+  }
   return {
     user,
-    invitationUrl: result.invitation ? inviteUrlFor(origin, result.invitation.token) : undefined,
+    invitationUrl,
     invitationExpiresAt: result.invitation?.expiresAt,
-    invitationEmailStatus,
+    emailDelivery,
+    emailStatus: emailDelivery?.status,
   };
 }
 
@@ -645,6 +626,9 @@ export async function updateManagedUser(
     if (nextRole !== targetRoleKey || nextActive !== target.is_active) {
       await client.query("UPDATE users SET session_version = session_version + 1 WHERE id = $1", [userId]);
     }
+    if (nextActive && !target.is_active) {
+      await client.query("UPDATE users SET activated_at = COALESCE(activated_at, now()) WHERE id = $1", [userId]);
+    }
   });
 
   if (nextRole !== targetRoleKey) {
@@ -681,7 +665,20 @@ export async function updateManagedUser(
   }
 
   if (nextActive !== target.is_active) {
-    await notifyAccountStatus({ userId, active: nextActive, actorId: actor.id }).catch(() => undefined);
+    const changedAt = emailDateTime(new Date().toISOString());
+    await sendTemplateEmail({
+      key: nextActive ? "account_activated" : "account_deactivated",
+      to: { email: target.email, name },
+      actorId: actor.id,
+      data: employeeEmailData({
+        recipientName: name,
+        actionUrl: nextActive ? `${emailOrigin()}/login` : null,
+        details: nextActive
+          ? [{ label: "Activation date", value: changedAt }]
+          : [{ label: "Deactivation date", value: changedAt }],
+        values: nextActive ? { activated_at: changedAt } : { deactivated_at: changedAt },
+      }),
+    }).catch(() => null);
   }
 
   const { users } = await listManagedUsers();
@@ -768,7 +765,7 @@ export async function resendInvitation(
   userId: string,
   origin: string,
   ip?: string | null,
-): Promise<{ url: string; expiresAt: string; emailStatus?: string }> {
+): Promise<{ url: string; expiresAt: string; emailDelivery: EmailDeliveryResult; emailStatus: string }> {
   if (!isUuid(userId)) throw new ApiError(404, "User not found.");
   const rows = await query<{ id: string; name: string; email: string; role: string; is_active: boolean }>(
     "SELECT id, name, email, role, is_active FROM users WHERE id = $1 LIMIT 1",
@@ -787,24 +784,27 @@ export async function resendInvitation(
     );
     return issued;
   });
-  const emailStatus = await queueAccountLinkEmail({
-    userId,
-    name: target.name,
-    email: target.email,
-    origin,
-    token: invitation.token,
-    kind: "invitation",
-    expiresLabel: "72 hours",
-  });
   await logUserActivity({
     actorId: actor.id, actorName: actor.name, actorEmail: actor.email,
     affectedUserId: userId, affectedUserName: target.name,
     actionType: "user.invitation_resent",
     description: `Invitation resent to ${target.email}.`,
-    newValue: { email: target.email, expiresAt: invitation.expiresAt, emailStatus },
+    newValue: { email: target.email, expiresAt: invitation.expiresAt },
     ip,
   });
-  return { url: inviteUrlFor(origin, invitation.token), expiresAt: invitation.expiresAt, emailStatus };
+  const url = inviteUrlFor(origin, invitation.token);
+  const emailDelivery = await sendTemplateEmail({
+    key: "employee_invitation",
+    to: { email: target.email, name: target.name },
+    origin,
+    actorId: actor.id,
+    data: employeeEmailData({
+      recipientName: target.name,
+      actionUrl: url,
+      expiresAt: invitation.expiresAt,
+    }),
+  }).catch(() => ({ ok: false, status: "failed" as const, error: "Email delivery failed." }));
+  return { url, expiresAt: invitation.expiresAt, emailDelivery, emailStatus: emailDelivery.status };
 }
 
 export async function createRecoveryLink(
@@ -812,7 +812,7 @@ export async function createRecoveryLink(
   userId: string,
   origin: string,
   ip?: string | null,
-): Promise<{ url: string; expiresAt: string; emailStatus?: string }> {
+): Promise<{ url: string; expiresAt: string; emailDelivery: EmailDeliveryResult; emailStatus: string }> {
   if (!isUuid(userId)) throw new ApiError(404, "User not found.");
   const rows = await query<{ id: string; name: string; email: string; role: string; is_active: boolean }>(
     "SELECT id, name, email, role, is_active FROM users WHERE id = $1 LIMIT 1",
@@ -822,34 +822,114 @@ export async function createRecoveryLink(
   if (!target) throw new ApiError(404, "User not found.");
   if (!target.is_active) throw new ApiError(400, "This user is deactivated.");
   if (!(await canActorManageTarget(actor, target))) throw new ApiError(403, "You cannot generate a recovery link for this account.");
-  const result = await withTransaction(async (client) => issueInvitation(client, userId, actor.id, 1));
-  const emailStatus = await queueAccountLinkEmail({
-    userId,
-    name: target.name,
-    email: target.email,
-    origin,
-    token: result.token,
-    kind: "recovery",
-    expiresLabel: "60 minutes",
-  });
+  const result = await withTransaction(async (client) =>
+    issueInvitation(client, userId, actor.id, expiryHours("RECOVERY_EXPIRES_HOURS", 1)),
+  );
   await logUserActivity({
     actorId: actor.id, actorName: actor.name, actorEmail: actor.email,
     affectedUserId: userId, affectedUserName: target.name,
     actionType: "user.password_recovery_initiated",
-    description: `Password recovery email queued for ${target.email}.`,
-    newValue: { email: target.email, expiresAt: result.expiresAt, emailStatus },
+    description: `Password recovery link created for ${target.email}.`,
+    newValue: { email: target.email, expiresAt: result.expiresAt },
     ip,
   });
-  return { url: inviteUrlFor(origin, result.token), expiresAt: result.expiresAt, emailStatus };
+  const url = inviteUrlFor(origin, result.token);
+  const emailDelivery = await sendTemplateEmail({
+    key: "password_reset",
+    to: { email: target.email, name: target.name },
+    origin,
+    actorId: actor.id,
+    data: employeeEmailData({
+      recipientName: target.name,
+      actionUrl: url,
+      expiresAt: result.expiresAt,
+    }),
+  }).catch(() => ({ ok: false, status: "failed" as const, error: "Email delivery failed." }));
+  return { url, expiresAt: result.expiresAt, emailDelivery, emailStatus: emailDelivery.status };
+}
+
+/** Revokes every unused invitation or recovery link for one employee. */
+export async function revokeInvitationLinks(
+  actor: UsersActor,
+  userId: string,
+  ip?: string | null,
+): Promise<{ revoked: number }> {
+  if (!isUuid(userId)) throw new ApiError(404, "User not found.");
+  const rows = await query<{ id: string; name: string; email: string; role: string }>(
+    "SELECT id, name, email, role FROM users WHERE id = $1 LIMIT 1",
+    [userId],
+  );
+  const target = rows[0];
+  if (!target) throw new ApiError(404, "User not found.");
+  if (!(await canActorManageTarget(actor, target))) throw new ApiError(403, "You cannot manage this account.");
+  const result = await withTransaction(async (client) => {
+    const updated = await client.query<{ id: string }>(
+      "UPDATE password_reset_tokens SET used_at = now() WHERE user_id = $1 AND used_at IS NULL RETURNING id",
+      [userId],
+    );
+    await client.query("UPDATE users SET invitation_revoked_at = now() WHERE id = $1", [userId]);
+    return updated.rows;
+  });
+  await logUserActivity({
+    actorId: actor.id, actorName: actor.name, actorEmail: actor.email,
+    affectedUserId: userId, affectedUserName: target.name,
+    actionType: "user.invitation_revoked",
+    description: `Unused invitation or recovery links revoked for ${target.email}.`,
+    newValue: { revokedCount: result.length },
+    ip,
+  });
+  return { revoked: result.length };
 }
 
 /** Completes an invitation or recovery: the user chooses their own password. */
 export async function acceptInvitation(token: string, password: string): Promise<{ userId: string }> {
-  const result = await completePasswordReset(token, password);
+  if (!/^[a-f0-9]{64}$/.test(token)) throw new ApiError(400, "This link is invalid or has already been used.");
+  const tokenHash = createHash("sha256").update(token).digest("hex");
+  const passwordHash = await hashPassword(password);
+  const userId = await withTransaction(async (client) => {
+    const rows = await client.query<{ id: string; user_id: string; expires_at: string; used_at: string | null }>(
+      "SELECT id, user_id, expires_at, used_at FROM password_reset_tokens WHERE token_hash = $1 FOR UPDATE LIMIT 1",
+      [tokenHash],
+    );
+    const record = rows.rows[0];
+    if (!record || record.used_at) throw new ApiError(400, "This link is invalid or has already been used.");
+    if (new Date(record.expires_at).getTime() < Date.now()) throw new ApiError(400, "This link has expired. Ask an administrator for a new one.");
+    const consumed = await client.query<{ id: string }>(
+      "UPDATE password_reset_tokens SET used_at = now() WHERE id = $1 AND used_at IS NULL RETURNING id",
+      [record.id],
+    );
+    if (!consumed.rows[0]) throw new ApiError(400, "This link is invalid or has already been used.");
+    await client.query(
+      `UPDATE users
+          SET password_hash = $2, must_accept_invite = false,
+              invitation_accepted_at = COALESCE(invitation_accepted_at, now()),
+              activated_at = COALESCE(activated_at, now()),
+              invitation_revoked_at = NULL,
+              session_version = session_version + 1
+        WHERE id = $1`,
+      [record.user_id, passwordHash],
+    );
+    await client.query("UPDATE password_reset_tokens SET used_at = now() WHERE user_id = $1 AND used_at IS NULL AND id <> $2", [record.user_id, record.id]);
+    return record.user_id;
+  });
   await logUserActivity({
-    affectedUserId: result.userId,
+    affectedUserId: userId,
     actionType: "user.credentials_established",
     description: "Employee set their own password through an invitation or recovery link.",
   });
-  return { userId: result.userId };
+  const account = await query<{ name: string; email: string }>("SELECT name, email FROM users WHERE id = $1 LIMIT 1", [userId]);
+  if (account[0]) {
+    const changedAt = emailDateTime(new Date().toISOString());
+    await sendTemplateEmail({
+      key: "account_activated",
+      to: { email: account[0].email, name: account[0].name },
+      data: employeeEmailData({
+        recipientName: account[0].name,
+        actionUrl: `${emailOrigin()}/login`,
+        details: [{ label: "Activation date", value: changedAt }],
+        values: { activated_at: changedAt },
+      }),
+    }).catch(() => null);
+  }
+  return { userId };
 }

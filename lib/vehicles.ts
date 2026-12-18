@@ -141,6 +141,7 @@ export type VehicleFilters = {
   bmvRejected?: boolean;
   overdueFollowUps?: boolean;
   waitingOn?: string;
+  sort?: string;
 };
 
 function buildWhere(filters: VehicleFilters) {
@@ -189,6 +190,7 @@ function buildWhere(filters: VehicleFilters) {
     ready_for_bmv: ["ready_for_bmv"],
     submitted_to_bmv: ["submitted_to_bmv", "bmv_pending", "bmv_approved"],
     awaiting_return: ["awaiting_return", "returned_to_dealership", "ready_for_filing", "filed_stored"],
+    awaiting_returned_title: ["awaiting_return", "bmv_approved"],
   };
   if (filters.processingGroup && groupMap[filters.processingGroup]) {
     add("t.processing_status = ANY($?::text[])", groupMap[filters.processingGroup]);
@@ -274,6 +276,15 @@ function buildWhere(filters: VehicleFilters) {
   return { params, where, page, pageSize };
 }
 
+const VEHICLE_SORTS: Record<string, string> = {
+  newest: "v.created_at DESC",
+  oldest: "v.created_at ASC",
+  updated: "v.updated_at DESC",
+  year_desc: "v.year DESC, v.make ASC, v.model ASC",
+  year_asc: "v.year ASC, v.make ASC, v.model ASC",
+  vin: "v.vin ASC",
+};
+
 export async function listVehicles(filters: VehicleFilters): Promise<{
   vehicles: Vehicle[];
   total: number;
@@ -282,11 +293,12 @@ export async function listVehicles(filters: VehicleFilters): Promise<{
   totalPages: number;
 }> {
   const { params, where, page, pageSize } = buildWhere(filters);
+  const orderBy = VEHICLE_SORTS[filters.sort ?? ""] ?? VEHICLE_SORTS.newest;
   const limitIndex = params.length + 1;
   const offsetIndex = params.length + 2;
   const [rows, countRows] = await Promise.all([
     query<Vehicle>(
-      `${SELECT} ${where} ORDER BY v.created_at DESC LIMIT $${limitIndex} OFFSET $${offsetIndex}`,
+      `${SELECT} ${where} ORDER BY ${orderBy} LIMIT $${limitIndex} OFFSET $${offsetIndex}`,
       [...params, pageSize, (page - 1) * pageSize],
     ),
     query<{ total: number }>(
