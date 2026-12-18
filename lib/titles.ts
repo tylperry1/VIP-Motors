@@ -5,6 +5,7 @@ import {
   PARTY_TYPES,
   STATE_CODES,
   TITLE_HOLDERS,
+  TITLE_TRANSACTION_CATEGORY_VALUES,
   TITLE_STATUSES,
   TITLE_TRANSACTION_TYPES,
   TRANSACTION_TITLE_STATUS,
@@ -33,7 +34,32 @@ export type TitleRecord = {
   notes: string | null;
   created_at: string;
   updated_at: string;
+  processing_status?: string;
+  title_transaction_type?: string | null;
+  assigned_employee_id?: string | null;
+  status_entered_at?: string;
+  next_required_action?: string | null;
+  physical_location?: string | null;
+  physical_custodian?: string | null;
+  physical_custodian_user_id?: string | null;
+  physical_location_verified?: boolean;
+  physical_location_updated_at?: string | null;
+  previous_physical_location?: string | null;
+  previous_physical_custodian?: string | null;
 };
+
+function processingStageForLegacyStatus(status: string): string {
+  switch (status) {
+    case "waiting_to_receive": return "awaiting_original_title";
+    case "at_bmv": return "submitted_to_bmv";
+    case "with_customer": return "completed";
+    case "with_dealer": return "awaiting_return";
+    case "sent_out": return "awaiting_return";
+    case "issue": return "exception_needs_attention";
+    case "completed": return "completed";
+    default: return "title_received";
+  }
+}
 
 export type TransactionAttachment = {
   id: string;
@@ -48,6 +74,7 @@ export type TitleTransaction = {
   id: string;
   vehicle_id: string;
   transaction_type: string;
+  title_transaction_type?: string | null;
   transaction_date: string;
   previous_holder: string | null;
   new_holder: string | null;
@@ -166,20 +193,24 @@ export async function updateTitleRecord(
     );
     if (!vehicle.rows[0]) throw new ApiError(404, "Vehicle not found.");
 
-    const existing = await client.query<{ id: string }>("SELECT id FROM title_records WHERE vehicle_id = $1 FOR UPDATE", [
-      vehicleId,
-    ]);
+    const existing = await client.query<{ id: string; title_status: string; processing_status: string }>(
+      "SELECT id, title_status, processing_status FROM title_records WHERE vehicle_id = $1 FOR UPDATE",
+      [vehicleId],
+    );
 
     if (!existing.rows[0]) {
       const location = await ensureLocation(
         client,
         values.title_location ?? vehicle.rows[0].dealership_location,
       );
+      const locationName = location?.name ?? values.title_location ?? vehicle.rows[0].dealership_location;
+      const stage = processingStageForLegacyStatus(values.title_status);
       const inserted = await client.query<TitleRecord>(
         `INSERT INTO title_records
            (vehicle_id, title_status, title_state, title_number, title_holder, title_location,
-            title_location_id, date_received, date_sent, date_returned, tracking_number, notes)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+            title_location_id, date_received, date_sent, date_returned, tracking_number, notes,
+            processing_status, physical_location, physical_location_verified, physical_location_updated_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,now())
          RETURNING *`,
         [
           vehicleId,
@@ -187,24 +218,34 @@ export async function updateTitleRecord(
           values.title_state,
           values.title_number,
           values.title_holder,
-          location?.name ?? values.title_location ?? vehicle.rows[0].dealership_location,
+          locationName,
           location?.id ?? null,
           values.date_received,
           values.date_sent,
           values.date_returned,
           values.tracking_number,
           values.notes,
+          stage,
+          locationName || "Unknown / Needs Verification",
+          values.title_status === "waiting_to_receive" ? false : true,
         ],
       );
       return inserted.rows[0];
     }
 
     const location = values.title_location ? await ensureLocation(client, values.title_location) : null;
+    const old = existing.rows[0];
+    const stageChanged = old.title_status !== values.title_status;
+    const nextStage = stageChanged ? processingStageForLegacyStatus(values.title_status) : old.processing_status;
     const updated = await client.query<TitleRecord>(
       `UPDATE title_records
           SET title_status = $2, title_state = $3, title_number = $4, title_holder = $5,
               title_location = $6, title_location_id = $7, date_received = $8, date_sent = $9,
-              date_returned = $10, tracking_number = $11, notes = $12
+              date_returned = $10, tracking_number = $11, notes = $12,
+              processing_status = CASE WHEN $13::boolean THEN $14 ELSE processing_status END,
+              physical_location = CASE WHEN NULLIF(btrim(COALESCE(physical_location, '')), '') IS NULL
+                                       THEN COALESCE(NULLIF($6, ''), 'Unknown / Needs Verification') ELSE physical_location END,
+              physical_location_updated_at = CASE WHEN NULLIF(btrim(COALESCE(physical_location, '')), '') IS NULL THEN now() ELSE physical_location_updated_at END
         WHERE vehicle_id = $1
         RETURNING *`,
       [
@@ -220,6 +261,8 @@ export async function updateTitleRecord(
         values.date_returned,
         values.tracking_number,
         values.notes,
+        stageChanged,
+        nextStage,
       ],
     );
     return updated.rows[0];
@@ -286,6 +329,8 @@ function titleStatusFor(transactionType: string, newHolder: string | null): stri
 
 type TransactionInput = {
   transaction_type: string;
+  title_transaction_type: string | null;
+  transaction_description: string | null;
   transaction_date: string;
   submitted_by?: string | null;
   new_holder: string | null;
@@ -319,7 +364,10 @@ type TransactionInput = {
   notes: string | null;
 };
 
-function validateTransactionInput(body: Record<string, unknown>): {
+function validateTransactionInput(
+  body: Record<string, unknown>,
+  options: { editing?: boolean } = {},
+): {
   ok: boolean;
   errors: Record<string, string>;
   values: TransactionInput;
@@ -329,6 +377,34 @@ function validateTransactionInput(body: Record<string, unknown>): {
   const transaction_type = text(body.transaction_type);
   if (!TITLE_TRANSACTION_TYPES.values.includes(transaction_type)) {
     errors.transaction_type = "Select a transaction type.";
+  }
+
+  // Required title transaction category for BMV title submissions. All five
+  // categories qualify for per-title compensation when submitted to the BMV.
+  let title_transaction_type = optionalText(body.title_transaction_type ?? body.titleTransactionType);
+  if (transaction_type === "bmv_submission") {
+    if (!title_transaction_type) {
+      if (!options.editing) {
+        errors.title_transaction_type = "Select the Title Transaction Type.";
+      }
+    } else if (!TITLE_TRANSACTION_CATEGORY_VALUES.includes(title_transaction_type)) {
+      errors.title_transaction_type = "Select a valid Title Transaction Type.";
+    }
+  } else if (title_transaction_type && !TITLE_TRANSACTION_CATEGORY_VALUES.includes(title_transaction_type)) {
+    errors.title_transaction_type = "Select a valid Title Transaction Type.";
+  } else {
+    title_transaction_type = title_transaction_type || null;
+  }
+  const transaction_description = optionalText(body.transaction_description ?? body.transactionDescription);
+  if (transaction_description && transaction_description.length > 2000) {
+    errors.transaction_description = "Description must be 2000 characters or fewer.";
+  }
+  if (
+    transaction_type === "bmv_submission" &&
+    title_transaction_type === "other_title_transaction" &&
+    !transaction_description
+  ) {
+    errors.transaction_description = "Describe the other title transaction.";
   }
 
   const today = new Date().toISOString().slice(0, 10);
@@ -407,6 +483,8 @@ function validateTransactionInput(body: Record<string, unknown>): {
     errors,
     values: {
       transaction_type,
+      title_transaction_type,
+      transaction_description,
       transaction_date,
       submitted_by: submitted_by || null,
       new_holder,
@@ -433,6 +511,7 @@ function validateTransactionInput(body: Record<string, unknown>): {
 }
 
 type LockedTitle = {
+  id: string;
   vehicle_id: string;
   vin: string;
   dealership_location: string;
@@ -440,12 +519,17 @@ type LockedTitle = {
   title_holder: string | null;
   title_location: string | null;
   title_location_id: string | null;
+  title_status: string;
+  processing_status: string;
+  physical_location: string | null;
+  physical_custodian: string | null;
 };
 
 async function lockTitleRecord(client: PoolClient, vehicleId: string): Promise<LockedTitle> {
   const rows = await client.query<LockedTitle>(
-    `SELECT v.id AS vehicle_id, v.vin, v.dealership_location, v.dealership_location_id,
-            t.title_holder, t.title_location, t.title_location_id
+    `SELECT t.id, v.id AS vehicle_id, v.vin, v.dealership_location, v.dealership_location_id,
+            t.title_holder, t.title_location, t.title_location_id, t.title_status,
+            t.processing_status, t.physical_location, t.physical_custodian
        FROM vehicles v
        JOIN title_records t ON t.vehicle_id = v.id
       WHERE v.id = $1
@@ -460,10 +544,15 @@ export async function createTitleTransaction(
   vehicleId: string,
   body: Record<string, unknown>,
   userId: string,
-  options: { editingSubmissionId?: string | null } = {},
+  options: {
+    editingSubmissionId?: string | null;
+    idempotencyKey?: string | null;
+    allowNewTransaction?: boolean;
+  } = {},
 ): Promise<TitleTransaction> {
   if (!isUuid(vehicleId)) throw new ApiError(404, "Vehicle not found.");
-  const validation = validateTransactionInput(body);
+  const editingRequested = Boolean(options.editingSubmissionId && isUuid(options.editingSubmissionId));
+  const validation = validateTransactionInput(body, { editing: editingRequested });
   if (!validation.ok) {
     throw new ApiError(400, "Please correct the highlighted fields.", validation.errors);
   }
@@ -472,6 +561,21 @@ export async function createTitleTransaction(
   return withTransaction(async (client) => {
     const current = await lockTitleRecord(client, vehicleId);
     const editingSubmissionId = options.editingSubmissionId && isUuid(options.editingSubmissionId) ? options.editingSubmissionId : null;
+    const idempotencyKey = optionalText(options.idempotencyKey);
+    if (idempotencyKey) {
+      if (idempotencyKey.length > 200) {
+        throw new ApiError(400, "Idempotency key must be 200 characters or fewer.");
+      }
+      // Repeated request with the same stable key returns the original saved
+      // transaction and never creates a second submission or earning.
+      const replay = await client.query<{ title_transaction_id: string }>(
+        "SELECT title_transaction_id FROM title_bmv_submissions WHERE idempotency_key = $1 AND vehicle_id = $2 LIMIT 1",
+        [idempotencyKey, vehicleId],
+      );
+      if (replay.rows[0]) {
+        return fetchTitleTransaction(client, replay.rows[0].title_transaction_id);
+      }
+    }
     if (editingSubmissionId) {
       const existingSubmission = await client.query<{ id: string; title_transaction_id: string; status: string }>(
         "SELECT id, title_transaction_id, status FROM title_bmv_submissions WHERE id = $1 AND vehicle_id = $2 LIMIT 1",
@@ -624,8 +728,9 @@ export async function createTitleTransaction(
           receipt_number, submission_reference, destination_state, received_from, created_by,
           dealership_location_id, submission_date,
           bmv_location_name_snapshot, bmv_location_state_snapshot, bmv_location_street_address_snapshot,
-          bmv_location_city_snapshot, bmv_location_zip_snapshot, bmv_location_phone_snapshot)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33)
+          bmv_location_city_snapshot, bmv_location_zip_snapshot, bmv_location_phone_snapshot,
+          title_transaction_type)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34)
        RETURNING id`,
       [
         vehicleId,
@@ -661,6 +766,7 @@ export async function createTitleTransaction(
         bmvLocation?.city ?? null,
         bmvLocation?.zip ?? null,
         bmvLocation?.phone ?? null,
+        values.title_transaction_type,
       ],
     );
 
@@ -672,6 +778,7 @@ export async function createTitleTransaction(
               title_location_id = COALESCE($10::uuid, title_location_id),
               title_status = COALESCE($4, title_status),
               title_state = COALESCE($11::text, title_state),
+              title_transaction_type = COALESCE($12::text, title_transaction_type),
               date_received = CASE WHEN $5 = 'title_received'
                                    THEN COALESCE($6::date, $7::date) ELSE date_received END,
               date_sent = CASE WHEN $5 IN ('title_sent', 'dealer_handoff', 'bmv_submission', 'customer_title_transfer')
@@ -692,25 +799,97 @@ export async function createTitleTransaction(
         values.tracking_number ?? "",
         newLocation?.id ?? null,
         values.destination_state ?? null,
+        values.title_transaction_type ?? null,
       ],
     );
+
+    // ---------------------------------------------------------------- title operations custody + stage
+    // Physical movement stays independent from the legacy title_status and
+    // produces a permanent chain-of-custody entry for state-changing activities.
+    const txId = inserted.rows[0].id;
+    const bmvPhysical = bmvLocation?.state === "IN" ? "Indiana BMV" : bmvLocation?.state === "OH" ? "Ohio BMV" : bmvLocation?.state === "KY" ? "Kentucky County Clerk" : (bmvLocation?.name || "In Transit");
+    const physicalNewLocation =
+      values.transaction_type === "bmv_submission" ? bmvPhysical :
+      values.transaction_type === "customer_title_transfer" ? "Customer" :
+      (newLocationName || (values.transaction_type === "bmv_return" ? current.title_location : null) || current.title_location || "Unknown / Needs Verification");
+    const previousPhysical = current.physical_location || current.title_location || "Unknown / Needs Verification";
+    const movementTypes = ["title_received", "title_sent", "dealer_handoff", "bmv_submission", "bmv_return", "customer_title_transfer", "title_reassignment"];
+    const stageForTransaction: Record<string, string> = {
+      title_received: "title_received",
+      bmv_submission: "submitted_to_bmv",
+      bmv_return: "returned_to_dealership",
+      customer_title_transfer: "completed",
+      dealer_handoff: "awaiting_return",
+      title_sent: "awaiting_return",
+    };
+    const nextProcessingStage = stageForTransaction[values.transaction_type];
+    const handoffRequired = values.transaction_type === "title_sent" || values.transaction_type === "dealer_handoff";
+    if (movementTypes.includes(values.transaction_type)) {
+      await client.query(
+        `UPDATE title_records
+            SET processing_status = COALESCE($2, processing_status),
+                previous_physical_location = physical_location,
+                previous_physical_custodian = physical_custodian,
+                physical_location = COALESCE(NULLIF($3, ''), physical_location),
+                physical_custodian = COALESCE($4::text, physical_custodian),
+                physical_location_verified = CASE WHEN $5::boolean THEN false ELSE true END,
+                physical_location_updated_at = now(),
+                updated_at = now()
+          WHERE id = $1`,
+        [current.id, nextProcessingStage ?? null, physicalNewLocation, values.received_by || null, handoffRequired],
+      );
+      await client.query(
+        `INSERT INTO title_movements
+           (vehicle_id, title_record_id, title_transaction_id, vin, previous_location, new_location,
+            previous_custodian, new_custodian, released_by_user_id, released_by_name, received_by_name,
+            moved_at, reason, notes, handoff_required, dealership_location_id, created_by, created_by_name)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,COALESCE($12::date, CURRENT_DATE),$13,$14,$15,$16,$17,$18)`,
+        [
+          vehicleId,
+          current.id,
+          txId,
+          current.vin,
+          previousPhysical,
+          physicalNewLocation,
+          current.physical_custodian || null,
+          values.received_by || null,
+          userId,
+          values.given_by || null,
+          values.received_by || null,
+          values.transaction_date || null,
+          `${values.transaction_type.replace(/_/g, " ")}${values.notes ? `: ${values.notes}` : ""}`,
+          values.notes || null,
+          handoffRequired,
+          current.dealership_location_id,
+          userId,
+          null,
+        ],
+      );
+    }
 
     // ---------------------------------------------------------------- BMV submission earnings trigger
     // Only a successfully saved BMV submission creates the single qualifying
     // earnings record. Other title activities never trigger per-title earnings.
+    let earningGeneration: { failed: boolean; error?: string; created?: boolean; earningsId?: string | null } | null = null;
     if (values.transaction_type === "bmv_submission") {
+      const submissionDate = effectiveSubmissionDate ?? values.transaction_date;
       if (!editingSubmissionId) {
-        // One BMV submission per vehicle prevents duplicate per-title earnings
-        // when the form is resubmitted. Corrections go through the existing
-        // submission (edit) or the audited reverse/restore workflow.
-        const existingSubmission = await client.query<{ id: string }>(
-          "SELECT id FROM title_bmv_submissions WHERE vehicle_id = $1 ORDER BY created_at ASC LIMIT 1",
-          [vehicleId],
+        // Duplicate prevention: one qualifying BMV submission for the same
+        // vehicle, transaction type and submission date. A separate legitimate
+        // transaction (different type/date, or an explicit new_transaction flag)
+        // can generate its own earning. VIN alone is not the duplicate key.
+        const duplicate = await client.query<{ id: string }>(
+          `SELECT id FROM title_bmv_submissions
+            WHERE vehicle_id = $1 AND status = 'qualifying'
+              AND title_transaction_type IS NOT DISTINCT FROM $2
+              AND submission_date = $3::date
+            ORDER BY created_at ASC LIMIT 1`,
+          [vehicleId, values.title_transaction_type, submissionDate],
         );
-        if (existingSubmission.rows[0]) {
+        if (duplicate.rows[0] && !options.allowNewTransaction) {
           throw new ApiError(
             409,
-            "A BMV submission already exists for this vehicle. Edit the existing submission instead of resubmitting it.",
+            "A qualifying BMV submission already exists for this vehicle, transaction type and submission date. Edit the existing submission or mark this as a separate legitimate transaction.",
           );
         }
       }
@@ -723,6 +902,9 @@ export async function createTitleTransaction(
           bmvLocation,
           customerId,
           effectiveSubmissionDate,
+          titleTransactionType: values.title_transaction_type,
+          transactionDescription: values.transaction_description,
+          actorId: userId,
         });
         const { syncEarningsForEditedSubmission } = await import("./earnings");
         await syncEarningsForEditedSubmission(client, { submissionId: editingSubmissionId, actorId: userId, actorName: null });
@@ -734,15 +916,21 @@ export async function createTitleTransaction(
           [editingSubmissionId, userId, inserted.rows[0].id],
         );
       } else {
-        const { createEarningsForSubmission } = await import("./earnings");
         const actorRow = submittedById === userId ? await client.query<{ name: string }>("SELECT name FROM users WHERE id = $1", [userId]) : { rows: [] as Array<{ name: string }> };
+        const rateId = await applicableRateFor(client, submittedById, submissionDate, values.title_transaction_type);
+        const payPerTitle = await applicablePayPerTitle(client, submittedById, submissionDate, values.title_transaction_type);
+        const submittedByName = await employeeNameFor(client, submittedById);
+        const submissionKey = idempotencyKey || `tx:${inserted.rows[0].id}`;
         const submission = await client.query<{ id: string }>(
           `INSERT INTO title_bmv_submissions
              (title_transaction_id, vehicle_id, vin, vehicle_label, customer_id, customer_name,
               deal_number, dealership_location_id, dealership_location_name, bmv_location_id,
               bmv_location_name, submission_date, submitted_by, submitted_by_name, rate_id,
-              pay_per_title, status, source, created_by, created_by_name)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,'qualifying','recorded',$17,$18)
+              pay_per_title, status, source, created_by, created_by_name,
+              title_transaction_type, transaction_description, submitted_at, idempotency_key,
+              submission_key, bmv_status)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,'qualifying','recorded',$17,$18,
+                   $19,$20,now(),$21,$22,'submitted')
            ON CONFLICT (title_transaction_id) DO NOTHING
            RETURNING id`,
           [
@@ -757,39 +945,37 @@ export async function createTitleTransaction(
             current.dealership_location,
             bmvLocation?.id ?? null,
             bmvLocation?.name ?? null,
-            effectiveSubmissionDate,
+            submissionDate,
             submittedById,
-            await employeeNameFor(client, submittedById),
-            await applicableRateFor(client, submittedById, effectiveSubmissionDate ?? values.transaction_date),
-            await applicablePayPerTitle(client, submittedById, effectiveSubmissionDate ?? values.transaction_date),
+            submittedByName,
+            rateId,
+            payPerTitle,
             userId,
             actorRow.rows[0]?.name ?? null,
+            values.title_transaction_type,
+            values.transaction_description,
+            idempotencyKey,
+            submissionKey,
           ],
         );
         if (submission.rows[0]) {
-          await createEarningsForSubmission(client, { submissionId: submission.rows[0].id, actorId: userId, actorName: actorRow.rows[0]?.name ?? null });
+          const { generateEarningsForSubmissionWithOutbox } = await import("./earnings");
+          earningGeneration = await generateEarningsForSubmissionWithOutbox(client, {
+            submissionId: submission.rows[0].id,
+            titleTransactionId: inserted.rows[0].id,
+            actorId: userId,
+            actorName: actorRow.rows[0]?.name ?? null,
+          });
         }
       }
     }
 
-    const created = await client.query<TitleTransaction>(
-      `SELECT t.*, d.name AS dealer_name,
-              NULLIF(trim(concat_ws(' ', c.first_name, c.last_name)), '') AS customer_name,
-              COALESCE(t.bmv_location_name_snapshot, b.name) AS bmv_location_name,
-              COALESCE(t.bmv_location_city_snapshot, b.city) AS bmv_location_city,
-              COALESCE(t.bmv_location_state_snapshot, b.state) AS bmv_location_state,
-              COALESCE(t.bmv_location_street_address_snapshot, b.street_address) AS bmv_location_street_address,
-              COALESCE(t.bmv_location_zip_snapshot, b.zip) AS bmv_location_zip,
-              COALESCE(t.bmv_location_phone_snapshot, b.phone) AS bmv_location_phone,
-              u.name AS created_by_name, '[]'::json AS attachments
-         FROM title_transactions t
-         LEFT JOIN dealers d ON d.id = t.dealer_id
-         LEFT JOIN customers c ON c.id = t.customer_id
-         LEFT JOIN bmv_locations b ON b.id = t.bmv_location_id
-         LEFT JOIN users u ON u.id = t.created_by
-        WHERE t.id = $1`,
-      [inserted.rows[0].id],
-    );
+    const created = await fetchTitleTransaction(client, inserted.rows[0].id);
+    if (earningGeneration?.failed) {
+      // The submission stays saved, but the failure is visible on the response
+      // and in earning_generation_events for an authorized retry.
+      return { ...created, earning_generation_failed: true, earning_generation_error: earningGeneration.error ?? "Earning generation failed." } as TitleTransaction & { earning_generation_failed?: boolean; earning_generation_error?: string };
+    }
     if (customerId) {
       await logCustomerActivity(
         {
@@ -802,7 +988,7 @@ export async function createTitleTransaction(
         client,
       );
     }
-    return created.rows[0];
+    return created;
   });
 }
 
@@ -899,6 +1085,10 @@ export type TitleRecordListItem = {
   dealership_location_id: string | null;
   dealership_location: string | null;
   deal_number: string | null;
+  processing_status: string | null;
+  physical_location: string | null;
+  physical_custodian: string | null;
+  assigned_employee_name: string | null;
   activity_count: number;
   updated_at: string;
 };
@@ -936,6 +1126,7 @@ export async function listTitleRecords(
             concat_ws(' ', v.year, v.make, v.model) AS vehicle_label,
             NULLIF(trim(concat_ws(' ', c.first_name, c.last_name)), '') AS customer_name,
             tr.title_status, tr.title_state, tr.title_number, tr.title_holder, tr.title_location,
+            tr.processing_status, tr.physical_location, tr.physical_custodian, u.name AS assigned_employee_name,
             v.dealership_location_id, COALESCE(l.name, v.dealership_location) AS dealership_location,
             COALESCE(tr.deal_number, v.deal_number) AS deal_number,
             (SELECT COUNT(*)::int FROM title_transactions tt
@@ -945,13 +1136,24 @@ export async function listTitleRecords(
        JOIN vehicles v ON v.id = tr.vehicle_id
        LEFT JOIN customers c ON c.id = v.customer_id
        LEFT JOIN locations l ON l.id = v.dealership_location_id
+       LEFT JOIN users u ON u.id = tr.assigned_employee_id
       WHERE tr.deleted_at IS NULL AND v.deleted_at IS NULL
         AND ($1 = ''
           OR v.vin ILIKE $1
           OR concat_ws(' ', v.year, v.make, v.model) ILIKE $1
           OR COALESCE(tr.title_number, '') ILIKE $1
           OR COALESCE(tr.title_holder, '') ILIKE $1
-          OR COALESCE(c.first_name || ' ' || c.last_name, '') ILIKE $1)
+          OR COALESCE(c.first_name || ' ' || c.last_name, '') ILIKE $1
+          OR COALESCE(tr.deal_number, v.deal_number, '') ILIKE $1
+          OR COALESCE(u.name, '') ILIKE $1
+          OR EXISTS (
+            SELECT 1 FROM title_transactions tx LEFT JOIN dealers d ON d.id = tx.dealer_id
+             WHERE tx.vehicle_id = v.id AND tx.deleted_at IS NULL
+               AND (tx.id::text ILIKE $1 OR COALESCE(d.name, '') ILIKE $1 OR COALESCE(tx.receipt_number, '') ILIKE $1))
+          OR EXISTS (
+            SELECT 1 FROM title_bmv_submissions s
+             WHERE s.vehicle_id = v.id
+               AND (s.id::text ILIKE $1 OR COALESCE(s.receipt_number, '') ILIKE $1 OR COALESCE(s.confirmation_number, '') ILIKE $1)))
         AND ($2 = '' OR tr.title_status = $2)
         ${scopeClause}
         ${bmvClause}
@@ -980,36 +1182,71 @@ async function dealNumberFor(client: PoolClient, vehicleId: string): Promise<str
   return rows.rows[0]?.deal_number ?? null;
 }
 
+async function fetchTitleTransaction(client: PoolClient, transactionId: string): Promise<TitleTransaction> {
+  const created = await client.query<TitleTransaction>(
+    `SELECT t.*, d.name AS dealer_name,
+            NULLIF(trim(concat_ws(' ', c.first_name, c.last_name)), '') AS customer_name,
+            COALESCE(t.bmv_location_name_snapshot, b.name) AS bmv_location_name,
+            COALESCE(t.bmv_location_city_snapshot, b.city) AS bmv_location_city,
+            COALESCE(t.bmv_location_state_snapshot, b.state) AS bmv_location_state,
+            COALESCE(t.bmv_location_street_address_snapshot, b.street_address) AS bmv_location_street_address,
+            COALESCE(t.bmv_location_zip_snapshot, b.zip) AS bmv_location_zip,
+            COALESCE(t.bmv_location_phone_snapshot, b.phone) AS bmv_location_phone,
+            u.name AS created_by_name, '[]'::json AS attachments
+       FROM title_transactions t
+       LEFT JOIN dealers d ON d.id = t.dealer_id
+       LEFT JOIN customers c ON c.id = t.customer_id
+       LEFT JOIN bmv_locations b ON b.id = t.bmv_location_id
+       LEFT JOIN users u ON u.id = t.created_by
+      WHERE t.id = $1`,
+    [transactionId],
+  );
+  return created.rows[0];
+}
+
 async function employeeNameFor(client: PoolClient, userId: string | null): Promise<string | null> {
   if (!userId) return null;
   const rows = await client.query<{ name: string }>("SELECT name FROM users WHERE id = $1 LIMIT 1", [userId]);
   return rows.rows[0]?.name ?? null;
 }
 
-async function applicableRateFor(client: PoolClient, userId: string | null, date: string): Promise<string | null> {
+/** Prefer a rate configured for the transaction type, then the general rate. */
+async function applicableRateFor(
+  client: PoolClient,
+  userId: string | null,
+  date: string,
+  transactionType?: string | null,
+): Promise<string | null> {
   if (!userId) return null;
   const rows = await client.query<{ id: string }>(
     `SELECT id FROM employee_compensation_rates
       WHERE user_id = $1 AND superseded_by_id IS NULL
         AND effective_start_date <= $2::date
         AND (effective_end_date IS NULL OR effective_end_date >= $2::date)
-      ORDER BY effective_start_date DESC, created_at DESC, id DESC
+        AND (title_transaction_type IS NULL OR title_transaction_type = $3::text)
+      ORDER BY (title_transaction_type IS NOT NULL) DESC, effective_start_date DESC, created_at DESC, id DESC
       LIMIT 1`,
-    [userId, date],
+    [userId, date, transactionType ?? null],
   );
   return rows.rows[0]?.id ?? null;
 }
 
-async function applicablePayPerTitle(client: PoolClient, userId: string | null, date: string): Promise<number | null> {
+async function applicablePayPerTitle(
+  client: PoolClient,
+  userId: string | null,
+  date: string,
+  transactionType?: string | null,
+): Promise<number | null> {
   if (!userId) return null;
   const rows = await client.query<{ pay_per_title: number | string }>(
     `SELECT pay_per_title FROM employee_compensation_rates
       WHERE user_id = $1 AND superseded_by_id IS NULL
         AND effective_start_date <= $2::date
         AND (effective_end_date IS NULL OR effective_end_date >= $2::date)
-      ORDER BY effective_start_date DESC, created_at DESC, id DESC
+        AND (title_transaction_type IS NULL OR title_transaction_type = $3::text)
+      ORDER BY (title_transaction_type IS NOT NULL) DESC, effective_start_date DESC, created_at DESC, id DESC
       LIMIT 1`,
-    [userId, date],
+    [userId, date, transactionType ?? null],
   );
   return rows.rows[0] ? Math.round(Number(rows.rows[0].pay_per_title) * 100) / 100 : null;
 }
@@ -1024,15 +1261,27 @@ async function updateBmvSubmission(
     bmvLocation: { id: string; name: string } | null;
     customerId: string | null;
     effectiveSubmissionDate: string | null;
+    titleTransactionType?: string | null;
+    transactionDescription?: string | null;
+    actorId?: string | null;
   },
 ): Promise<void> {
-  const existing = await client.query<{ submitted_by: string | null; submission_date: string; pay_per_title: number | string | null; rate_id: string | null }>(
-    "SELECT submitted_by, submission_date::text AS submission_date, pay_per_title, rate_id FROM title_bmv_submissions WHERE id = $1 FOR UPDATE",
+  const existing = await client.query<{
+    submitted_by: string | null;
+    submission_date: string;
+    pay_per_title: number | string | null;
+    rate_id: string | null;
+    title_transaction_type: string | null;
+    transaction_description: string | null;
+  }>(
+    "SELECT submitted_by, submission_date::text AS submission_date, pay_per_title, rate_id, title_transaction_type, transaction_description FROM title_bmv_submissions WHERE id = $1 FOR UPDATE",
     [params.submissionId],
   );
   const row = existing.rows[0];
   if (!row) return;
   const nextDate = params.effectiveSubmissionDate ?? row.submission_date;
+  const nextType = params.titleTransactionType ?? row.title_transaction_type;
+  const nextDescription = params.transactionDescription ?? row.transaction_description;
   // The employee credited at submission is kept unless an administrator
   // corrects the attribution later. Keep the original rate and amount too.
   await client.query(
@@ -1041,7 +1290,11 @@ async function updateBmvSubmission(
             customer_id = COALESCE($5, customer_id), submission_date = $6,
             vin = (SELECT vin FROM vehicles WHERE id = $7),
             vehicle_label = (SELECT concat_ws(' ', year, make, model) FROM vehicles WHERE id = $7),
-            deal_number = (SELECT NULLIF(trim(COALESCE(deal_number, '')), '') FROM vehicles WHERE id = $7)
+            deal_number = (SELECT NULLIF(trim(COALESCE(deal_number, '')), '') FROM vehicles WHERE id = $7),
+            title_transaction_type = $8,
+            transaction_description = $9,
+            updated_by = COALESCE($10, updated_by),
+            updated_by_name = (SELECT name FROM users WHERE id = $10)
       WHERE id = $1`,
     [
       params.submissionId,
@@ -1051,8 +1304,26 @@ async function updateBmvSubmission(
       params.customerId,
       nextDate,
       params.vehicleId,
+      nextType,
+      nextDescription,
+      params.actorId ?? null,
     ],
   );
+  if (row.title_transaction_type !== nextType) {
+    await client.query(
+      `INSERT INTO title_earnings_audits
+         (submission_id, earnings_id, action, reason, changed_by, changed_by_name, previous_values, new_values)
+       VALUES ($1, (SELECT id FROM employee_title_earnings WHERE submission_id = $1 LIMIT 1),
+               'transaction_type_changed', $2, $3, (SELECT name FROM users WHERE id = $3), $4::jsonb, $5::jsonb)`,
+      [
+        params.submissionId,
+        "Title transaction type changed on the BMV submission.",
+        params.actorId ?? null,
+        JSON.stringify({ title_transaction_type: row.title_transaction_type, transaction_description: row.transaction_description }),
+        JSON.stringify({ title_transaction_type: nextType, transaction_description: nextDescription }),
+      ],
+    );
+  }
 }
 
 /** Marks a submission's earnings as reversed when the title activity itself is excluded. */

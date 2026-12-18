@@ -4,6 +4,7 @@ import { Badge } from "@/components/Badge";
 import { DeadlinePriorityBadge } from "@/components/DeadlinePriorityBadge";
 import { CarIcon, PlusIcon, ReceiptIcon, SendIcon } from "@/components/Icons";
 import { QuickClock } from "@/components/QuickClock";
+import { TitleAgingSettingsForm } from "@/components/TitleAgingSettingsForm";
 import { requirePageUser } from "@/lib/auth";
 import { accessHas, loadAccessContext } from "@/lib/access";
 import { resolveLocationFilter } from "@/lib/location-filter";
@@ -14,6 +15,7 @@ import { formatDate, formatDateTime, formatMoney } from "@/lib/format";
 import { formatDaysRemaining } from "@/lib/title-deadline-calc";
 import { getTitleDeadlineDashboard } from "@/lib/title-deadlines";
 import { stateLabel } from "@/lib/constants";
+import { getTitleOperationsDashboard } from "@/lib/title-operations";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Dashboard" };
@@ -24,11 +26,12 @@ export default async function DashboardPage() {
   const location = await resolveLocationFilter();
   const canSeeVehicles = accessHas(access, "vehicles:view") || accessHas(access, "titles:view");
   const canSeeTransfers = accessHas(access, "transfers:view");
-  const [data, deadlineDashboard, earnings, submissions] = await Promise.all([
+  const [data, deadlineDashboard, earnings, submissions, titleOps] = await Promise.all([
     getDashboardData(user, location.scope),
     getTitleDeadlineDashboard(location.scope, 8),
     getEarningsDashboard({ viewerId: user.id, viewerRole: access.role, canViewAll: false }).catch(() => null),
     listSubmissionEarnings({ userId: user.id, limit: 5 }).catch(() => []),
+    canSeeVehicles ? getTitleOperationsDashboard(location.scope).catch(() => null) : Promise.resolve(null),
   ]);
 
   const stats = [
@@ -140,6 +143,42 @@ export default async function DashboardPage() {
           </Link>
         ))}
       </div>
+
+      {titleOps ? (
+        <section className="card mt-4 p-4" aria-labelledby="dashboard-title-operations">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h2 id="dashboard-title-operations" className="text-base font-semibold text-slate-900">Title operations</h2>
+              <p className="mt-0.5 text-xs text-slate-500">
+                Click a card to open Vehicles &amp; Titles with that filter applied. Internal targets are separate from legal deadlines.
+              </p>
+            </div>
+            {titleOps.exceptions_open > 0 ? (
+              <Link href="/vehicles?exception=1" className="rounded-full border border-red-200 bg-red-50 px-2.5 py-1 text-[11px] font-semibold text-red-800">
+                {titleOps.exceptions_open} open exception{titleOps.exceptions_open === 1 ? "" : "s"}
+              </Link>
+            ) : null}
+          </div>
+          <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
+            {titleOps.cards.map((card) => (
+              <Link
+                key={card.key}
+                href={card.href}
+                data-title-ops-card={card.key}
+                className={`rounded-lg border p-2.5 transition-colors hover:border-brand-300 hover:bg-brand-50/30 ${
+                  card.tone === "red" && card.count > 0 ? "border-red-200 bg-red-50/40" : card.tone === "yellow" && card.count > 0 ? "border-amber-200 bg-amber-50/40" : "border-slate-200 bg-slate-50"
+                }`}
+              >
+                <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">{card.label}</p>
+                <p className="mt-0.5 text-xl font-extrabold text-slate-900">{card.count}</p>
+              </Link>
+            ))}
+          </div>
+          <div className="mt-3 border-t border-slate-100 pt-3">
+            <TitleAgingSettingsForm initial={titleOps.settings} canEdit={accessHas(access, "administration:edit")} />
+          </div>
+        </section>
+      ) : null}
 
       <section className="mt-6" aria-labelledby="dashboard-title-deadlines">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">

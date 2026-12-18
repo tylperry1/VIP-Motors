@@ -1277,8 +1277,11 @@ export async function submitWeeklyReport(params: {
       `INSERT INTO weekly_earnings_snapshots
          (user_id, week_start, week_end, revision_id, hourly_wage, pay_per_title,
           total_hours, hourly_earnings, completed_titles, title_earnings, total_expected,
-          payments_received, remaining_unpaid, payment_status, rates_used, calculation_details)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::jsonb,$16::jsonb)
+          payments_received, remaining_unpaid, payment_status, rates_used, calculation_details,
+          customer_submissions, auction_submissions, dealer_transfer_submissions,
+          duplicate_submissions, other_submissions, title_adjustments)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::jsonb,$16::jsonb,
+               $17,$18,$19,$20,$21,$22)
        ON CONFLICT (revision_id) DO NOTHING`,
       [
         userId,
@@ -1304,7 +1307,22 @@ export async function submitWeeklyReport(params: {
           excluded_titles: earnings.excluded_titles,
           hourly_entries: earnings.hourly_entries,
           payments: earnings.payments,
+          category_counts: {
+            customer_submissions: earnings.customer_submissions,
+            auction_submissions: earnings.auction_submissions,
+            dealer_transfer_submissions: earnings.dealer_transfer_submissions,
+            duplicate_submissions: earnings.duplicate_submissions,
+            other_submissions: earnings.other_submissions,
+            adjusted_titles: earnings.adjusted_titles,
+          },
+          title_adjustments: earnings.title_adjustments,
         }),
+        earnings.customer_submissions ?? 0,
+        earnings.auction_submissions ?? 0,
+        earnings.dealer_transfer_submissions ?? 0,
+        earnings.duplicate_submissions ?? 0,
+        earnings.other_submissions ?? 0,
+        earnings.title_adjustments ?? 0,
       ],
     );
     const resolvedFlags = await resolveReviewFlagsForWeek(client, {

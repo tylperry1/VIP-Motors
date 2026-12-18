@@ -7,11 +7,15 @@ import { DeadlinePriorityBadge } from "@/components/DeadlinePriorityBadge";
 import { BmvWorkflowSummaryList } from "@/components/BmvWorkflowSummaryList";
 import { BulkActionBar, BulkSelectCheckbox, BulkSelectionProvider } from "@/components/BulkSelection";
 import { TitleManagementPanel } from "@/components/TitleManagementPanel";
+import { TitleOperationsPanel } from "@/components/TitleOperationsPanel";
 import { ReceiptList } from "@/components/ReceiptPreviewList";
 import { VehicleAddExpenseButton } from "@/components/VehicleAddExpenseButton";
 import { VehicleForm } from "@/components/VehicleForm";
 import { VehicleStatusSummary } from "@/components/VehicleStatusSummary";
 import { requirePageUser } from "@/lib/auth";
+import { accessHas, canViewAllEarnings, loadAccessContext } from "@/lib/access";
+import { query } from "@/lib/db";
+import { accessLocationScope, locationScopeClause } from "@/lib/location-filter";
 import { canBulkArchive, canBulkPermanentDelete } from "@/lib/bulk-action-types";
 import { isAdminRole } from "@/lib/roles";
 import { listAttachmentsForExpenses, listAttachmentsForVehicle } from "@/lib/attachments";
@@ -20,8 +24,10 @@ import { listBmvLocations } from "@/lib/bmv-locations";
 import {
   EXPENSE_CATEGORIES,
   PAYMENT_METHODS,
+  BMV_SUBMISSION_STATUSES,
   stateLabel,
   TITLE_STATUSES,
+  TITLE_TRANSACTION_CATEGORIES,
   TITLE_TRANSACTION_TYPES,
   TRANSFER_STATUSES,
   VEHICLE_STATUSES,
@@ -34,6 +40,7 @@ import { expirationTypeLabel, formatDaysRemaining } from "@/lib/title-deadline-c
 import { listDeadlinesForVehicle } from "@/lib/title-deadlines";
 import { locationScopeMatches, resolveLocationFilter } from "@/lib/location-filter";
 import { listLocations } from "@/lib/locations";
+import { getTitleOperationsBundle } from "@/lib/title-operations";
 import { getTitleRecord, listTitleTransactions } from "@/lib/titles";
 import { listTransfersForVehicle } from "@/lib/transfers";
 import { getVehicle } from "@/lib/vehicles";
@@ -46,6 +53,10 @@ export async function generateMetadata({ params }: { params: Params }): Promise<
   const { id } = await params;
   const vehicle = await getVehicle(id).catch(() => null);
   return { title: vehicle ? `${vehicle.year} ${vehicle.make} ${vehicle.model}` : "Vehicle" };
+}
+
+function roundMoney(value: number): number {
+  return Math.round((value + Number.EPSILON) * 100) / 100;
 }
 
 function HistoryField({ label, children }: { label: string; children: React.ReactNode }) {
@@ -77,6 +88,82 @@ export default async function VehicleDetailPage({ params }: { params: Params }) 
       listDeadlinesForVehicle(vehicle.id),
     ]);
   if (!titleRecord) notFound();
+  const access = await loadAccessContext(user);
+  const canSeeAllCompensation = canViewAllEarnings(access, "earnings");
+  const titleOpsBundle = await getTitleOperationsBundle(vehicle.id, location.scope, { maskCompensation: !canSeeAllCompensation });
+  const canEditTitleOps = accessHas(access, "titles:edit");
+  const compScope = accessLocationScope(access);
+  const compParams: unknown[] = [vehicle.id];
+  const compScopeClause = locationScopeClause(
+    "COALESCE(s.dealership_location_id, v.dealership_location_id)",
+    compScope,
+    2,
+  );
+  compParams.push(...compScopeClause.params);
+  let compOwnerClause = "TRUE";
+  if (!canSeeAllCompensation) {
+    compParams.push(user.id);
+    compOwnerClause = `(e.user_id = $${compParams.length} OR (e.id IS NULL AND s.submitted_by = $${compParams.length}))`;
+  }
+  const compensationRows = await query<{
+    submission_id: string;
+    title_transaction_id: string;
+    vehicle_id: string;
+    vin: string | null;
+    submission_date: string;
+    submitted_at: string | null;
+    submitted_by: string | null;
+    submitted_by_name: string | null;
+    title_transaction_type: string | null;
+    transaction_description: string | null;
+    bmv_status: string;
+    bmv_location_name: string | null;
+    dealership_location_name: string | null;
+    rate_id: string | null;
+    pay_per_title: number | string | null;
+    earnings_id: string | null;
+    earnings_user_id: string | null;
+    earnings_user_name: string | null;
+    amount: number | string | null;
+    adjustment_total: number | string | null;
+    earnings_status: string | null;
+    week_start: string | null;
+    week_end: string | null;
+    review_flagged_at: string | null;
+    review_flag_reason: string | null;
+    snapshot_included: boolean;
+    paid_amount: number | string | null;
+    adjustment_count: number;
+    event_status: string | null;
+    event_error: string | null;
+  }>(
+    `SELECT s.id AS submission_id, s.title_transaction_id, s.vehicle_id, COALESCE(s.vin, v.vin) AS vin,
+            s.submission_date::text AS submission_date, s.submitted_at, s.submitted_by,
+            COALESCE(s.submitted_by_name, u.name) AS submitted_by_name,
+            COALESCE(e.title_transaction_type, s.title_transaction_type) AS title_transaction_type,
+            COALESCE(e.transaction_description, s.transaction_description) AS transaction_description,
+            s.bmv_status, s.bmv_location_name, COALESCE(s.dealership_location_name, l.name) AS dealership_location_name,
+            COALESCE(e.rate_id, s.rate_id) AS rate_id, COALESCE(e.pay_per_title, s.pay_per_title) AS pay_per_title,
+            e.id AS earnings_id, e.user_id AS earnings_user_id, eu.name AS earnings_user_name,
+            e.amount, e.adjustment_total, e.status AS earnings_status,
+            e.week_start::text AS week_start, e.week_end::text AS week_end,
+            COALESCE(e.review_flagged_at, s.review_flagged_at) AS review_flagged_at,
+            COALESCE(e.review_flag_reason, s.review_flag_reason) AS review_flag_reason,
+            EXISTS (SELECT 1 FROM weekly_earnings_snapshots ws WHERE e.id IS NOT NULL AND ws.user_id = e.user_id AND ws.week_start = e.week_start) AS snapshot_included,
+            COALESCE((SELECT SUM(pa.amount) FROM payment_allocations pa WHERE e.id IS NOT NULL AND pa.user_id = e.user_id AND pa.week_start = e.week_start AND pa.voided_at IS NULL), 0) AS paid_amount,
+            (SELECT COUNT(*)::int FROM employee_title_earning_adjustments adj WHERE adj.earning_id = e.id) AS adjustment_count,
+            ev.status AS event_status, ev.last_error AS event_error
+       FROM title_bmv_submissions s
+       JOIN vehicles v ON v.id = s.vehicle_id
+       LEFT JOIN locations l ON l.id = COALESCE(s.dealership_location_id, v.dealership_location_id)
+       LEFT JOIN users u ON u.id = s.submitted_by
+       LEFT JOIN employee_title_earnings e ON e.submission_id = s.id
+       LEFT JOIN users eu ON eu.id = e.user_id
+       LEFT JOIN earning_generation_events ev ON ev.submission_id = s.id
+      WHERE s.vehicle_id = $1 AND ${compScopeClause.sql} AND ${compOwnerClause}
+      ORDER BY s.submission_date DESC, s.created_at DESC`,
+    compParams,
+  );
   const expenses = await listExpensesForVehicle(vehicle.id);
   const expenseAttachments = await listAttachmentsForExpenses(expenses.map((expense) => expense.id));
   const attachmentsByExpense = new Map<string, typeof expenseAttachments>();
@@ -175,6 +262,135 @@ export default async function VehicleDetailPage({ params }: { params: Params }) 
             latestBmvLocation={latestBmvLocation}
           />
         </div>
+      </section>
+
+      <section id="title-operations" className="card mt-5 scroll-mt-24 p-4 sm:mt-6 sm:p-5">
+        <div className="flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between">
+          <div>
+            <h2 className="text-base font-bold uppercase tracking-wide text-slate-900">Title Operations</h2>
+            <p className="mt-1 text-xs text-slate-500">
+              Processing status, physical custody, documents, BMV submission history and earnings in one place.
+            </p>
+          </div>
+        </div>
+        <TitleOperationsPanel
+          vehicleId={vehicle.id}
+          initialBundle={titleOpsBundle}
+          earnings={compensationRows}
+          canEdit={canEditTitleOps}
+        />
+      </section>
+
+      <section id="title-compensation" className="card mt-5 scroll-mt-24 p-4 sm:mt-6 sm:p-5">
+        <div className="flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between">
+          <div>
+            <h2 className="text-base font-bold uppercase tracking-wide text-slate-900">BMV Submissions &amp; Compensation</h2>
+            <p className="mt-1 text-xs text-slate-500">
+              Per-title compensation is earned when a qualifying BMV submission is successfully recorded. A vehicle does not
+              need to be sold, and BMV approval is not required.
+            </p>
+          </div>
+          <span className="text-xs text-slate-500">
+            {compensationRows.length} submission{compensationRows.length === 1 ? "" : "s"}
+          </span>
+        </div>
+        {compensationRows.length === 0 ? (
+          <p className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-500">
+            No qualifying BMV submissions recorded for this vehicle{canSeeAllCompensation ? "" : " for your account"}. Record a
+            BMV submission to earn per-title compensation.
+          </p>
+        ) : (
+          <div className="mt-3 space-y-3">
+            {compensationRows.map((row) => {
+              const earned = roundMoney(Number(row.amount || 0) + Number(row.adjustment_total || 0));
+              const adjusted = Number(row.adjustment_total || 0) !== 0 || Number(row.adjustment_count || 0) > 0;
+              const paidAmount = Number(row.paid_amount || 0);
+              return (
+                <article key={row.submission_id} className="rounded-xl border border-slate-200 bg-white p-3 sm:p-4">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Badge tone={TITLE_TRANSACTION_CATEGORIES.tone(row.title_transaction_type)}>
+                        {row.title_transaction_type
+                          ? TITLE_TRANSACTION_CATEGORIES.label(row.title_transaction_type)
+                          : "Legacy submission (type not recorded)"}
+                      </Badge>
+                      <span className="text-sm font-semibold text-slate-900">{formatDate(row.submission_date)}</span>
+                      <Badge tone={BMV_SUBMISSION_STATUSES.tone(row.bmv_status)}>
+                        {BMV_SUBMISSION_STATUSES.label(row.bmv_status)}
+                      </Badge>
+                      {!row.earnings_id ? (
+                        <Badge tone={row.event_status === "failed" ? "red" : "slate"}>
+                          {row.event_status === "failed" ? "Not earned — generation failed" : "Not yet earned"}
+                        </Badge>
+                      ) : row.earnings_status === "reversed" ? (
+                        <Badge tone="slate">Reversed</Badge>
+                      ) : (
+                        <>
+                          <Badge tone="green">Earned</Badge>
+                          {row.snapshot_included ? <Badge tone="blue">In weekly payroll snapshot</Badge> : null}
+                          {paidAmount > 0 ? <Badge tone="green">Paid</Badge> : null}
+                          {adjusted ? <Badge tone="purple">Adjusted</Badge> : null}
+                          {row.review_flagged_at ? <Badge tone="red">Flagged for review</Badge> : null}
+                        </>
+                      )}
+                    </div>
+                    <span className="text-xs text-slate-500">
+                      {row.submitted_by_name ? `Submitted by ${row.submitted_by_name}` : "Submitting employee not recorded"}
+                    </span>
+                  </div>
+                  {row.title_transaction_type === "other_title_transaction" && row.transaction_description ? (
+                    <p className="mt-2 text-xs text-slate-600">Description: {row.transaction_description}</p>
+                  ) : null}
+                  <dl className="mt-3 grid grid-cols-1 gap-x-5 gap-y-2 text-sm sm:grid-cols-2 lg:grid-cols-3">
+                    <HistoryField label="VIN">
+                      <span className="font-mono text-xs">{row.vin || "—"}</span>
+                    </HistoryField>
+                    <HistoryField label="Submitted">
+                      {row.submitted_at ? formatDate(String(row.submitted_at).slice(0, 10)) : formatDate(row.submission_date)}
+                      {row.submitted_at ? ` · ${String(row.submitted_at).slice(11, 16)} UTC` : ""}
+                    </HistoryField>
+                    <HistoryField label="Employee">{row.earnings_user_name || row.submitted_by_name || "—"}</HistoryField>
+                    <HistoryField label="Dealership">{row.dealership_location_name || "—"}</HistoryField>
+                    <HistoryField label="BMV location">{row.bmv_location_name || "—"}</HistoryField>
+                    <HistoryField label="Compensation rate">
+                      {row.earnings_id && row.pay_per_title !== null ? `${formatMoney(Number(row.pay_per_title))}/title` : "—"}
+                    </HistoryField>
+                    <HistoryField label="Earned amount">
+                      {row.earnings_id ? formatMoney(earned) : "—"}
+                      {adjusted ? (
+                        <span className="block text-xs text-slate-500">
+                          Original {formatMoney(Number(row.amount || 0))} · adjustment {formatMoney(Number(row.adjustment_total || 0))}
+                        </span>
+                      ) : null}
+                    </HistoryField>
+                    <HistoryField label="Payroll week">
+                      {row.week_start ? `${row.week_start} to ${row.week_end}` : "—"}
+                    </HistoryField>
+                    <HistoryField label="Payment status">
+                      {!row.earnings_id
+                        ? "Not yet earned"
+                        : row.earnings_status === "reversed"
+                          ? "Reversed"
+                          : paidAmount > 0
+                            ? `Paid ${formatMoney(paidAmount)} allocated`
+                            : "Unpaid"}
+                    </HistoryField>
+                  </dl>
+                  {row.review_flagged_at ? (
+                    <p className="mt-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
+                      Flagged for review: {row.review_flag_reason || "BMV status needs authorized review."}
+                    </p>
+                  ) : null}
+                  {row.event_status === "failed" ? (
+                    <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                      Earning generation failed and needs an administrator retry: {row.event_error || "Unknown error"}
+                    </p>
+                  ) : null}
+                </article>
+              );
+            })}
+          </div>
+        )}
       </section>
 
       <section id="customer-title-deadline" className="card mt-5 scroll-mt-24 p-4 sm:mt-6 sm:p-5">
@@ -317,6 +533,11 @@ export default async function VehicleDetailPage({ params }: { params: Params }) 
                         <Badge tone={TITLE_TRANSACTION_TYPES.tone(entry.transaction_type)}>
                           {TITLE_TRANSACTION_TYPES.label(entry.transaction_type)}
                         </Badge>
+                        {entry.title_transaction_type ? (
+                          <Badge tone={TITLE_TRANSACTION_CATEGORIES.tone(entry.title_transaction_type)}>
+                            {TITLE_TRANSACTION_CATEGORIES.label(entry.title_transaction_type)}
+                          </Badge>
+                        ) : null}
                         <span className="text-sm font-semibold text-slate-900">{formatDate(entry.transaction_date)}</span>
                       </div>
                     </div>

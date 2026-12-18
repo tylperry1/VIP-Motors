@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Badge } from "@/components/Badge";
 import { EarningsSubnav } from "@/components/EarningsSubnav";
+import { EarningsReconciliationPanel } from "@/components/EarningsReconciliationPanel";
 import { PaymentHistoryList } from "@/components/PaymentHistoryList";
 import { RecordPaymentButton } from "@/components/RecordPaymentButton";
 import { requirePageUser } from "@/lib/auth";
@@ -13,8 +14,12 @@ import {
   rateDisplayPeriod,
 } from "@/lib/earnings";
 import { formatDate, formatHours, formatLongDate, formatMoney, todayIso } from "@/lib/format";
+import { TITLE_TRANSACTION_CATEGORIES } from "@/lib/constants";
+import { accessLocationScope } from "@/lib/location-filter";
+import { listLocations } from "@/lib/locations";
 
 import { isUuid } from "@/lib/validation";
+import { query } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Earnings & Pay" };
@@ -23,6 +28,9 @@ type SearchParams = Promise<{
   userId?: string;
   from?: string;
   to?: string;
+  transactionType?: string;
+  dealershipId?: string;
+  paymentStatus?: string;
   locations?: string | string[];
 }>;
 
@@ -51,12 +59,23 @@ export default async function EarningsPage({ searchParams }: { searchParams: Sea
   // Other employees' earnings open only with the explicit view-all permission.
   const supervise = canViewAllEarnings(access, "earnings");
   const canRecordPayments = accessHas(access, "payments:create");
+  const canReconcile = accessHas(access, "earnings:manage");
   const canOpenRateSettings = accessHas(access, "compensation:view") || accessHas(access, "compensation:edit");
   const requestedUserId =
     supervise && typeof params.userId === "string" && isUuid(params.userId) ? params.userId : null;
   const from = typeof params.from === "string" ? params.from : null;
   const to = typeof params.to === "string" ? params.to : null;
+  const transactionType = typeof params.transactionType === "string" ? params.transactionType : null;
+  const dealershipId = typeof params.dealershipId === "string" ? params.dealershipId : null;
+  const paymentStatus = typeof params.paymentStatus === "string" ? params.paymentStatus : null;
   const today = todayIso();
+  const locationScope = accessLocationScope(access);
+  const locations = (await listLocations()).filter(
+    (location) =>
+      location.active &&
+      location.is_dealership &&
+      (locationScope.mode === "all" || (locationScope.mode === "filter" && locationScope.ids.includes(location.id))),
+  );
 
   const dashboard = await getEarningsDashboard({
     viewerId: user.id,
@@ -65,7 +84,29 @@ export default async function EarningsPage({ searchParams }: { searchParams: Sea
     from,
     to,
     canViewAll: supervise,
+    locationScope,
+    transactionType,
+    dealershipId,
+    paymentStatus,
   });
+  const weekScopeUser = dashboard.scope.userId ?? (supervise ? null : user.id);
+  const weekPayrollRow = (
+    await query<{ titles: number; included: string }>(
+      `SELECT COUNT(*)::int AS titles,
+              COALESCE(SUM(CASE WHEN EXISTS (
+                SELECT 1 FROM weekly_report_revisions rev
+                JOIN weekly_earnings_snapshots snap ON snap.revision_id = rev.id,
+                     jsonb_array_elements(COALESCE(snap.calculation_details->'titles', '[]'::jsonb)) t
+                 WHERE rev.user_id = e.user_id AND rev.status = 'submitted'
+                   AND e.submission_date BETWEEN rev.week_start AND rev.week_end
+                   AND t->>'earnings_id' = e.id::text
+              ) THEN e.amount + COALESCE(e.adjustment_total, 0) ELSE 0 END), 0) AS included
+         FROM employee_title_earnings e
+        WHERE e.status = 'active' AND e.submission_date BETWEEN $1 AND $2
+          AND ($3::uuid IS NULL OR e.user_id = $3::uuid)`,
+      [dashboard.scope.currentWeekStart, dashboard.scope.currentWeekEnd, weekScopeUser],
+    )
+  )[0];
   const selectedEmployee = dashboard.scope.userId
     ? dashboard.scope.users.find((employee) => employee.id === dashboard.scope.userId) ?? null
     : null;
@@ -75,6 +116,9 @@ export default async function EarningsPage({ searchParams }: { searchParams: Sea
   exportParams.set("from", dashboard.scope.from);
   exportParams.set("to", dashboard.scope.to);
   if (dashboard.scope.userId) exportParams.set("userId", dashboard.scope.userId);
+  if (dashboard.filters.transactionType) exportParams.set("transactionType", dashboard.filters.transactionType);
+  if (dashboard.filters.dealershipId) exportParams.set("dealershipId", dashboard.filters.dealershipId);
+  if (dashboard.filters.paymentStatus) exportParams.set("paymentStatus", dashboard.filters.paymentStatus);
   const exportBase = `/api/earnings/export?${exportParams.toString()}`;
   const filterHrefForWeek = (weekStart: string, userId: string) =>
     `/weekly-summary?week=${weekStart}&userId=${userId}`;
@@ -114,11 +158,13 @@ export default async function EarningsPage({ searchParams }: { searchParams: Sea
         <EarningsSubnav canAdmin={canOpenRateSettings || supervise} />
       </div>
 
+      {canReconcile ? <EarningsReconciliationPanel /> : null}
+
       <section className="card mt-5 p-4 sm:p-5" aria-label="Earnings filters">
         <form
           method="get"
           action="/earnings"
-          className={`grid grid-cols-1 gap-3 sm:grid-cols-2 ${supervise ? "lg:grid-cols-4" : "lg:grid-cols-3"} lg:items-end`}
+          className={`grid grid-cols-1 gap-3 sm:grid-cols-2 ${supervise ? "lg:grid-cols-4" : "lg:grid-cols-2"} lg:grid-cols-4 lg:items-end`}
         >
           {supervise ? (
             <div>
@@ -135,6 +181,44 @@ export default async function EarningsPage({ searchParams }: { searchParams: Sea
               </select>
             </div>
           ) : null}
+          <div>
+            <label htmlFor="dashboard-type" className="label">
+              Transaction type
+            </label>
+            <select id="dashboard-type" name="transactionType" defaultValue={dashboard.filters.transactionType} className="input">
+              <option value="">All transaction types</option>
+              {TITLE_TRANSACTION_CATEGORIES.items.map((item) => (
+                <option key={item.value} value={item.value}>
+                  {item.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="dashboard-dealership" className="label">
+              Dealership
+            </label>
+            <select id="dashboard-dealership" name="dealershipId" defaultValue={dashboard.filters.dealershipId} className="input">
+              <option value="">All dealerships</option>
+              {locations.map((location) => (
+                <option key={location.id} value={location.id}>
+                  {location.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="dashboard-payment-status" className="label">
+              Payment status
+            </label>
+            <select id="dashboard-payment-status" name="paymentStatus" defaultValue={dashboard.filters.paymentStatus} className="input">
+              <option value="">All payment statuses</option>
+              <option value="unpaid">Unpaid</option>
+              <option value="partially_paid">Partially Paid</option>
+              <option value="paid">Paid</option>
+              <option value="overpaid">Overpaid</option>
+            </select>
+          </div>
           <div>
             <label htmlFor="dashboard-from" className="label">
               From date
@@ -168,6 +252,21 @@ export default async function EarningsPage({ searchParams }: { searchParams: Sea
 
       <section className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4" aria-label="Earnings dashboard cards">
         <DashboardCard
+          label="Titles Submitted This Week"
+          value={String(weekPayrollRow?.titles ?? 0)}
+          hint="Qualifying BMV submissions this Monday–Sunday week"
+        />
+        <DashboardCard
+          label="Included in Payroll"
+          value={formatMoney(Number(weekPayrollRow?.included ?? 0))}
+          hint="This week's earnings captured in submitted weekly payroll snapshots"
+        />
+        <DashboardCard
+          label="Paid This Week"
+          value={formatMoney(dashboard.cards.currentWeekReceived)}
+          hint="Payments allocated to this work week"
+        />
+        <DashboardCard
           label="Current Week Expected"
           value={formatMoney(dashboard.cards.currentWeekExpected)}
           hint={`${formatLongDate(dashboard.scope.currentWeekStart)} – ${formatLongDate(dashboard.scope.currentWeekEnd)}`}
@@ -195,7 +294,46 @@ export default async function EarningsPage({ searchParams }: { searchParams: Sea
         <DashboardCard
           label="Total Titles Processed"
           value={String(dashboard.cards.totalTitlesProcessed)}
-          hint={`Qualifying titles · ${formatDate(dashboard.scope.weekStart)} – ${formatDate(dashboard.scope.weekEnd)}`}
+          hint={`Qualifying submissions · ${formatDate(dashboard.scope.weekStart)} – ${formatDate(dashboard.scope.weekEnd)}`}
+        />
+        <DashboardCard
+          label="Customer Title Submissions"
+          value={String(dashboard.cards.totalCustomerSubmissions)}
+          hint="Customer title transactions"
+        />
+        <DashboardCard
+          label="Auction / Dealer Title Submissions"
+          value={String(dashboard.cards.totalAuctionSubmissions)}
+          hint="Inventory acquisitions (no sale required)"
+        />
+        <DashboardCard
+          label="Other Qualifying Submissions"
+          value={String(
+            dashboard.cards.totalDealerSubmissions +
+              dashboard.cards.totalDuplicateSubmissions +
+              dashboard.cards.totalOtherSubmissions,
+          )}
+          hint="Dealer-to-dealer, duplicate, other"
+        />
+        <DashboardCard
+          label="Total Qualifying Submissions"
+          value={String(dashboard.cards.totalQualifyingSubmissions)}
+          hint="All earned BMV submissions in the selected period"
+        />
+        <DashboardCard
+          label="Total Per-Title Earnings"
+          value={formatMoney(dashboard.cards.totalPerTitleEarnings)}
+          hint="Snapshotted rate × qualifying submissions"
+        />
+        <DashboardCard
+          label="Outstanding Earnings"
+          value={formatMoney(dashboard.cards.outstandingEarnings)}
+          hint="Unpaid expected earnings across all work weeks"
+        />
+        <DashboardCard
+          label="Payments Received"
+          value={formatMoney(dashboard.cards.paymentsReceived)}
+          hint="Payments allocated in the selected period"
         />
         <DashboardCard
           label="Total Hours Worked"
@@ -240,6 +378,32 @@ export default async function EarningsPage({ searchParams }: { searchParams: Sea
             <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Hours Worked</p>
             <p className="mt-1 text-lg font-extrabold text-slate-900">{formatHours(dashboard.period.hours)}</p>
           </div>
+          <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+            <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Customer</p>
+            <p className="mt-1 text-lg font-extrabold text-slate-900">{dashboard.period.customer_submissions}</p>
+          </div>
+          <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+            <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Auction / Dealer</p>
+            <p className="mt-1 text-lg font-extrabold text-slate-900">{dashboard.period.auction_submissions}</p>
+          </div>
+          <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+            <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Other Qualifying</p>
+            <p className="mt-1 text-lg font-extrabold text-slate-900">
+              {dashboard.period.dealer_transfer_submissions + dashboard.period.duplicate_submissions + dashboard.period.other_submissions}
+            </p>
+          </div>
+          <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+            <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Per-Title Earnings</p>
+            <p className="mt-1 text-lg font-extrabold text-slate-900">{formatMoney(dashboard.period.per_title_earnings)}</p>
+          </div>
+          <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+            <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Payments Received</p>
+            <p className="mt-1 text-lg font-extrabold text-slate-900">{formatMoney(dashboard.period.payments_received)}</p>
+          </div>
+          <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+            <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Outstanding</p>
+            <p className="mt-1 text-lg font-extrabold text-slate-900">{formatMoney(dashboard.period.outstanding_earnings)}</p>
+          </div>
         </div>
       </section>
 
@@ -264,7 +428,10 @@ export default async function EarningsPage({ searchParams }: { searchParams: Sea
                       {formatLongDate(week.week_start)} – {formatLongDate(week.week_end)}
                     </p>
                     <p className="mt-0.5 text-xs text-slate-500">
-                      {formatHours(week.hours)} hours · {week.titles} completed {week.titles === 1 ? "title" : "titles"}
+                      {formatHours(week.hours)} hours · {week.titles} qualifying {week.titles === 1 ? "submission" : "submissions"} ·{" "}
+                      {week.customer_submissions} customer · {week.auction_submissions} auction/dealer ·{" "}
+                      {week.dealer_transfer_submissions + week.duplicate_submissions + week.other_submissions} other
+                      {week.adjusted_titles > 0 ? ` · ${week.adjusted_titles} adjusted` : ""}
                     </p>
                   </div>
                   <Badge tone={paymentStatusTone(week.status)}>{week.status_label}</Badge>

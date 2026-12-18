@@ -185,6 +185,7 @@ async function main() {
 
   // Acceptance 4-6: record BMV submission on Wednesday 2026-12-16 (week Mon 2026-12-14 .. Sun 2026-12-20)
   const sub = await req(tpIN.cookie, "POST", `/api/vehicles/${vehicle.id}/bmv-submission`, {
+    title_transaction_type: "customer_title_transaction",
     transaction_date: "2026-12-16", submission_date: "2026-12-16", bmv_location_id: bmv.id, customer_id: customer.id,
     notes: "Submitted to BMV", tracking_number: "TRK-" + suffix, submission_reference: "REF-" + suffix,
   });
@@ -218,6 +219,7 @@ async function main() {
 
   // Acceptance 7: edit submission -> no duplicate
   const edit = await req(tpIN.cookie, "POST", `/api/vehicles/${vehicle.id}/bmv-submission`, {
+    title_transaction_type: "customer_title_transaction",
     editingSubmissionId: submissionId, transaction_date: "2026-12-16", submission_date: "2026-12-16", bmv_location_id: bmv.id, customer_id: customer.id,
     notes: "Edited submission notes", tracking_number: "TRK-" + suffix + "B",
   });
@@ -226,12 +228,14 @@ async function main() {
   check("Editing the submission creates no duplicate earnings", earns.length === 1, JSON.stringify(earns));
   // Edit moving date to Thursday 17th stays in same week; no new record
   const edit2 = await req(tpIN.cookie, "POST", `/api/vehicles/${vehicle.id}/bmv-submission`, {
+    title_transaction_type: "customer_title_transaction",
     editingSubmissionId: submissionId, transaction_date: "2026-12-17", submission_date: "2026-12-17", bmv_location_id: bmv.id, customer_id: customer.id, notes: "Date corrected",
   });
   earns = await earnCount(vehicle.id);
   check("Editing submission date keeps one earnings record and moves the week", earns.length === 1 && earns[0].d === "2026-12-17" && earns[0].ws === "2026-12-14", JSON.stringify(earns));
   // put it back to Wednesday
   await req(tpIN.cookie, "POST", `/api/vehicles/${vehicle.id}/bmv-submission`, {
+    title_transaction_type: "customer_title_transaction",
     editingSubmissionId: submissionId, transaction_date: "2026-12-16", submission_date: "2026-12-16", bmv_location_id: bmv.id, customer_id: customer.id, notes: "Final",
   });
   const auditCount = Number((await pool.query("SELECT COUNT(*)::int AS c FROM title_earnings_audits WHERE submission_id = $1", [submissionId])).rows[0].c);
@@ -424,7 +428,7 @@ async function main() {
   check("IN employee cannot open OH-only vehicle by URL/API", direct.status === 404 || direct.status === 403, JSON.stringify(direct.data).slice(0, 120));
   const directTx = await req(tpIN.cookie, "POST", `/api/vehicles/${ohOnlyVehicle.id}/transactions`, { transaction_type: "title_received", transaction_date: "2026-12-16" });
   check("IN employee cannot write to OH-only vehicle", directTx.status === 404 || directTx.status === 403, JSON.stringify(directTx.data).slice(0, 120));
-  const directBmv = await req(tpIN.cookie, "POST", `/api/vehicles/${ohOnlyVehicle.id}/bmv-submission`, { transaction_date: "2026-12-16", bmv_location_id: bmv.id });
+  const directBmv = await req(tpIN.cookie, "POST", `/api/vehicles/${ohOnlyVehicle.id}/bmv-submission`, { title_transaction_type: "customer_title_transaction", transaction_date: "2026-12-16", bmv_location_id: bmv.id });
   check("IN employee cannot submit OH-only vehicle to BMV", directBmv.status === 404 || directBmv.status === 403, JSON.stringify(directBmv.data).slice(0, 120));
   const ohList = (await req(mgrOH.cookie, "GET", "/api/vehicles")).data.vehicles ?? [];
   check("OH Manager sees OH-only vehicle", ohList.some((v) => v.id === ohOnlyVehicle.id), "");
