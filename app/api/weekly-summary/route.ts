@@ -3,11 +3,13 @@ import { accessHas, requireAccess } from "@/lib/access";
 import { isAllLocationScope, resolveLocationFilter } from "@/lib/location-filter";
 import { isUuid } from "@/lib/validation";
 import { normalizeWeekStart } from "@/lib/weeks";
+import { canViewTitleCompensationFor } from "@/lib/roles";
 import {
   buildWeeklyReport,
   filterWeeklyRevisionForBmvLocation,
   filterWeeklyRevisionForLocation,
   getLatestRevision,
+  sanitizeWeeklyReportForViewer,
 } from "@/lib/weekly-summary";
 
 export const dynamic = "force-dynamic";
@@ -31,10 +33,12 @@ export async function GET(request: Request) {
     }
     const bmvLocationId = requestedBmvLocationId || null;
     const filteredView = !isAllLocationScope(scope) || Boolean(bmvLocationId);
-    const [data, rawLatestRevision] = await Promise.all([
+    const canViewTitle = access.master || canViewTitleCompensationFor(access.role, user.id, userId);
+    const [rawData, rawLatestRevision] = await Promise.all([
       buildWeeklyReport({ userId, weekStart, locationScope: scope, bmvLocationId }),
       getLatestRevision(userId, weekStart),
     ]);
+    const data = sanitizeWeeklyReportForViewer(rawData, canViewTitle);
     let latestRevision = rawLatestRevision;
     if (latestRevision && !isAllLocationScope(scope)) {
       latestRevision = filterWeeklyRevisionForLocation(latestRevision, scope);
@@ -42,8 +46,17 @@ export async function GET(request: Request) {
     if (latestRevision && bmvLocationId) {
       latestRevision = filterWeeklyRevisionForBmvLocation(latestRevision, bmvLocationId);
     }
+    if (latestRevision && !canViewTitle) {
+      latestRevision = {
+        ...latestRevision,
+        snapshot: {
+          ...latestRevision.snapshot,
+          data: sanitizeWeeklyReportForViewer(latestRevision.snapshot.data, false),
+        },
+      };
+    }
     const changedSinceSubmission = Boolean(
-      !filteredView && rawLatestRevision && rawLatestRevision.snapshot.data.fingerprint !== data.fingerprint,
+      !filteredView && rawLatestRevision && rawLatestRevision.snapshot.data.fingerprint !== rawData.fingerprint,
     );
     return Response.json({
       report: data,

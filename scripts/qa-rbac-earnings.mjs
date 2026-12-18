@@ -365,7 +365,7 @@ async function main() {
   const mgrTs = await req(mgrOH.cookie, "GET", `/api/timesheet?userId=${empIN.id}`);
   check("Manager with timesheets:approve can review permitted employee timesheet", mgrTs.status === 200, JSON.stringify(mgrTs.data).slice(0, 120));
   const mgrRates = await req(mgrOH.cookie, "GET", `/api/earnings/rates?userId=${empIN.id}`);
-  check("Manager with compensation:view sees only the permitted employee's rates", mgrRates.status === 200 && mgrRates.data.employee?.id === empIN.id, JSON.stringify(mgrRates.data).slice(0, 120));
+  check("Manager with compensation:view cannot see title compensation rates (403)", mgrRates.status === 403, JSON.stringify(mgrRates.data).slice(0, 120));
   // Manager at OH cannot manage IN employee's time entry even with permission
   // employee entry at IN location (used to check a manager cannot view an OH employee)
   const inEntry = (await pool.query(

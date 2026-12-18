@@ -3,16 +3,19 @@ import { assertAttachmentParentAccess, listAttachments, createAttachment } from 
 import { query } from "@/lib/db";
 import { isAttachmentEntityType } from "@/lib/document-paths";
 import { isUuid } from "@/lib/validation";
-import { requireAccess } from "@/lib/access";
+import { accessHas, requireAccess, requireAccessAny } from "@/lib/access";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 export async function GET(request: Request) {
   return apiHandler(async () => {
-    const { user, access } = await requireAccess("documents:view");
     const url = new URL(request.url);
     const entityType = url.searchParams.get("entityType");
+    const { user, access } =
+      entityType === "expense"
+        ? await requireAccessAny(["documents:view", "expenses:view"])
+        : await requireAccess("documents:view");
     const entityId = url.searchParams.get("entityId") ?? "";
     if (!isAttachmentEntityType(entityType)) throw new ApiError(400, "Invalid attachment owner.");
     if (entityType === "payment") {
@@ -35,7 +38,6 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   return apiHandler(async () => {
-    const { user, access } = await requireAccess("documents:create");
     let form: FormData;
     try {
       form = await request.formData();
@@ -45,11 +47,17 @@ export async function POST(request: Request) {
 
     const entityType = form.get("entityType");
     const entityId = form.get("entityId");
+    // Employees upload receipts to their own expenses through expense access;
+    // attendance to the parent expense record is checked below.
+    const { user, access } =
+      entityType === "expense"
+        ? await requireAccessAny(["documents:create", "expenses:create"])
+        : await requireAccess("documents:create");
     if (entityType === "payment") {
       await requireAccess("payments:create", "Only authorized staff can upload payment proof.");
     } else if (isAttachmentEntityType(entityType)) {
       if (typeof entityId !== "string") throw new ApiError(400, "Select a record before uploading.");
-      await assertAttachmentParentAccess(entityType, entityId, access);
+      await assertAttachmentParentAccess(entityType, entityId, access, { write: true });
     }
 
     const file = form.get("file");

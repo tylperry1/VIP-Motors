@@ -10,7 +10,13 @@ import {
   TRANSFER_STATUSES,
 } from "./constants";
 import { query, withTransaction } from "./db";
-import { computeWeeklyEarnings, resolveReviewFlagsForWeek, type WeeklyEarningsData } from "./earnings";
+import {
+  computeWeeklyEarnings,
+  resolveReviewFlagsForWeek,
+  sanitizeWeeklyEarningsForTitleComp,
+  type WeeklyEarningsData,
+} from "./earnings";
+import { getWeeklyReimbursementsPaid } from "./expense-workflow";
 import { locationScopeClause, locationScopeMatches, type LocationScope } from "./location-filter";
 import { canSupervise } from "./roles";
 import { BUSINESS_TIMEZONE, businessDateIso } from "./timezone";
@@ -117,8 +123,58 @@ export type WeeklyExpenseItem = {
   dealership_location: string | null;
   dealer_name: string | null;
   notes: string | null;
+  business_purpose?: string | null;
+  status?: string;
+  employee_id?: string | null;
+  submitted_at?: string | null;
+  reviewed_at?: string | null;
+  reviewed_by_name?: string | null;
+  rejection_reason?: string | null;
+  reimbursed_amount?: number;
+  outstanding_amount?: number;
   receipts: WeeklyReceiptMeta[];
   receipt_available: boolean;
+};
+
+export type WeeklyExpenseStatusSummary = {
+  submitted_count: number;
+  submitted_total: number;
+  approved_count: number;
+  approved_total: number;
+  pending_count: number;
+  pending_total: number;
+  rejected_count: number;
+  rejected_total: number;
+  reimbursed_count: number;
+  reimbursed_total: number;
+};
+
+export type WeeklyExpenseReimbursements = {
+  paid: number;
+  paid_count: number;
+  outstanding_approved: number;
+  outstanding_count: number;
+};
+
+export type WeeklyWorkSummary = {
+  week_start: string;
+  week_end: string;
+  total_hours: number;
+  regular_hours: number;
+  overtime_hours: number;
+  overtime_supported: boolean;
+};
+
+export type WeeklyTotals = {
+  gross_employee_earnings: number;
+  hourly_earnings: number;
+  other_earnings: number;
+  title_processing_earnings: number;
+  approved_expense_reimbursements: number;
+  payments_received: number;
+  reimbursements_paid: number;
+  outstanding_wages: number;
+  outstanding_reimbursements: number;
 };
 
 export type WeeklyTimeEntryItem = {
@@ -181,7 +237,11 @@ export type WeeklyReportData = {
     total: number;
     count: number;
     invalid_count: number;
+    status_breakdown?: WeeklyExpenseStatusSummary;
+    reimbursements?: WeeklyExpenseReimbursements;
   };
+  work_summary?: WeeklyWorkSummary;
+  weekly_totals?: WeeklyTotals;
   earnings: WeeklyEarningsData;
   validation: {
     ready: boolean;
@@ -379,7 +439,7 @@ export async function buildWeeklyReport(params: {
   const entryBaseParams: unknown[] = [userId, weekStart, weekEnd];
   const entryScope = locationScopeClause("e.location_id", locationScope, entryBaseParams.length + 1);
   entryBaseParams.push(...entryScope.params);
-  const expenseBaseParams: unknown[] = [weekStart, weekEnd];
+  const expenseBaseParams: unknown[] = [userId, weekStart, weekEnd];
   const expenseScope = locationScopeClause(
     "COALESCE(e.dealership_location_id, v.dealership_location_id, c.dealership_location_id)",
     locationScope,
@@ -559,6 +619,15 @@ export async function buildWeeklyReport(params: {
       dealership_location: string | null;
       dealer_name: string | null;
       notes: string | null;
+      business_purpose: string | null;
+      status: string;
+      employee_id: string | null;
+      submitted_at: unknown;
+      reviewed_at: unknown;
+      reviewed_by_name: string | null;
+      rejection_reason: string | null;
+      reimbursed_amount: number;
+      outstanding_amount: number;
     }>(
       `SELECT e.id, e.expense_date, e.description, e.category, e.amount, e.payment_method,
               e.vehicle_id,
@@ -569,14 +638,25 @@ export async function buildWeeklyReport(params: {
               COALESCE(e.dealership_location_id, v.dealership_location_id, c.dealership_location_id) AS dealership_location_id,
               COALESCE(vl.name, v.dealership_location, c.dealership_location) AS dealership_location,
               d.name AS dealer_name,
-              e.notes
+              e.notes, e.business_purpose, e.status, e.employee_id,
+              e.submitted_at, e.reviewed_at, e.reviewed_by_name, e.rejection_reason,
+              COALESCE(paid.total, 0)::float AS reimbursed_amount,
+              GREATEST(e.amount - COALESCE(paid.total, 0), 0)::float AS outstanding_amount
          FROM expenses e
          LEFT JOIN vehicles v ON v.id = e.vehicle_id
          LEFT JOIN dealers d ON d.id = e.dealer_id
          LEFT JOIN customers c ON c.id = COALESCE(e.customer_id, v.customer_id)
          LEFT JOIN locations vl ON vl.id = COALESCE(e.dealership_location_id, v.dealership_location_id, c.dealership_location_id)
+         LEFT JOIN LATERAL (
+           SELECT SUM(a.amount) AS total
+             FROM expense_reimbursement_allocations a
+             JOIN expense_reimbursements r ON r.id = a.reimbursement_id
+            WHERE a.expense_id = e.id AND a.voided_at IS NULL AND r.voided_at IS NULL
+         ) paid ON true
         WHERE e.deleted_at IS NULL
-          AND e.expense_date BETWEEN $1::date AND $2::date
+          AND (e.employee_id = $1::uuid OR e.employee_id IS NULL)
+          AND (e.employee_id IS NULL OR e.status <> 'draft')
+          AND e.expense_date BETWEEN $2::date AND $3::date
           AND ${expenseScope.sql}
         ORDER BY e.expense_date ASC, e.created_at ASC, e.id ASC`,
       expenseBaseParams,
@@ -750,6 +830,15 @@ export async function buildWeeklyReport(params: {
       dealership_location: row.dealership_location,
       dealer_name: row.dealer_name,
       notes: row.notes,
+      business_purpose: row.business_purpose,
+      status: row.status,
+      employee_id: row.employee_id,
+      submitted_at: isoString(row.submitted_at) || null,
+      reviewed_at: isoString(row.reviewed_at) || null,
+      reviewed_by_name: row.reviewed_by_name,
+      rejection_reason: row.rejection_reason,
+      reimbursed_amount: round2(Number(row.reimbursed_amount ?? 0)),
+      outstanding_amount: round2(Number(row.outstanding_amount ?? 0)),
       receipts,
       receipt_available: receipts.length > 0,
     };
@@ -836,6 +925,37 @@ export async function buildWeeklyReport(params: {
   });
   for (const warning of earnings.warnings) warnings.push(warning);
 
+  const ownExpenseItems = expenseItems.filter((item) => item.employee_id === userId);
+  const expenseStatusBreakdown = summarizeWeeklyExpenseStatuses(ownExpenseItems);
+  const weeklyReimbPaid = await getWeeklyReimbursementsPaid(userId, weekStart, weekEnd, locationScope);
+  const outstandingOwn = ownExpenseItems.filter((item) => item.status === "approved");
+  const outstandingApproved = round2(outstandingOwn.reduce((sum, item) => sum + (item.outstanding_amount ?? 0), 0));
+  const expenseReimbursements: WeeklyExpenseReimbursements = {
+    paid: weeklyReimbPaid.paid,
+    paid_count: weeklyReimbPaid.count,
+    outstanding_approved: outstandingApproved,
+    outstanding_count: outstandingOwn.filter((item) => (item.outstanding_amount ?? 0) > 0.009).length,
+  };
+  const workSummary: WeeklyWorkSummary = {
+    week_start: weekStart,
+    week_end: weekEnd,
+    total_hours: totalHours,
+    regular_hours: totalHours,
+    overtime_hours: 0,
+    overtime_supported: false,
+  };
+  const weeklyTotals: WeeklyTotals = {
+    gross_employee_earnings: earnings.total_expected,
+    hourly_earnings: earnings.hourly_earnings,
+    other_earnings: 0,
+    title_processing_earnings: earnings.title_earnings,
+    approved_expense_reimbursements: expenseStatusBreakdown.approved_total,
+    payments_received: earnings.payments_received,
+    reimbursements_paid: expenseReimbursements.paid,
+    outstanding_wages: earnings.remaining_unpaid,
+    outstanding_reimbursements: expenseReimbursements.outstanding_approved,
+  };
+
   const baseData: Omit<WeeklyReportData, "fingerprint" | "validation"> = {
     employee,
     week: { start: weekStart, end: weekEnd },
@@ -861,7 +981,11 @@ export async function buildWeeklyReport(params: {
       total: totalExpenses,
       count: expenseItems.length,
       invalid_count: invalidExpenseCount,
+      status_breakdown: expenseStatusBreakdown,
+      reimbursements: expenseReimbursements,
     },
+    work_summary: workSummary,
+    weekly_totals: weeklyTotals,
     earnings,
   };
 
@@ -874,6 +998,64 @@ export async function buildWeeklyReport(params: {
     },
     fingerprint: fingerprintData(baseData),
   };
+}
+
+function summarizeWeeklyExpenseStatuses(items: WeeklyExpenseItem[]): WeeklyExpenseStatusSummary {
+  const summary: WeeklyExpenseStatusSummary = {
+    submitted_count: 0,
+    submitted_total: 0,
+    approved_count: 0,
+    approved_total: 0,
+    pending_count: 0,
+    pending_total: 0,
+    rejected_count: 0,
+    rejected_total: 0,
+    reimbursed_count: 0,
+    reimbursed_total: 0,
+  };
+  for (const item of items) {
+    const status = item.status ?? "approved";
+    if (status === "draft") continue;
+    summary.submitted_count += 1;
+    summary.submitted_total = round2(summary.submitted_total + item.amount);
+    if (status === "approved" || status === "reimbursed") {
+      summary.approved_count += 1;
+      summary.approved_total = round2(summary.approved_total + item.amount);
+    }
+    if (status === "submitted" || status === "pending_approval") {
+      summary.pending_count += 1;
+      summary.pending_total = round2(summary.pending_total + item.amount);
+    }
+    if (status === "rejected") {
+      summary.rejected_count += 1;
+      summary.rejected_total = round2(summary.rejected_total + item.amount);
+    }
+    if (status === "reimbursed") {
+      summary.reimbursed_count += 1;
+      summary.reimbursed_total = round2(summary.reimbursed_total + item.amount);
+    }
+  }
+  return summary;
+}
+
+/** Removes title compensation from weekly report data for unauthorized viewers. */
+export function sanitizeWeeklyReportForViewer(
+  report: WeeklyReportData,
+  canViewTitleCompensation: boolean,
+): WeeklyReportData {
+  if (canViewTitleCompensation) return report;
+  const earnings = sanitizeWeeklyEarningsForTitleComp(report.earnings);
+  const totals = report.weekly_totals
+    ? {
+        ...report.weekly_totals,
+        gross_employee_earnings: earnings.total_expected,
+        hourly_earnings: earnings.hourly_earnings,
+        title_processing_earnings: 0,
+        payments_received: earnings.payments_received,
+        outstanding_wages: earnings.remaining_unpaid,
+      }
+    : undefined;
+  return { ...report, earnings, weekly_totals: totals };
 }
 
 function isCompleteHours(value: number | null): value is number {
@@ -1038,6 +1220,31 @@ export function filterWeeklyRevisionForLocation(
     (expense) => !Number.isFinite(expense.amount) || expense.amount < 0 || expense.amount > 99_999_999,
   ).length;
   const counts = countActivitiesForList(activities, completions.length);
+  const ownFilteredExpenses = expenses.filter(
+    (expense) => expense.employee_id === undefined || expense.employee_id === data.employee.id,
+  );
+  const filteredBreakdown = summarizeWeeklyExpenseStatuses(ownFilteredExpenses);
+  const filteredOutstanding = round2(
+    ownFilteredExpenses
+      .filter((expense) => (expense.status ?? "approved") === "approved")
+      .reduce((sum, expense) => sum + (expense.outstanding_amount ?? 0), 0),
+  );
+  const filteredReimbursements = data.expenses.reimbursements
+    ? {
+        ...data.expenses.reimbursements,
+        outstanding_approved: filteredOutstanding,
+        outstanding_count: ownFilteredExpenses.filter(
+          (expense) => (expense.status ?? "approved") === "approved" && (expense.outstanding_amount ?? 0) > 0.009,
+        ).length,
+      }
+    : undefined;
+  const filteredTotals = data.weekly_totals
+    ? {
+        ...data.weekly_totals,
+        approved_expense_reimbursements: filteredBreakdown.approved_total,
+        outstanding_reimbursements: filteredOutstanding,
+      }
+    : undefined;
   const filteredData: WeeklyReportData = {
     ...data,
     titles: {
@@ -1061,7 +1268,10 @@ export function filterWeeklyRevisionForLocation(
       total: totalExpenses,
       count: expenses.length,
       invalid_count: invalidExpenseCount,
+      status_breakdown: filteredBreakdown,
+      reimbursements: filteredReimbursements,
     },
+    weekly_totals: filteredTotals,
   };
 
   return {

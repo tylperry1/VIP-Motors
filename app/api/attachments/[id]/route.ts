@@ -18,7 +18,7 @@ export async function DELETE(_request: Request, { params }: Params) {
     const attachment = await getAttachment(id);
     if (!attachment) throw new ApiError(404, "Attachment not found.");
     if (attachment.entity_type !== "payment") {
-      await assertAttachmentParentAccess(attachment.entity_type, attachment.entity_id, access);
+      await assertAttachmentParentAccess(attachment.entity_type, attachment.entity_id, access, { write: true });
     }
     if (!canDeleteAttachment(attachment, user, access)) {
       throw new ApiError(403, "You can only delete files you uploaded. Ask a manager or administrator to remove this file.");

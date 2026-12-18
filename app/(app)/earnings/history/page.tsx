@@ -4,8 +4,7 @@ import { Badge } from "@/components/Badge";
 import { EarningsSubnav } from "@/components/EarningsSubnav";
 import { RateCorrectionButton } from "@/components/RateCorrectionButton";
 import { redirect } from "next/navigation";
-import { requirePageAdmin } from "@/lib/auth";
-import { canViewTitleCompensation, loadAccessContext } from "@/lib/access";
+import { requirePageUser } from "@/lib/auth";
 import { query } from "@/lib/db";
 import {
   formatEarningsDateTime,
@@ -14,7 +13,7 @@ import {
   rateDisplayPeriod,
 } from "@/lib/earnings";
 import { formatDate, formatHours, formatLongDate, formatMoney } from "@/lib/format";
-import { isAdminRole } from "@/lib/roles";
+import { canAccessTitleCompensation, canManageTitleCompensation, isMasterAdminRole } from "@/lib/roles";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Compensation History" };
@@ -22,22 +21,31 @@ export const metadata: Metadata = { title: "Compensation History" };
 type SearchParams = Promise<{ userId?: string }>;
 
 export default async function EarningsHistoryPage({ searchParams }: { searchParams: SearchParams }) {
-  const user = await requirePageAdmin();
-  const access = await loadAccessContext(user);
-  if (!access.master && !canViewTitleCompensation(access)) redirect("/dashboard");
+  const user = await requirePageUser();
+  if (!canAccessTitleCompensation(user.role)) redirect("/earnings");
+  const isMaster = isMasterAdminRole(user.role);
+  const canCorrect = canManageTitleCompensation(user.role);
   const params = await searchParams;
-  const employees = await query<{ id: string; name: string; is_active: boolean }>(
-    `SELECT id, name, is_active
-       FROM users
-      WHERE is_active = true
-         OR id IN (
-           SELECT user_id FROM employee_compensation_rates
-           UNION SELECT user_id FROM employee_payments
-         )
-      ORDER BY is_active DESC, lower(name) ASC`,
-  );
+  const allEmployees = isMaster
+    ? await query<{ id: string; name: string; is_active: boolean }>(
+        `SELECT id, name, is_active
+           FROM users
+          WHERE is_active = true
+             OR id IN (
+               SELECT user_id FROM employee_compensation_rates
+               UNION SELECT user_id FROM employee_payments
+             )
+          ORDER BY is_active DESC, lower(name) ASC`,
+      )
+    : await query<{ id: string; name: string; is_active: boolean }>(
+        "SELECT id, name, is_active FROM users WHERE id = $1 LIMIT 1",
+        [user.id],
+      );
+  const employees = allEmployees;
   const requested = typeof params.userId === "string" ? params.userId : "";
-  const selected = employees.find((employee) => employee.id === requested) ?? employees[0] ?? null;
+  const selected = isMaster
+    ? employees.find((employee) => employee.id === requested) ?? employees[0] ?? null
+    : employees[0] ?? null;
   const history = selected ? await getEmployeeEarningsHistory(selected.id) : { rates: [], periods: [], earliestWeek: null, latestWeek: null };
 
   return (
@@ -51,30 +59,34 @@ export default async function EarningsHistoryPage({ searchParams }: { searchPara
             Finalized compensation records cannot be silently edited.
           </p>
         </div>
-        <EarningsSubnav canAdmin={isAdminRole(user.role)} canReview={isAdminRole(user.role)} />
+        <EarningsSubnav canAdmin canReview={isMaster} canMasterOverview={isMaster} />
       </div>
 
       {selected ? (
         <>
           <section className="card mt-5 p-4 sm:p-5" aria-label="Select employee">
-            <form method="get" action="/earnings/history" className="flex flex-col gap-4 sm:flex-row sm:items-end">
-              <div className="w-full sm:max-w-md">
-                <label htmlFor="history-employee" className="label">
-                  Employee
-                </label>
-                <select id="history-employee" name="userId" defaultValue={selected.id} className="input">
-                  {employees.map((employee) => (
-                    <option key={employee.id} value={employee.id}>
-                      {employee.name}
-                      {employee.is_active ? "" : " (inactive)"}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <button type="submit" className="btn-secondary w-full sm:w-auto">
-                View compensation history
-              </button>
-            </form>
+            {isMaster ? (
+              <form method="get" action="/earnings/history" className="flex flex-col gap-4 sm:flex-row sm:items-end">
+                <div className="w-full sm:max-w-md">
+                  <label htmlFor="history-employee" className="label">
+                    Employee
+                  </label>
+                  <select id="history-employee" name="userId" defaultValue={selected.id} className="input">
+                    {employees.map((employee) => (
+                      <option key={employee.id} value={employee.id}>
+                        {employee.name}
+                        {employee.is_active ? "" : " (inactive)"}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <button type="submit" className="btn-secondary w-full sm:w-auto">
+                  View compensation history
+                </button>
+              </form>
+            ) : (
+              <p className="text-sm font-semibold text-slate-800">{selected.name} · Your compensation records</p>
+            )}
             <p className="mt-3 text-xs text-slate-500">
               Showing {selected.name}
               {history.earliestWeek
@@ -95,9 +107,11 @@ export default async function EarningsHistoryPage({ searchParams }: { searchPara
                   replaced by a correction.
                 </p>
               </div>
-              <Link href={`/earnings/settings?userId=${selected.id}`} className="btn-secondary">
-                Pay Rate Settings
-              </Link>
+              {isMaster ? (
+                <Link href={`/earnings/settings?userId=${selected.id}`} className="btn-secondary">
+                  Pay Rate Settings
+                </Link>
+              ) : null}
             </div>
 
             {history.rates.length === 0 ? (
@@ -130,7 +144,7 @@ export default async function EarningsHistoryPage({ searchParams }: { searchPara
                           </div>
                           <p className="mt-1 text-sm font-semibold text-slate-700">{rateDisplayPeriod(rate)}</p>
                         </div>
-                        {!replaced ? <RateCorrectionButton rate={rate} /> : null}
+                        {!replaced && canCorrect ? <RateCorrectionButton rate={rate} /> : null}
                       </div>
 
                       <dl className="mt-3 grid grid-cols-1 gap-2 text-xs text-slate-600 sm:grid-cols-2">

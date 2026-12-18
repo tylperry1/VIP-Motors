@@ -4,7 +4,7 @@ import { DeadlinePriorityBadge } from "./DeadlinePriorityBadge";
 import { EarningsPanel, type EarningsPaymentContext } from "./EarningsPanel";
 import { ReceiptLinks } from "./ReceiptPreviewList";
 import { WeeklyTimesheetEditor } from "./WeeklyTimesheetEditor";
-import { TITLE_STATUSES, TITLE_TRANSACTION_TYPES, stateLabel } from "@/lib/constants";
+import { EXPENSE_STATUSES, TITLE_STATUSES, TITLE_TRANSACTION_TYPES, stateLabel } from "@/lib/constants";
 import { bmvLocationLabel, bmvSnapshotToLocation } from "@/lib/bmv-location-format";
 import { formatDate, formatHours, formatMoney, formatTime } from "@/lib/format";
 import type { WeeklyReportData } from "@/lib/weekly-summary";
@@ -20,7 +20,7 @@ function SummaryCard({ label, value, hint }: { label: string; value: string; hin
   );
 }
 
-function CountChip({ label, value }: { label: string; value: number }) {
+function CountChip({ label, value }: { label: string; value: number | string }) {
   return (
     <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
       <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{label}</p>
@@ -35,14 +35,38 @@ export function WeeklyReportView({
   canEditTimesheet,
   targetUserId,
   paymentContext = null,
+  canViewTitleCompensation = false,
 }: {
   report: WeeklyReportData;
   editable: boolean;
   canEditTimesheet: boolean;
   targetUserId: string;
   paymentContext?: EarningsPaymentContext | null;
+  canViewTitleCompensation?: boolean;
 }) {
   const counts = report.titles.counts;
+  const workSummary = report.work_summary ?? {
+    week_start: report.week.start,
+    week_end: report.week.end,
+    total_hours: report.timesheet.total_hours,
+    regular_hours: report.timesheet.total_hours,
+    overtime_hours: 0,
+    overtime_supported: false,
+  };
+  const expenseBreakdown = report.expenses.status_breakdown;
+  const expenseReimbursements = report.expenses.reimbursements;
+  const sanitizedTitleEarnings = canViewTitleCompensation ? report.earnings?.title_earnings ?? 0 : 0;
+  const weeklyTotals = report.weekly_totals ?? {
+    gross_employee_earnings: report.earnings?.total_expected ?? 0,
+    hourly_earnings: report.earnings?.hourly_earnings ?? 0,
+    other_earnings: 0,
+    title_processing_earnings: sanitizedTitleEarnings,
+    approved_expense_reimbursements: expenseBreakdown?.approved_total ?? 0,
+    payments_received: report.earnings?.payments_received ?? 0,
+    reimbursements_paid: expenseReimbursements?.paid ?? 0,
+    outstanding_wages: report.earnings?.remaining_unpaid ?? 0,
+    outstanding_reimbursements: expenseReimbursements?.outstanding_approved ?? 0,
+  };
   return (
     <div className="space-y-6">
       <section className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 lg:grid-cols-4" aria-label="Weekly summary cards">
@@ -58,6 +82,32 @@ export function WeeklyReportView({
         />
         <SummaryCard label="Total Expenses" value={formatMoney(report.expenses.total)} hint={`${report.expenses.count} expense records`} />
         <SummaryCard label="Days Worked" value={String(report.timesheet.days_worked)} hint="Monday through Sunday" />
+      </section>
+
+      <section className="card p-4 sm:p-5" aria-label="Work summary">
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900">Work Summary</h2>
+            <p className="mt-1 text-xs text-slate-500">
+              Week beginning {formatDate(workSummary.week_start)} and ending {formatDate(workSummary.week_end)}.
+            </p>
+          </div>
+          <span className="text-xs text-slate-500">Monday–Sunday work week</span>
+        </div>
+        <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <CountChip label="Total hours" value={formatHours(workSummary.total_hours)} />
+          <CountChip label="Regular hours" value={formatHours(workSummary.regular_hours)} />
+          <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Overtime</p>
+            <p className="mt-0.5 text-sm font-bold text-slate-900">
+              {workSummary.overtime_supported ? formatHours(workSummary.overtime_hours) : "Not calculated"}
+            </p>
+            {!workSummary.overtime_supported ? (
+              <p className="mt-0.5 text-[10px] text-slate-500">Overtime is not supported by the current payroll system.</p>
+            ) : null}
+          </div>
+          <CountChip label="Days worked" value={report.timesheet.days_worked} />
+        </div>
       </section>
 
       <section className="card p-4 sm:p-5" aria-label="Customer title deadlines">
@@ -174,8 +224,84 @@ export function WeeklyReportView({
       </section>
 
       <div aria-label="Weekly earnings report">
-        <EarningsPanel earnings={report.earnings} paymentContext={paymentContext} />
+        <EarningsPanel
+          earnings={report.earnings}
+          paymentContext={
+            paymentContext && canViewTitleCompensation
+              ? paymentContext
+              : paymentContext
+                ? { ...paymentContext, canCorrectTitles: false, canAllocateTitleEarnings: false }
+                : null
+          }
+          canViewTitleCompensation={canViewTitleCompensation}
+        />
       </div>
+
+      <section className="card p-4 sm:p-5" aria-label="Weekly totals">
+        <div>
+          <h2 className="text-base font-semibold text-slate-900">Weekly Totals</h2>
+          <p className="mt-1 text-xs text-slate-500">
+            Employee wages and expense reimbursements are shown separately. Reimbursements are never merged into gross
+            earnings or tax reporting.
+          </p>
+        </div>
+        <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+            <h3 className="text-sm font-semibold text-slate-900">Employee Wages</h3>
+            <dl className="mt-3 space-y-2 text-sm">
+              <div className="flex items-center justify-between gap-3">
+                <dt className="text-slate-600">Gross employee earnings</dt>
+                <dd className="font-semibold text-slate-900">{formatMoney(weeklyTotals.gross_employee_earnings)}</dd>
+              </div>
+              <div className="flex items-center justify-between gap-3 pl-3 text-xs">
+                <dt className="text-slate-500">Hourly earnings</dt>
+                <dd className="text-slate-700">{formatMoney(weeklyTotals.hourly_earnings)}</dd>
+              </div>
+              <div className="flex items-center justify-between gap-3 pl-3 text-xs">
+                <dt className="text-slate-500">Other authorized earnings</dt>
+                <dd className="text-slate-700">{formatMoney(weeklyTotals.other_earnings)}</dd>
+              </div>
+              {canViewTitleCompensation ? (
+                <div className="flex items-center justify-between gap-3 pl-3 text-xs">
+                  <dt className="text-slate-500">Title-processing earnings (authorized)</dt>
+                  <dd className="text-slate-700">{formatMoney(weeklyTotals.title_processing_earnings)}</dd>
+                </div>
+              ) : null}
+              <div className="flex items-center justify-between gap-3">
+                <dt className="text-slate-600">Payments received (wages)</dt>
+                <dd className="font-semibold text-slate-900">{formatMoney(weeklyTotals.payments_received)}</dd>
+              </div>
+              <div className="flex items-center justify-between gap-3">
+                <dt className="text-slate-600">Outstanding wages</dt>
+                <dd className="font-semibold text-slate-900">{formatMoney(weeklyTotals.outstanding_wages)}</dd>
+              </div>
+            </dl>
+            <p className="mt-3 text-[11px] text-slate-500">
+              Wages only. Expense reimbursements are excluded from these figures.
+            </p>
+          </div>
+          <div className="rounded-xl border border-slate-200 bg-white p-4">
+            <h3 className="text-sm font-semibold text-slate-900">Expense Reimbursements</h3>
+            <dl className="mt-3 space-y-2 text-sm">
+              <div className="flex items-center justify-between gap-3">
+                <dt className="text-slate-600">Approved expense reimbursements</dt>
+                <dd className="font-semibold text-slate-900">{formatMoney(weeklyTotals.approved_expense_reimbursements)}</dd>
+              </div>
+              <div className="flex items-center justify-between gap-3">
+                <dt className="text-slate-600">Reimbursements paid</dt>
+                <dd className="font-semibold text-slate-900">{formatMoney(weeklyTotals.reimbursements_paid)}</dd>
+              </div>
+              <div className="flex items-center justify-between gap-3">
+                <dt className="text-slate-600">Outstanding approved reimbursements</dt>
+                <dd className="font-semibold text-slate-900">{formatMoney(weeklyTotals.outstanding_reimbursements)}</dd>
+              </div>
+            </dl>
+            <p className="mt-3 text-[11px] text-slate-500">
+              Reimbursements are separate from wages, payroll taxes and historical payroll snapshots.
+            </p>
+          </div>
+        </div>
+      </section>
 
       <section className="card p-4 sm:p-5" aria-label="Title processing report">
         <div className="flex flex-wrap items-end justify-between gap-2">
@@ -428,6 +554,24 @@ export function WeeklyReportView({
           </div>
           <span className="text-xs text-slate-500">{report.expenses.count} expenses</span>
         </div>
+        {expenseBreakdown ? (
+          <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6" aria-label="Weekly expense status breakdown">
+            <CountChip label="Submitted this week" value={expenseBreakdown.submitted_count} />
+            <CountChip label="Approved" value={expenseBreakdown.approved_count} />
+            <CountChip label="Pending" value={expenseBreakdown.pending_count} />
+            <CountChip label="Rejected" value={expenseBreakdown.rejected_count} />
+            <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Reimbursements paid</p>
+              <p className="mt-0.5 text-lg font-bold text-slate-900">{formatMoney(expenseReimbursements?.paid ?? 0)}</p>
+              <p className="text-[10px] text-slate-500">{(expenseReimbursements?.paid_count ?? 0)} payments</p>
+            </div>
+            <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Outstanding approved</p>
+              <p className="mt-0.5 text-lg font-bold text-slate-900">{formatMoney(expenseReimbursements?.outstanding_approved ?? 0)}</p>
+              <p className="text-[10px] text-slate-500">{(expenseReimbursements?.outstanding_count ?? 0)} open</p>
+            </div>
+          </div>
+        ) : null}
         <div className="mt-4 space-y-3 lg:hidden">
           {report.expenses.items.length === 0 ? (
             <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-center text-sm text-slate-500">
@@ -451,6 +595,14 @@ export function WeeklyReportView({
                     <p className="mt-1 text-xs text-slate-500">
                       {formatDate(expense.expense_date)} · {expense.category_label} · {expense.payment_method_label}
                     </p>
+                    {expense.status ? (
+                      <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                        <Badge tone={EXPENSE_STATUSES.tone(expense.status)}>{EXPENSE_STATUSES.label(expense.status)}</Badge>
+                        {expense.business_purpose ? (
+                          <span className="text-xs text-slate-500">Purpose: {expense.business_purpose}</span>
+                        ) : null}
+                      </div>
+                    ) : null}
                   </div>
                   <p className="shrink-0 text-base font-extrabold text-slate-900">{formatMoney(expense.amount)}</p>
                 </div>
@@ -482,6 +634,7 @@ export function WeeklyReportView({
                 <th className="px-3 py-2.5 font-semibold">Description</th>
                 <th className="px-3 py-2.5 font-semibold">Category</th>
                 <th className="px-3 py-2.5 text-right font-semibold">Amount</th>
+                <th className="px-3 py-2.5 font-semibold">Status</th>
                 <th className="px-3 py-2.5 font-semibold">Payment method</th>
                 <th className="px-3 py-2.5 font-semibold">Related VIN</th>
                 <th className="px-3 py-2.5 font-semibold">Receipt availability</th>
@@ -490,7 +643,7 @@ export function WeeklyReportView({
             <tbody className="divide-y divide-slate-100">
               {report.expenses.items.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="px-3 py-8 text-center text-slate-500">
+                  <td colSpan={8} className="px-3 py-8 text-center text-slate-500">
                     No expenses recorded for this week.
                   </td>
                 </tr>
@@ -517,6 +670,13 @@ export function WeeklyReportView({
                     <td className="px-3 py-2.5 text-slate-600">{expense.category_label}</td>
                     <td className="whitespace-nowrap px-3 py-2.5 text-right font-semibold text-slate-900">
                       {formatMoney(expense.amount)}
+                    </td>
+                    <td className="px-3 py-2.5">
+                      {expense.status ? (
+                        <Badge tone={EXPENSE_STATUSES.tone(expense.status)}>{EXPENSE_STATUSES.label(expense.status)}</Badge>
+                      ) : (
+                        "—"
+                      )}
                     </td>
                     <td className="px-3 py-2.5 text-slate-600">{expense.payment_method_label}</td>
                     <td className="whitespace-nowrap px-3 py-2.5 text-slate-600">
@@ -550,7 +710,7 @@ export function WeeklyReportView({
                   Weekly expense total ({report.expenses.count} records)
                 </td>
                 <td className="whitespace-nowrap px-3 py-2.5 text-right">{formatMoney(report.expenses.total)}</td>
-                <td className="px-3 py-2.5" colSpan={3} />
+                <td className="px-3 py-2.5" colSpan={4} />
               </tr>
             </tfoot>
           </table>

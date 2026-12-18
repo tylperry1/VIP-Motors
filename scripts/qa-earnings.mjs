@@ -235,7 +235,7 @@ async function main() {
   seeded.rateIds.push(rate1.id);
   check("Rate stores amounts, effective date and creator", rate1.hourly_wage === 15 && rate1.pay_per_title === 10 && rate1.created_by_name === admin.name && rate1.active === true && rate1.effective_end_date === null, JSON.stringify(rate1));
   check("Managers cannot read rate administration", (await get(managerCookie, `/api/earnings/rates?userId=${staff.id}`)).status === 403);
-  check("Employees cannot read rate administration", (await get(staffCookie, `/api/earnings/rates?userId=${staff.id}`)).status === 403);
+  check("Title Processor can read their own compensation rate", (await get(staffCookie, `/api/earnings/rates?userId=${staff.id}`)).status === 200);
   check("Employees cannot create their own rates", (await post(staffCookie, "/api/earnings/rates", { userId: staff.id, hourly_wage: 99, pay_per_title: 99, effective_start_date: week1 })).status === 403);
   check("Managers cannot create rates", (await post(managerCookie, "/api/earnings/rates", { userId: staff.id, hourly_wage: 99, pay_per_title: 99, effective_start_date: week1 })).status === 403);
 

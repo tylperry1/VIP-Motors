@@ -1,7 +1,8 @@
 import { ApiError, apiHandler, readJson } from "@/lib/api";
 import { accessHas, requireAccess } from "@/lib/access";
 import { isUuid } from "@/lib/validation";
-import { submitWeeklyReport } from "@/lib/weekly-summary";
+import { canViewTitleCompensationFor } from "@/lib/roles";
+import { sanitizeWeeklyReportForViewer, submitWeeklyReport } from "@/lib/weekly-summary";
 
 export const dynamic = "force-dynamic";
 
@@ -23,6 +24,16 @@ export async function POST(request: Request) {
       actor: user,
       correctionReason: body.correction_reason ?? body.correctionReason,
     });
+    const canViewTitle = access.master || canViewTitleCompensationFor(access.role, user.id, result.revision.user_id);
+    const visibleRevision = canViewTitle
+      ? result.revision
+      : {
+          ...result.revision,
+          snapshot: {
+            ...result.revision.snapshot,
+            data: sanitizeWeeklyReportForViewer(result.revision.snapshot.data, false),
+          },
+        };
     return Response.json(
       {
         report: {
@@ -34,7 +45,7 @@ export async function POST(request: Request) {
           submittedAt: result.revision.submitted_at,
           updated: result.updated,
         },
-        revision: result.revision,
+        revision: visibleRevision,
       },
       { status: result.updated ? 200 : 201 },
     );

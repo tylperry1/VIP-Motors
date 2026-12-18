@@ -4,11 +4,17 @@ import { Badge } from "@/components/Badge";
 import { BulkActionBar, BulkSelectCell, BulkSelectCheckbox, BulkSelectHeader, BulkSelectionProvider } from "@/components/BulkSelection";
 import { DownloadIcon, PlusIcon, SearchIcon } from "@/components/Icons";
 import { RecordLocationFilter } from "@/components/RecordLocationFilter";
+import { accessHas, loadAccessContext } from "@/lib/access";
 import { requirePageUser } from "@/lib/auth";
-import { accessHasAny, loadAccessContext } from "@/lib/access";
 import { canBulkArchive, canBulkPermanentDelete } from "@/lib/bulk-action-types";
-import { EXPENSE_CATEGORIES, PAYMENT_METHODS } from "@/lib/constants";
-import { getExpenseTotals, listExpenseFilterOptions, listExpenses } from "@/lib/expenses";
+import { EXPENSE_CATEGORIES, EXPENSE_STATUSES, PAYMENT_METHODS } from "@/lib/constants";
+import {
+  canSuperviseExpenses,
+  getExpenseTotals,
+  listExpenseFilterOptions,
+  listExpenses,
+  type ExpenseAccessActor,
+} from "@/lib/expenses";
 import { formatDate, formatMoney } from "@/lib/format";
 import { resolveLocationFilter } from "@/lib/location-filter";
 
@@ -28,8 +34,10 @@ type SearchParams = Promise<{
   payment_method?: string;
   paymentMethod?: string;
   customerId?: string;
-  page?: string;
+  status?: string;
+  employeeId?: string;
   mine?: string;
+  page?: string;
 }>;
 
 const VIEWS = [
@@ -41,17 +49,23 @@ const VIEWS = [
 export default async function ExpensesPage({ searchParams }: { searchParams: SearchParams }) {
   const user = await requirePageUser();
   const access = await loadAccessContext(user);
+  const actor: ExpenseAccessActor = {
+    id: user.id,
+    role: user.role,
+    permissions: access.permissions,
+    master: access.master,
+    allLocations: access.allLocations,
+    locationIds: access.locationIds,
+  };
+  const supervisor = canSuperviseExpenses(actor);
+  const canExport = accessHas(access, "expenses:export");
   const params = await searchParams;
   const location = await resolveLocationFilter(params.locations);
   const view = VIEWS.some((entry) => entry.value === params.view) ? (params.view as string) : "all";
-  const canSeeAllExpenses = accessHasAny(access, [
-    "expenses:approve",
-    "expenses:edit",
-    "expenses:delete",
-    "expenses:manage",
-    "expenses:export",
-  ]);
-  const mine = params.mine === "1" || !canSeeAllExpenses;
+  const status = params.status && EXPENSE_STATUSES.values.includes(params.status) ? params.status : "";
+  const mine = params.mine === "1";
+  const showMine = mine || !supervisor;
+  const employeeId = supervisor ? (mine ? "" : params.employeeId ?? "") : user.id;
   const filters = {
     view,
     from: params.from ?? "",
@@ -64,12 +78,15 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Sea
     locationScope: location.scope,
     paymentMethod: params.payment_method ?? params.paymentMethod ?? "",
     customerId: params.customerId ?? "",
-    mineUserId: mine ? user.id : "",
+    employeeId: employeeId || undefined,
+    status,
+    employeeOnly: mine ? false : supervisor ? Boolean(employeeId) : true,
+    mineUserId: mine && supervisor ? user.id : undefined,
     page: Number(params.page ?? "1") || 1,
   };
   const [result, totals, filterOptions] = await Promise.all([
     listExpenses(filters),
-    getExpenseTotals(location.scope),
+    getExpenseTotals(location.scope, supervisor ? employeeId || null : user.id),
     listExpenseFilterOptions(location.scope),
   ]);
   const canArchive = canBulkArchive(user.role, "expense");
@@ -85,6 +102,9 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Sea
     if (filters[key]) exportParams.set(key, filters[key]);
   }
   if (filters.paymentMethod) exportParams.set("payment_method", filters.paymentMethod);
+  if (status) exportParams.set("status", status);
+  if (employeeId) exportParams.set("employeeId", employeeId);
+  if (supervisor && filters.employeeOnly) exportParams.set("employees", "1");
   for (const token of location.pageTokens) exportParams.append("locations", token);
   const exportHref = `/api/export/expenses?${exportParams.toString()}`;
   const exportPdfHref = `/api/export/expenses?format=pdf&${exportParams.toString()}`;
@@ -102,6 +122,9 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Sea
       location: filters.location,
       payment_method: filters.paymentMethod,
       customerId: filters.customerId,
+      status,
+      employeeId: supervisor ? employeeId : "",
+      mine: mine ? "1" : "",
       page: undefined,
       ...overrides,
     };
@@ -130,19 +153,20 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Sea
     <div className="mx-auto max-w-7xl">
       <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between lg:gap-6">
         <div className="min-w-0">
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">{mine ? "My Expenses" : "Expenses"}</h1>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+            {showMine ? "My Expenses" : "Expenses"}
+          </h1>
           <p className="mt-1 text-sm text-slate-500">
-            {mine
-              ? "Expenses you recorded. Showing"
-              : "One central expense database shared with vehicle records, receipts and the weekly summary. Showing"}{" "}
-            {location.label}.
+            {showMine
+              ? `Expenses you recorded. Showing ${location.label}.`
+              : `One central expense database shared with vehicle records, receipts and the weekly summary. Showing ${location.label}.`}
           </p>
         </div>
         <div className="action-group w-full lg:w-auto lg:shrink-0 lg:justify-end">
           <Link href="/expenses/new" className="btn-primary w-full min-[420px]:w-auto">
             <PlusIcon /> Add Expense
           </Link>
-          {canSeeAllExpenses ? (
+          {canExport ? (
             <>
               <a href={exportHref} className="btn-secondary w-full min-[420px]:w-auto">
                 <DownloadIcon /> Export Excel
@@ -252,6 +276,18 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Sea
             ))}
           </select>
         </div>
+        <div>
+          <label htmlFor="status" className="label">Status</label>
+          <select id="status" name="status" defaultValue={status} className="input">
+            <option value="">All statuses</option>
+            {EXPENSE_STATUSES.items.map((item) => (
+              <option key={item.value} value={item.value}>
+                {item.label}
+              </option>
+            ))}
+          </select>
+        </div>
+        {supervisor && params.employeeId ? <input type="hidden" name="employeeId" value={params.employeeId} /> : null}
         <RecordLocationFilter
           locations={location.locations}
           selected={location.pageTokens}
@@ -303,7 +339,9 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Sea
               </div>
 
               <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                <Badge tone={EXPENSE_STATUSES.tone(expense.status)}>{EXPENSE_STATUSES.label(expense.status)}</Badge>
                 <Badge tone="slate">{EXPENSE_CATEGORIES.label(expense.category)}</Badge>
+                {expense.employee_name ? <Badge tone="blue">{expense.employee_name}</Badge> : null}
                 {expense.vehicle_id ? (
                   <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
                     Vehicle
@@ -396,6 +434,7 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Sea
                 <th className="px-4 py-3 font-semibold">Description</th>
                 <th className="px-4 py-3 font-semibold">Customer</th>
                 <th className="px-4 py-3 font-semibold">Category</th>
+                <th className="px-4 py-3 font-semibold">Status</th>
                 <th className="px-4 py-3 text-right font-semibold">Amount</th>
                 <th className="px-4 py-3 font-semibold">Payment</th>
                 <th className="px-4 py-3 font-semibold">Vehicle / VIN</th>
@@ -407,7 +446,7 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Sea
             <tbody className="divide-y divide-slate-100">
               {result.expenses.length === 0 ? (
                 <tr>
-                  <td colSpan={canArchive ? 11 : 10} className="px-4 py-10 text-center text-slate-500">
+                  <td colSpan={canArchive ? 12 : 11} className="px-4 py-10 text-center text-slate-500">
                     No expenses match these filters.
                   </td>
                 </tr>
@@ -429,6 +468,9 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Sea
                           General
                         </span>
                       )}
+                      {expense.employee_name ? (
+                        <span className="mt-0.5 block text-xs text-slate-500">Submitted by {expense.employee_name}</span>
+                      ) : null}
                     </td>
                     <td className="px-4 py-3 text-slate-600">
                       {expense.linked_customer_id ? (
@@ -444,6 +486,14 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Sea
                     </td>
                     <td className="px-4 py-3">
                       <Badge tone="slate">{EXPENSE_CATEGORIES.label(expense.category)}</Badge>
+                    </td>
+                    <td className="px-4 py-3">
+                      <Badge tone={EXPENSE_STATUSES.tone(expense.status)}>{EXPENSE_STATUSES.label(expense.status)}</Badge>
+                      {expense.reimbursed_amount > 0 ? (
+                        <span className="mt-0.5 block text-[11px] text-slate-500">
+                          {formatMoney(expense.reimbursed_amount)} reimbursed
+                        </span>
+                      ) : null}
                     </td>
                     <td className="whitespace-nowrap px-4 py-3 text-right font-semibold text-slate-900">
                       {formatMoney(expense.amount)}

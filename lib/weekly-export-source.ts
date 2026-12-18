@@ -1,7 +1,7 @@
 import { ApiError } from "./api";
 import type { SessionUser } from "./auth";
 import { isAllLocationScope, resolveLocationFilter } from "./location-filter";
-import { canSupervise } from "./roles";
+import { canSupervise, canViewTitleCompensationFor } from "./roles";
 import { isUuid } from "./validation";
 import { normalizeWeekStart } from "./weeks";
 import {
@@ -11,6 +11,7 @@ import {
   filterWeeklyRevisionForLocation,
   getLatestRevision,
   getRevision,
+  sanitizeWeeklyReportForViewer,
   type WeeklyReportData,
   type WeeklySubmissionMeta,
 } from "./weekly-summary";
@@ -44,8 +45,9 @@ export async function resolveExportSource(
       revision = filterWeeklyRevisionForBmvLocation(revision, bmvLocationId);
     }
     if (!revision) throw new ApiError(404, "No report records match the selected filters.");
+    const canViewTitle = canViewTitleCompensationFor(user.role, user.id, revision.user_id);
     return {
-      data: revision.snapshot.data,
+      data: sanitizeWeeklyReportForViewer(revision.snapshot.data, canViewTitle),
       submission: {
         version: revision.version,
         status: revision.status,
@@ -71,12 +73,16 @@ export async function resolveExportSource(
   }
   if (!isUuid(userId)) throw new ApiError(400, "Select a valid employee.");
   const weekStart = normalizeWeekStart(url.searchParams.get("week"));
-  const data = await buildWeeklyReport({
+  const rawData = await buildWeeklyReport({
     userId,
     weekStart,
     locationScope: location.scope,
     bmvLocationId,
   });
+  const data = sanitizeWeeklyReportForViewer(
+    rawData,
+    canViewTitleCompensationFor(user.role, user.id, userId),
+  );
   const latest = await getLatestRevision(userId, weekStart);
   let submission: WeeklySubmissionMeta | null = null;
   if (

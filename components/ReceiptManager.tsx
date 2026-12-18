@@ -35,10 +35,12 @@ export function ReceiptManager({
   entityId,
   initial,
   canDeletePermanent = false,
+  readOnly = false,
 }: {
   entityId: string;
   initial?: ReceiptAttachment[];
   canDeletePermanent?: boolean;
+  readOnly?: boolean;
 }) {
   const [receipts, setReceipts] = useState<ReceiptAttachment[]>(initial ?? []);
   const [uploading, setUploading] = useState(false);
@@ -160,7 +162,7 @@ export function ReceiptManager({
       onCompleted={(ids) => setReceipts((current) => current.filter((item) => !ids.includes(item.id)))}
     >
     <div className="mt-4">
-      {receipts.length > 0 ? <BulkActionBar /> : null}
+      {!readOnly && receipts.length > 0 ? <BulkActionBar /> : null}
       {notice ? (
         <div
           role="status"
@@ -187,7 +189,7 @@ export function ReceiptManager({
             <li key={receipt.id} className="rounded-lg border border-slate-200 bg-white p-3">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
                 <div className="flex items-start gap-1 sm:shrink-0">
-                  <BulkSelectCheckbox id={receipt.id} label={receipt.original_filename} />
+                  {!readOnly ? <BulkSelectCheckbox id={receipt.id} label={receipt.original_filename} /> : null}
                   <div className="flex min-h-[88px] w-full flex-1 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-slate-50 p-2 sm:w-32 sm:flex-none">
                   {isPreviewImage(receipt.mime_type) ? (
                     <a
@@ -222,14 +224,16 @@ export function ReceiptManager({
                   </p>
                   <div className="mt-2 flex flex-wrap items-center gap-1.5">
                     <ReceiptFileActions receipt={receipt} />
-                    <button
-                      type="button"
-                      onClick={() => remove(receipt)}
-                      className="btn-danger btn-sm"
-                      aria-label={`Delete ${receipt.original_filename}`}
-                    >
-                      <TrashIcon className="h-3.5 w-3.5" /> Delete
-                    </button>
+                    {!readOnly ? (
+                      <button
+                        type="button"
+                        onClick={() => remove(receipt)}
+                        className="btn-danger btn-sm"
+                        aria-label={`Delete ${receipt.original_filename}`}
+                      >
+                        <TrashIcon className="h-3.5 w-3.5" /> Delete
+                      </button>
+                    ) : null}
                   </div>
                 </div>
               </div>
@@ -238,6 +242,7 @@ export function ReceiptManager({
         </ul>
       )}
 
+      {!readOnly ? (
       <div className="mt-4 rounded-lg border border-dashed border-slate-300 bg-slate-50/60 p-3">
         <p className="text-sm font-semibold text-slate-800">Upload receipts</p>
         <p className="mt-1 text-xs text-slate-500">
@@ -280,6 +285,7 @@ export function ReceiptManager({
           {uploading ? <span className="text-xs text-slate-500">Uploading…</span> : null}
         </div>
       </div>
+      ) : null}
     </div>
     </BulkSelectionProvider>
   );

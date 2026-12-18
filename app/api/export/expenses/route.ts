@@ -5,6 +5,7 @@ import { EXPENSE_CATEGORIES, PAYMENT_METHODS } from "@/lib/constants";
 import { getExpenseTotals, listExpensesForExport } from "@/lib/expenses";
 import { resolveLocationFilter } from "@/lib/location-filter";
 import { requireAccess } from "@/lib/access";
+import { canSuperviseExpenses, type ExpenseAccessActor } from "@/lib/expenses";
 import { formatDate, formatMoney } from "@/lib/format";
 import { buildTablePdf, reportFilename } from "@/lib/report-export";
 
@@ -14,10 +15,22 @@ export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
   return apiHandler(async () => {
-    await requireAccess("expenses:export");
+    const { user, access } = await requireAccess("expenses:export");
     await requireUser();
+    const actor: ExpenseAccessActor = {
+      id: user.id,
+      role: user.role,
+      permissions: access.permissions,
+      master: access.master,
+      allLocations: access.allLocations,
+      locationIds: access.locationIds,
+    };
+    const supervisor = canSuperviseExpenses(actor);
     const url = new URL(request.url);
     const { scope } = await resolveLocationFilter(url.searchParams.getAll("locations"));
+    const employeeId = supervisor
+      ? url.searchParams.get("employeeId") ?? ""
+      : user.id;
     const filters = {
       from: url.searchParams.get("from") ?? "",
       to: url.searchParams.get("to") ?? "",
@@ -30,8 +43,14 @@ export async function GET(request: Request) {
       locationScope: scope,
       vin: url.searchParams.get("vin") ?? "",
       customerId: url.searchParams.get("customerId") ?? "",
+      employeeId,
+      status: url.searchParams.get("status") ?? "",
+      employeeOnly: supervisor ? url.searchParams.get("employees") === "1" : true,
     };
-    const [rows, totals] = await Promise.all([listExpensesForExport(filters), getExpenseTotals(scope)]);
+    const [rows, totals] = await Promise.all([
+      listExpensesForExport(filters),
+      getExpenseTotals(scope, employeeId || null),
+    ]);
     const format = (url.searchParams.get("format") ?? "xlsx").toLowerCase();
     const filteredTotal = rows.reduce((sum, row) => sum + Number(row.amount), 0);
 

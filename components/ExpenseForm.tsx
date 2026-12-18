@@ -40,6 +40,10 @@ export function ExpenseForm({
   presetCustomer,
   redirectTo,
   onCreated,
+  employeeMode = false,
+  locations = [],
+  defaultLocationId = "",
+  readOnly = false,
 }: {
   mode: "create" | "edit";
   expense?: Expense;
@@ -48,6 +52,10 @@ export function ExpenseForm({
   presetCustomer?: { id: string; name: string } | null;
   redirectTo?: string;
   onCreated?: (id: string) => void;
+  employeeMode?: boolean;
+  locations?: Array<{ id: string; name: string }>;
+  defaultLocationId?: string;
+  readOnly?: boolean;
 }) {
   const router = useRouter();
   const initialVehicle = expense
@@ -62,6 +70,10 @@ export function ExpenseForm({
 
   const [expenseDate, setExpenseDate] = useState(expense?.expense_date ?? todayIso());
   const [description, setDescription] = useState(expense?.description ?? "");
+  const [businessPurpose, setBusinessPurpose] = useState(expense?.business_purpose ?? "");
+  const [dealershipLocationId, setDealershipLocationId] = useState(
+    expense?.dealership_location_id ?? defaultLocationId,
+  );
   const [category, setCategory] = useState(expense?.category ?? "bmv_fees");
   const [amount, setAmount] = useState(expense?.amount ?? "");
   const [paymentMethod, setPaymentMethod] = useState(expense?.payment_method ?? "");
@@ -117,9 +129,8 @@ export function ExpenseForm({
     }
   }
 
-  async function submit(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (createdId) return;
+  async function save(intent: "draft" | "submit") {
+    if (createdId || readOnly) return;
     setSaving(true);
     setError(null);
     setFieldErrors({});
@@ -143,14 +154,17 @@ export function ExpenseForm({
       const payload = {
         expense_date: expenseDate,
         description,
+        business_purpose: employeeMode ? businessPurpose : businessPurpose || null,
         category,
         amount,
-        payment_method: paymentMethod,
-        vehicle_id: vehicleId || null,
-        customer_id: customerId || null,
-        vin_text: vehicleId ? vehicleVin : vinText,
-        dealer_id: dealerId || null,
+        payment_method: paymentMethod || null,
+        vehicle_id: employeeMode ? null : vehicleId || null,
+        customer_id: employeeMode ? null : customerId || null,
+        vin_text: employeeMode ? null : vehicleId ? vehicleVin : vinText,
+        dealer_id: employeeMode ? null : dealerId || null,
+        dealership_location_id: dealershipLocationId || null,
         notes,
+        ...(employeeMode ? { submission_action: intent } : {}),
       };
       const url = mode === "create" ? "/api/expenses" : `/api/expenses/${expense?.id}`;
       const response = await fetch(url, {
@@ -212,6 +226,11 @@ export function ExpenseForm({
     }
   }
 
+  function submit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void save("submit");
+  }
+
   async function remove() {
     if (!expense) return;
     if (
@@ -263,6 +282,7 @@ export function ExpenseForm({
         </div>
       ) : null}
 
+      <fieldset disabled={readOnly} className="space-y-4">
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div>
           <label htmlFor="expense-date" className="label">Expense date</label>
@@ -302,6 +322,42 @@ export function ExpenseForm({
           />
           {fieldErrors.description ? <p className="field-error">{fieldErrors.description}</p> : null}
         </div>
+        <div className="sm:col-span-2">
+          <label htmlFor="expense-purpose" className="label">Business purpose</label>
+          <textarea
+            id="expense-purpose"
+            className={`input min-h-[70px] ${fieldErrors.business_purpose ? "input-error" : ""}`}
+            value={businessPurpose}
+            onChange={(event) => setBusinessPurpose(event.target.value)}
+            placeholder="Describe why this expense was necessary for the business"
+            required={employeeMode}
+          />
+          {fieldErrors.business_purpose ? <p className="field-error">{fieldErrors.business_purpose}</p> : null}
+        </div>
+        <div className="sm:col-span-2">
+          <label htmlFor="expense-dealership" className="label">Associated dealership</label>
+          {locations.length > 0 ? (
+            <select
+              id="expense-dealership"
+              className={`input ${fieldErrors.dealership_location_id ? "input-error" : ""}`}
+              value={dealershipLocationId}
+              onChange={(event) => setDealershipLocationId(event.target.value)}
+              required={employeeMode}
+            >
+              <option value="">{employeeMode ? "Select a dealership…" : "Auto from linked vehicle / customer"}</option>
+              {locations.map((location) => (
+                <option key={location.id} value={location.id}>
+                  {location.name}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-500">
+              {expense?.dealership_location || "No dealership available for your account."}
+            </p>
+          )}
+          {fieldErrors.dealership_location_id ? <p className="field-error">{fieldErrors.dealership_location_id}</p> : null}
+        </div>
         <div>
           <label htmlFor="expense-amount" className="label">Amount</label>
           <input
@@ -331,6 +387,8 @@ export function ExpenseForm({
             ))}
           </select>
         </div>
+        {!employeeMode ? (
+        <>
         <div className="sm:col-span-2">
           <label htmlFor="expense-customer" className="label">Related customer (optional)</label>
           <CustomerPicker
@@ -389,6 +447,8 @@ export function ExpenseForm({
             }}
           />
         </div>
+        </>
+        ) : null}
       </div>
 
       <div>
@@ -401,7 +461,7 @@ export function ExpenseForm({
         />
       </div>
 
-      {mode === "create" ? (
+      {mode === "create" && !readOnly ? (
         <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50/60 p-3">
           <label htmlFor="expense-receipts" className="label">
             Receipts (optional)
@@ -475,17 +535,51 @@ export function ExpenseForm({
         </div>
       ) : null}
 
-      <div className="grid grid-cols-1 gap-2 min-[420px]:grid-cols-2">
-        <button type="submit" className="btn-primary w-full" disabled={saving || Boolean(createdId)}>
-          {saving ? "Saving…" : mode === "create" ? "Save Expense" : "Save Changes"}
-        </button>
-        {mode === "edit" && canDelete ? (
-          <button type="button" className="btn-danger w-full" onClick={remove} disabled={deleting || saving}>
-            <TrashIcon className="h-4 w-4" />
-            {deleting ? "Deleting…" : "Delete Expense"}
-          </button>
-        ) : null}
-      </div>
+      </fieldset>
+
+      {!readOnly ? (
+        <div className="grid grid-cols-1 gap-2 min-[420px]:grid-cols-2">
+          {employeeMode && mode === "create" ? (
+            <>
+              <button
+                type="button"
+                className="btn-secondary w-full"
+                onClick={() => void save("draft")}
+                disabled={saving || Boolean(createdId)}
+              >
+                {saving ? "Saving…" : "Save Draft"}
+              </button>
+              <button type="submit" className="btn-primary w-full" disabled={saving || Boolean(createdId)}>
+                {saving ? "Saving…" : "Submit Expense"}
+              </button>
+            </>
+          ) : employeeMode && mode === "edit" && expense?.status === "draft" ? (
+            <>
+              <button
+                type="button"
+                className="btn-secondary w-full"
+                onClick={() => void save("draft")}
+                disabled={saving || Boolean(createdId)}
+              >
+                {saving ? "Saving…" : "Save Draft"}
+              </button>
+              <button type="submit" className="btn-primary w-full" disabled={saving || Boolean(createdId)}>
+                {saving ? "Saving…" : "Submit Expense"}
+              </button>
+            </>
+          ) : (
+            <button type="submit" className="btn-primary w-full" disabled={saving || Boolean(createdId)}>
+              {saving ? "Saving…" : mode === "create" ? "Save Expense" : "Save Changes"}
+            </button>
+          )}
+          {mode === "edit" && canDelete ? (
+            <button type="button" className="btn-danger w-full" onClick={remove} disabled={deleting || saving}>
+              <TrashIcon className="h-4 w-4" />
+              {deleting ? "Deleting…" : "Delete Expense"}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
     </form>
   );
 }

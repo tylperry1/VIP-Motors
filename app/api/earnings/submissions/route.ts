@@ -1,6 +1,7 @@
 import { ApiError, apiHandler, readJson } from "@/lib/api";
 import { canViewTitleCompensation, requireAccess, type AccessContext } from "@/lib/access";
 import { accessLocationScope } from "@/lib/location-filter";
+import { canManageTitleCompensation } from "@/lib/roles";
 import {
   adjustSubmissionEarning,
   correctSubmissionAttribution,
@@ -24,8 +25,11 @@ function assertTitleCompensationAccess(access: AccessContext): void {
 /** Lists BMV submissions with their per-title earnings records and audit history. */
 export async function GET(request: Request) {
   return apiHandler(async () => {
-    const { access } = await requireAccess("earnings:view_all", "You do not have permission to review employee earnings.");
+    const { access } = await requireAccess("earnings:view");
     assertTitleCompensationAccess(access);
+    if (!canManageTitleCompensation(access.role) && !access.master) {
+      throw new ApiError(403, "Only the Master Administrator can view all employees' title compensation.");
+    }
     const url = new URL(request.url);
     const submissions = await listSubmissionEarnings({
       userId: url.searchParams.get("userId"),
@@ -52,50 +56,45 @@ export async function POST(request: Request) {
   return apiHandler(async () => {
     const body = await readJson(request);
     const action = text(body.action) || "reconcile";
+    const { access } = await requireAccess("earnings:view", "You do not have permission to review employee earnings.");
+    assertTitleCompensationAccess(access);
     if (action === "reverse") {
-      const { user, access } = await requireAccess("earnings:manage", "Only administrators can reverse a BMV submission.");
-      assertTitleCompensationAccess(access);
+      const { user } = await requireAccess("earnings:manage", "Only administrators can reverse a BMV submission.");
       const submissionId = text(body.submissionId ?? body.submission_id);
       const result = await reverseSubmissionEarnings(user, submissionId, body);
       return Response.json({ ok: true, ...result });
     }
     if (action === "restore") {
-      const { user, access } = await requireAccess("earnings:manage", "Only administrators can restore a BMV submission.");
-      assertTitleCompensationAccess(access);
+      const { user } = await requireAccess("earnings:manage", "Only administrators can restore a BMV submission.");
       const submissionId = text(body.submissionId ?? body.submission_id);
       const result = await restoreSubmissionEarnings(user, submissionId, body);
       return Response.json({ ok: true, ...result });
     }
     if (action === "reattribute") {
-      const { user, access } = await requireAccess("earnings:edit", "Only authorized administrators can correct earnings attribution.");
-      assertTitleCompensationAccess(access);
+      const { user } = await requireAccess("earnings:edit", "Only authorized administrators can correct earnings attribution.");
       const submissionId = text(body.submissionId ?? body.submission_id);
       const result = await correctSubmissionAttribution(user, submissionId, body);
       return Response.json({ ok: true, ...result });
     }
     if (action === "reconcile") {
-      const { user, access } = await requireAccess("earnings:manage", "Only administrators can run the earnings reconciliation.");
-      assertTitleCompensationAccess(access);
+      const { user } = await requireAccess("earnings:manage", "Only administrators can run the earnings reconciliation.");
       const result = await reconcileHistoricalSubmissions(user, body);
       return Response.json({ ok: true, ...result });
     }
     if (action === "update_bmv_status" || action === "bmv_status") {
-      const { user, access } = await requireAccess("earnings:manage", "Only administrators can update a BMV submission status.");
-      assertTitleCompensationAccess(access);
+      const { user } = await requireAccess("earnings:manage", "Only administrators can update a BMV submission status.");
       const submissionId = text(body.submissionId ?? body.submission_id);
       const result = await updateSubmissionBmvStatus(user, submissionId, body);
       return Response.json({ ok: true, ...result });
     }
     if (action === "adjust") {
-      const { user, access } = await requireAccess("earnings:manage", "Only administrators can adjust per-title earnings.");
-      assertTitleCompensationAccess(access);
+      const { user } = await requireAccess("earnings:manage", "Only administrators can adjust per-title earnings.");
       const submissionId = text(body.submissionId ?? body.submission_id);
       const result = await adjustSubmissionEarning(user, submissionId, body);
       return Response.json({ ok: true, ...result });
     }
     if (action === "retry_generation") {
-      const { user, access } = await requireAccess("earnings:manage", "Only administrators can retry earning generation.");
-      assertTitleCompensationAccess(access);
+      const { user } = await requireAccess("earnings:manage", "Only administrators can retry earning generation.");
       const submissionId = text(body.submissionId ?? body.submission_id);
       const result = await retryFailedEarningGeneration(user, submissionId);
       return Response.json({ ok: true, ...result });

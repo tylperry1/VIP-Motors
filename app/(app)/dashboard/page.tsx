@@ -21,11 +21,13 @@ import {
   maskVin,
 } from "@/lib/dashboard-priority";
 import { getEarningsDashboard } from "@/lib/earnings";
+import { getExpenseOutstandingForEmployee } from "@/lib/expense-workflow";
+import { listExpenses } from "@/lib/expenses";
 import { getInsuranceSummary } from "@/lib/insurance";
 import { formatDate, formatDateTime, formatMoney } from "@/lib/format";
 import { resolveLocationFilter } from "@/lib/location-filter";
 import { isAdminRole, roleLabel } from "@/lib/roles";
-import { TITLE_TRANSACTION_CATEGORIES } from "@/lib/constants";
+import { EXPENSE_STATUSES, TITLE_TRANSACTION_CATEGORIES } from "@/lib/constants";
 import { formatDaysRemaining } from "@/lib/title-deadline-calc";
 import { getTitleDeadlineDashboard } from "@/lib/title-deadlines";
 import { getTitleOperationsDashboard } from "@/lib/title-operations";
@@ -60,7 +62,7 @@ export default async function DashboardPage() {
   const showTitleCompensation = canViewTitleCompensation(access);
   const canEditAging = accessHas(access, "administration:edit");
 
-  const [data, deadlineDashboard, earnings, recentEarnings, titleOps, titleRows, activity, insuranceSummary] = await Promise.all([
+  const [data, deadlineDashboard, earnings, recentEarnings, titleOps, titleRows, activity, insuranceSummary, ownExpenseList, ownExpenseSummary] = await Promise.all([
     getDashboardData(user, location.scope),
     canSeeTransfers ? getTitleDeadlineDashboard(location.scope, 8).catch(() => null) : Promise.resolve(null),
     getEarningsDashboard({
@@ -81,6 +83,22 @@ export default async function DashboardPage() {
       limit: 40,
     }).catch(() => []),
     canSeeVehicles ? getInsuranceSummary(location.scope).catch(() => ({})) : Promise.resolve({}),
+    canSeeExpenses
+      ? listExpenses({
+          employeeId: user.id,
+          employeeOnly: true,
+          locationScope: location.scope,
+          pageSize: 5,
+          page: 1,
+        }).catch(() => ({ expenses: [], total: 0, totalAmount: 0, totalPages: 1, page: 1, pageSize: 5 }))
+      : Promise.resolve({ expenses: [], total: 0, totalAmount: 0, totalPages: 1, page: 1, pageSize: 5 }),
+    canSeeExpenses
+      ? getExpenseOutstandingForEmployee(user.id, location.scope).catch(() => ({
+          approvedOutstanding: 0,
+          approvedCount: 0,
+          pendingCount: 0,
+        }))
+      : Promise.resolve({ approvedOutstanding: 0, approvedCount: 0, pendingCount: 0 }),
   ]);
 
   const priority = buildDashboardPriority({
@@ -173,13 +191,6 @@ export default async function DashboardPage() {
     ...(showTitleCompensation
       ? [{ label: "Qualifying title submissions", value: String(earnings?.cards?.totalTitlesProcessed ?? 0) }]
       : [{ label: "Hours this week", value: `${Number(data.hoursThisWeek ?? 0).toFixed(2)} h` }]),
-  ];
-
-  const expenseMetrics = [
-    { label: "Expenses this month", value: formatMoney(data.expensesThisMonth), href: "/expenses" },
-    { label: "Open expenses", value: String(data.expenseSummary.openExpenses), href: "/expenses" },
-    { label: "Pending approvals", value: String(data.expenseSummary.pendingApprovals), href: "/expenses" },
-    { label: "Outstanding reimbursements", value: formatMoney(data.expenseSummary.outstandingReimbursements), href: "/expenses" },
   ];
 
   return (
@@ -473,28 +484,71 @@ export default async function DashboardPage() {
             <div className={`min-w-0 ${inventoryStats.length > 0 ? "lg:col-span-4" : "lg:col-span-12"}`}>
               <DashboardSection
                 id="expenses"
-                title="Expenses Summary"
-                summary={`Expenses this month ${formatMoney(data.expensesThisMonth)} · Open ${data.expenseSummary.openExpenses}`}
+                title={isSupervisor ? "Expenses Summary" : "My Expenses"}
+                summary={
+                  isSupervisor
+                    ? `Expenses this month ${formatMoney(data.expensesThisMonth)}`
+                    : `Outstanding approved ${formatMoney(ownExpenseSummary.approvedOutstanding)}`
+                }
                 className="h-full"
                 action={
-                  <Link href="/expenses" className="btn-tertiary btn-sm">
-                    Open Expenses
-                  </Link>
+                  <div className="flex flex-wrap gap-1.5">
+                    <Link href="/expenses/new" className="btn-primary btn-sm">
+                      Add Expense
+                    </Link>
+                    <Link href="/expenses" className="btn-tertiary btn-sm">
+                      {isSupervisor ? "Open Expenses" : "My Expenses"}
+                    </Link>
+                  </div>
                 }
               >
-                <div className="grid grid-cols-2 gap-2 p-3 sm:p-4">
-                  {expenseMetrics.map((metric) => (
-                    <Link
-                      key={metric.label}
-                      href={metric.href}
-                      className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 transition-colors hover:border-brand-300 hover:bg-brand-50/20"
-                      {...(metric.label === "Expenses this month" ? { "data-expenses-this-month": "1" } : {})}
-                    >
-                      <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">{metric.label}</p>
-                      <p className="mt-0.5 text-lg font-extrabold tabular-nums text-slate-900">{metric.value}</p>
-                    </Link>
-                  ))}
-                </div>
+                {isSupervisor ? (
+                  <div className="flex flex-wrap items-end justify-between gap-2 p-3 sm:p-4">
+                    <div>
+                      <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Expenses this month</p>
+                      <p className="mt-0.5 text-2xl font-extrabold tracking-tight text-slate-900" data-expenses-this-month="1">
+                        {formatMoney(data.expensesThisMonth)}
+                      </p>
+                    </div>
+                    <p className="text-xs text-slate-500">
+                      Pending approvals: <strong className="text-slate-900">{ownExpenseSummary.pendingCount}</strong>
+                    </p>
+                  </div>
+                ) : (
+                  <div className="p-3 sm:p-4">
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+                        <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Outstanding approved</p>
+                        <p className="mt-0.5 text-lg font-extrabold text-slate-900">{formatMoney(ownExpenseSummary.approvedOutstanding)}</p>
+                      </div>
+                      <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+                        <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Pending review</p>
+                        <p className="mt-0.5 text-lg font-extrabold text-slate-900">{ownExpenseSummary.pendingCount}</p>
+                      </div>
+                    </div>
+                    {ownExpenseList.expenses.length > 0 ? (
+                      <ul className="mt-3 divide-y divide-slate-100 border-t border-slate-100">
+                        {ownExpenseList.expenses.map((expense) => (
+                          <li key={expense.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+                            <div className="min-w-0">
+                              <Link href={`/expenses/${expense.id}`} className="font-semibold text-slate-900 hover:text-brand-700">
+                                {expense.description}
+                              </Link>
+                              <p className="text-xs text-slate-500">
+                                {formatDate(expense.expense_date)} · {formatMoney(expense.amount)}
+                              </p>
+                            </div>
+                            <Badge tone={EXPENSE_STATUSES.tone(expense.status)}>{EXPENSE_STATUSES.label(expense.status)}</Badge>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="mt-3 text-xs text-slate-500">
+                        No expense submissions yet. Use Add Expense to submit a work-related expense and attach a receipt.
+                      </p>
+                    )}
+                  </div>
+                )}
               </DashboardSection>
             </div>
           ) : null}

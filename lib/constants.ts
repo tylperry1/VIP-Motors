@@ -297,6 +297,22 @@ export const PAYMENT_METHODS = optionList([
   { value: "other", label: "Other" },
 ] as const);
 
+export const EXPENSE_STATUSES = optionList([
+  { value: "draft", label: "Draft", tone: "slate" },
+  { value: "submitted", label: "Submitted", tone: "blue" },
+  { value: "pending_approval", label: "Pending Approval", tone: "yellow" },
+  { value: "approved", label: "Approved", tone: "green" },
+  { value: "rejected", label: "Rejected", tone: "red" },
+  { value: "reimbursed", label: "Reimbursed", tone: "purple" },
+] as const);
+
+export const EXPENSE_REIMBURSEMENT_METHODS = optionList([
+  { value: "cash", label: "Cash" },
+  { value: "check", label: "Check" },
+  { value: "direct_deposit", label: "Direct Deposit" },
+  { value: "other", label: "Other" },
+] as const);
+
 /* ---------------------------------------------------------------- attachments */
 
 export const ATTACHMENT_CATEGORIES = optionList([
