@@ -116,23 +116,23 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Sea
       canDeletePermanent={canDeletePermanent}
     >
     <div className="mx-auto max-w-7xl">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div>
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between lg:gap-6">
+        <div className="min-w-0">
           <h1 className="text-2xl font-bold tracking-tight text-slate-900">Expenses</h1>
           <p className="mt-1 text-sm text-slate-500">
             One central expense database shared with vehicle records, receipts and the weekly summary. Showing{" "}
             {location.label}.
           </p>
         </div>
-        <div className="grid grid-cols-1 gap-2 min-[420px]:grid-cols-3">
-          <Link href="/expenses/new" className="btn-primary w-full">
-            <PlusIcon className="h-5 w-5" /> Add Expense
+        <div className="action-group w-full lg:w-auto lg:shrink-0 lg:justify-end">
+          <Link href="/expenses/new" className="btn-primary w-full min-[420px]:w-auto">
+            <PlusIcon /> Add Expense
           </Link>
-          <a href={exportHref} className="btn-secondary w-full">
-            <DownloadIcon className="h-4 w-4" /> Export Excel
+          <a href={exportHref} className="btn-secondary w-full min-[420px]:w-auto">
+            <DownloadIcon /> Export Excel
           </a>
-          <a href={exportPdfHref} className="btn-secondary w-full">
-            <DownloadIcon className="h-4 w-4" /> Export PDF
+          <a href={exportPdfHref} className="btn-secondary w-full min-[420px]:w-auto">
+            <DownloadIcon /> Export PDF
           </a>
         </div>
       </div>

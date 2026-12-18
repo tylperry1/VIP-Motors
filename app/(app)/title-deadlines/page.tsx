@@ -93,11 +93,11 @@ export default async function CustomerTitleDeadlinesPage({ searchParams }: { sea
             Showing {location.label}.
           </p>
         </div>
-        <div className="grid grid-cols-1 gap-2 min-[420px]:grid-cols-2 sm:flex sm:flex-wrap">
-          <Link href="/transfers/new" className="btn-primary w-full sm:w-auto">
-            <PlusIcon className="h-4 w-4" /> New Customer Transfer
+        <div className="action-group w-full sm:w-auto sm:shrink-0 sm:justify-end">
+          <Link href="/transfers/new" className="btn-primary w-full min-[420px]:w-auto">
+            <PlusIcon /> New Customer Transfer
           </Link>
-          <Link href="/transfers" className="btn-secondary w-full sm:w-auto">
+          <Link href="/transfers" className="btn-secondary w-full min-[420px]:w-auto">
             Customer Title Transfers
           </Link>
         </div>

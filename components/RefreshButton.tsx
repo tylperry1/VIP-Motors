@@ -40,7 +40,7 @@ export function RefreshButton({ variant = "header" }: { variant?: "header" | "na
   const base =
     variant === "nav"
       ? "flex min-h-[38px] w-full items-center justify-center gap-2 rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-sm font-semibold text-white transition-colors hover:bg-white/10 disabled:cursor-wait disabled:opacity-70"
-      : "btn-secondary btn-sm min-w-[44px] disabled:cursor-wait";
+      : "btn-secondary btn-sm !min-w-[44px] disabled:cursor-wait";
 
   return (
     <div className="flex items-center gap-2">

@@ -187,13 +187,13 @@ export function BmvTemplatesManager({
               <p className="mt-2 text-xs text-slate-400">Last updated {formatDateTime(template.updated_at)}</p>
 
               {isAdmin ? (
-                <div className="mt-3 grid grid-cols-1 gap-2 min-[380px]:grid-cols-3">
-                  <Link href={`/bmv-documents/templates/${template.id}`} className="btn-secondary w-full">
-                    <PencilIcon className="h-4 w-4" /> Edit
+                <div className="action-group mt-3">
+                  <Link href={`/bmv-documents/templates/${template.id}`} className="btn-secondary w-full min-[380px]:w-auto">
+                    <PencilIcon /> Edit
                   </Link>
                   <button
                     type="button"
-                    className="btn-secondary w-full"
+                    className="btn-secondary w-full min-[380px]:w-auto"
                     onClick={() => void duplicate(template)}
                     disabled={busyId === template.id}
                   >
@@ -201,7 +201,7 @@ export function BmvTemplatesManager({
                   </button>
                   <button
                     type="button"
-                    className="btn-secondary w-full"
+                    className="btn-secondary w-full min-[380px]:w-auto"
                     onClick={() => void toggleActive(template)}
                     disabled={busyId === template.id}
                   >

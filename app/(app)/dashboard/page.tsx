@@ -120,15 +120,15 @@ export default async function DashboardPage() {
 
       {canSeeVehicles || canSeeTransfers ? (
       <>
-      <div className="mt-4 grid grid-cols-1 gap-2 min-[420px]:grid-cols-3">
-        <Link href="/vehicles/new" className="btn-primary w-full">
-          <PlusIcon className="h-4 w-4" /> Add Vehicle
+      <div className="action-group mt-4">
+        <Link href="/vehicles/new" className="btn-primary w-full min-[420px]:w-auto">
+          <PlusIcon /> Add Vehicle
         </Link>
-        <Link href="/transfers/new" className="btn-secondary w-full">
-          <SendIcon className="h-4 w-4" /> New Transfer
+        <Link href="/transfers/new" className="btn-secondary w-full min-[420px]:w-auto">
+          <SendIcon /> New Transfer
         </Link>
-        <Link href="/expenses/new" className="btn-secondary w-full">
-          <ReceiptIcon className="h-4 w-4" /> Add Expense
+        <Link href="/expenses/new" className="btn-secondary w-full min-[420px]:w-auto">
+          <ReceiptIcon /> Add Expense
         </Link>
       </div>
 

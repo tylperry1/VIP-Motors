@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Badge } from "@/components/Badge";
+import { DownloadIcon } from "@/components/Icons";
 import { EarningsSubnav } from "@/components/EarningsSubnav";
 import { PaymentHistoryList } from "@/components/PaymentHistoryList";
 import { RecordPaymentButton } from "@/components/RecordPaymentButton";
@@ -82,8 +83,8 @@ export default async function EarningsPage({ searchParams }: { searchParams: Sea
   return (
     <div className="mx-auto max-w-7xl">
       <div className="flex flex-col gap-4">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-          <div>
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between lg:gap-6">
+          <div className="min-w-0">
             <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-brand-600">VIP Motors</p>
             <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900">Earnings &amp; Pay</h1>
             <p className="mt-1 text-sm text-slate-500">
@@ -91,13 +92,19 @@ export default async function EarningsPage({ searchParams }: { searchParams: Sea
               and outstanding balances. Monday–Sunday work weeks.
             </p>
           </div>
-          <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
-            <div className="grid grid-cols-2 gap-2">
-              <a href={`${exportBase}&format=xlsx`} className="btn-secondary justify-center">
-                Export Excel
+          <div className="action-group w-full lg:w-auto lg:shrink-0 lg:justify-end">
+            <div className="grid w-full grid-cols-2 gap-2 min-[420px]:flex min-[420px]:w-auto min-[420px]:flex-wrap">
+              <a
+                href={`${exportBase}&format=xlsx`}
+                className="btn-secondary w-full justify-center min-[420px]:w-auto"
+              >
+                <DownloadIcon /> Export Excel
               </a>
-              <a href={`${exportBase}&format=pdf`} className="btn-secondary justify-center">
-                Export PDF
+              <a
+                href={`${exportBase}&format=pdf`}
+                className="btn-secondary w-full justify-center min-[420px]:w-auto"
+              >
+                <DownloadIcon /> Export PDF
               </a>
             </div>
             {supervise && canRecordPayments ? (
@@ -106,7 +113,7 @@ export default async function EarningsPage({ searchParams }: { searchParams: Sea
                 defaultUserId={dashboard.scope.userId ?? undefined}
                 defaultWeekStart={dashboard.scope.currentWeekStart}
                 today={today}
-                className="min-h-[52px] w-full text-base sm:w-auto"
+                className="w-full min-[420px]:w-auto"
               />
             ) : null}
           </div>

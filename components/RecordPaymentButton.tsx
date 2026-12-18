@@ -28,7 +28,7 @@ export function RecordPaymentButton({
   defaultWeekStart,
   today,
   className = "",
-  label = "+ Record Payment Received",
+  label = "Record Payment Received",
 }: {
   employees: EmployeeOption[];
   defaultUserId?: string;
@@ -138,7 +138,7 @@ export function RecordPaymentButton({
         disabled={employees.length === 0}
         className={`btn-primary w-full sm:w-auto ${className}`}
       >
-        <PlusCircleIcon className="h-5 w-5" />
+        <PlusCircleIcon />
         {label}
       </button>
       {open ? (

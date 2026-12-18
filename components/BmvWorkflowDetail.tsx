@@ -508,10 +508,10 @@ export function BmvWorkflowDetail({
           </button>
         </div>
 
-        <div className="mt-3 grid grid-cols-1 gap-2 min-[420px]:grid-cols-2 lg:grid-cols-4">
+        <div className="action-group mt-3">
           <button
             type="button"
-            className="btn-secondary w-full"
+            className="btn-secondary w-full min-[420px]:w-auto"
             onClick={() => void updateStatus("ready_for_submission")}
             disabled={!canEdit || busy === "status" || !allRequiredComplete}
             title={!allRequiredComplete ? "Complete all required documents first." : undefined}
@@ -520,7 +520,7 @@ export function BmvWorkflowDetail({
           </button>
           <button
             type="button"
-            className="btn-primary w-full"
+            className="btn-primary w-full min-[420px]:w-auto"
             onClick={() => void updateStatus("submitted")}
             disabled={!canEdit || busy === "status" || !allRequiredComplete}
             title={!allRequiredComplete ? "Complete all required documents first." : undefined}
@@ -529,7 +529,7 @@ export function BmvWorkflowDetail({
           </button>
           <button
             type="button"
-            className="btn-primary w-full"
+            className="btn-primary w-full min-[420px]:w-auto"
             onClick={() => void updateStatus("completed")}
             disabled={!canEdit || busy === "status" || !allRequiredComplete}
             title={!allRequiredComplete ? "Complete all required documents first." : undefined}
@@ -538,7 +538,7 @@ export function BmvWorkflowDetail({
           </button>
           <button
             type="button"
-            className="btn-secondary w-full"
+            className="btn-secondary w-full min-[420px]:w-auto"
             onClick={() => void updateStatus("on_hold")}
             disabled={!canEdit || busy === "status"}
           >
@@ -869,10 +869,10 @@ export function BmvWorkflowDetail({
                           }
                           placeholder="Explain why this document is not applicable to this transaction."
                         />
-                        <div className="mt-2 grid grid-cols-1 gap-2 min-[380px]:grid-cols-2">
+                        <div className="action-group mt-2">
                           <button
                             type="button"
-                            className="btn-primary w-full"
+                            className="btn-primary w-full min-[380px]:w-auto"
                             onClick={() => void setNotApplicable(requirement.id, true)}
                             disabled={isNaBusy}
                           >
@@ -880,7 +880,7 @@ export function BmvWorkflowDetail({
                           </button>
                           <button
                             type="button"
-                            className="btn-secondary w-full"
+                            className="btn-secondary w-full min-[380px]:w-auto"
                             onClick={() => setNaOpen((current) => ({ ...current, [requirement.id]: false }))}
                             disabled={isNaBusy}
                           >

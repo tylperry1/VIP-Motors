@@ -87,14 +87,14 @@ export default async function CustomerProfilePage({ params }: { params: Params }
         </div>
       ) : null}
 
-      <div className="mt-4 grid grid-cols-1 gap-2 min-[420px]:grid-cols-3">
-        <Link href={`/vehicles/new?customerId=${customer.id}`} className="btn-secondary w-full">
+      <div className="action-group mt-4">
+        <Link href={`/vehicles/new?customerId=${customer.id}`} className="btn-secondary w-full min-[420px]:w-auto">
           Add Vehicle
         </Link>
-        <Link href={`/transfers/new?customerId=${customer.id}`} className="btn-secondary w-full">
+        <Link href={`/transfers/new?customerId=${customer.id}`} className="btn-secondary w-full min-[420px]:w-auto">
           New Customer Transfer
         </Link>
-        <Link href={`/expenses/new?customerId=${customer.id}`} className="btn-secondary w-full">
+        <Link href={`/expenses/new?customerId=${customer.id}`} className="btn-secondary w-full min-[420px]:w-auto">
           Add Expense
         </Link>
       </div>
