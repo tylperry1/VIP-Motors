@@ -839,6 +839,7 @@ export async function resendInvitation(
     to: { email: target.email, name: target.name },
     origin,
     actorId: actor.id,
+    userId,
     data: employeeEmailData({
       recipientName: target.name,
       actionUrl: url,
@@ -880,6 +881,7 @@ export async function createRecoveryLink(
     to: { email: target.email, name: target.name },
     origin,
     actorId: actor.id,
+    userId,
     data: employeeEmailData({
       recipientName: target.name,
       actionUrl: url,

@@ -360,6 +360,12 @@ async function main() {
     resend.status === 200 && Boolean(tokenFromUrl(resend.data?.url)) && tokenFromUrl(resend.data?.url) !== firstToken,
     `${resend.status}`,
   );
+  const resentDelivery = await one(
+    "SELECT id, status FROM email_deliveries WHERE user_id = $1 AND email_type = 'employee_invitation' AND id IS DISTINCT FROM $2::uuid ORDER BY created_at DESC LIMIT 1",
+    [employeeId, invitationDelivery?.id ?? null],
+  );
+  check("Resent invitation is mirrored into email_deliveries", Boolean(resentDelivery?.id), "No resent invitation delivery row");
+  if (resentDelivery?.id) seeded.deliveryIds.push(resentDelivery.id);
   const secondToken = tokenFromUrl(resend.data?.url);
   const accept = await post(null, "/api/auth/reset-password", { token: secondToken, password: initialPassword });
   check("Employee sets their own password with the invitation token", accept.status === 200 && accept.data?.ok === true, `${accept.status} ${JSON.stringify(accept.data)}`);
@@ -401,8 +407,26 @@ async function main() {
   check("Password reset token has an expiry", Boolean(latestResetToken?.expires_at));
 
   // Admin-triggered reset revokes existing sessions and sends confirmation.
+  const resetDeliveriesBefore = await one(
+    "SELECT COUNT(*)::int AS count FROM email_deliveries WHERE user_id = $1 AND email_type = 'password_reset'",
+    [employeeId],
+  );
   const resetLink = await post(adminCookie, `/api/users/${employeeId}/reset-link`, {});
   check("Authorized admin can create a password reset link", resetLink.status === 200 && Boolean(tokenFromUrl(resetLink.data?.url)), `${resetLink.status}`);
+  const recoveryDelivery = await one(
+    "SELECT id, status FROM email_deliveries WHERE user_id = $1 AND email_type = 'password_reset' ORDER BY created_at DESC LIMIT 1",
+    [employeeId],
+  );
+  const resetDeliveriesAfter = await one(
+    "SELECT COUNT(*)::int AS count FROM email_deliveries WHERE user_id = $1 AND email_type = 'password_reset'",
+    [employeeId],
+  );
+  check(
+    "Admin recovery link email is mirrored into email_deliveries",
+    Boolean(recoveryDelivery?.id) && resetDeliveriesAfter.count > resetDeliveriesBefore.count,
+    "No new recovery delivery row",
+  );
+  if (recoveryDelivery?.id) seeded.deliveryIds.push(recoveryDelivery.id);
   const resetToken = tokenFromUrl(resetLink.data?.url);
   const completed = await post(null, "/api/auth/reset-password", { token: resetToken, password: secondPassword });
   check("Password reset completes with the single-use token", completed.status === 200 && completed.data?.ok === true, `${completed.status} ${JSON.stringify(completed.data)}`);
