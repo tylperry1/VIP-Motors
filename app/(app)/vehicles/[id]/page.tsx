@@ -133,6 +133,7 @@ export default async function VehicleDetailPage({ params }: { params: Params }) 
     review_flag_reason: string | null;
     snapshot_included: boolean;
     paid_amount: number | string | null;
+    earning_paid_amount: number | string | null;
     adjustment_count: number;
     event_status: string | null;
     event_error: string | null;
@@ -151,6 +152,7 @@ export default async function VehicleDetailPage({ params }: { params: Params }) 
             COALESCE(e.review_flag_reason, s.review_flag_reason) AS review_flag_reason,
             EXISTS (SELECT 1 FROM weekly_earnings_snapshots ws WHERE e.id IS NOT NULL AND ws.user_id = e.user_id AND ws.week_start = e.week_start) AS snapshot_included,
             COALESCE((SELECT SUM(pa.amount) FROM payment_allocations pa WHERE e.id IS NOT NULL AND pa.user_id = e.user_id AND pa.week_start = e.week_start AND pa.voided_at IS NULL), 0) AS paid_amount,
+            COALESCE((SELECT SUM(pa.amount) FROM payment_allocations pa WHERE e.id IS NOT NULL AND pa.earning_id = e.id AND pa.voided_at IS NULL), 0) AS earning_paid_amount,
             (SELECT COUNT(*)::int FROM employee_title_earning_adjustments adj WHERE adj.earning_id = e.id) AS adjustment_count,
             ev.status AS event_status, ev.last_error AS event_error
        FROM title_bmv_submissions s
@@ -304,7 +306,9 @@ export default async function VehicleDetailPage({ params }: { params: Params }) 
             {compensationRows.map((row) => {
               const earned = roundMoney(Number(row.amount || 0) + Number(row.adjustment_total || 0));
               const adjusted = Number(row.adjustment_total || 0) !== 0 || Number(row.adjustment_count || 0) > 0;
-              const paidAmount = Number(row.paid_amount || 0);
+              const weekPaidAmount = Number(row.paid_amount || 0);
+              const paidAmount = Number(row.earning_paid_amount || 0);
+              const remainingUnpaid = Math.max(0, roundMoney(earned - paidAmount));
               return (
                 <article key={row.submission_id} className="rounded-xl border border-slate-200 bg-white p-3 sm:p-4">
                   <div className="flex flex-wrap items-start justify-between gap-2">
@@ -328,7 +332,7 @@ export default async function VehicleDetailPage({ params }: { params: Params }) 
                         <>
                           <Badge tone="green">Earned</Badge>
                           {row.snapshot_included ? <Badge tone="blue">In weekly payroll snapshot</Badge> : null}
-                          {paidAmount > 0 ? <Badge tone="green">Paid</Badge> : null}
+                          {paidAmount > 0 && remainingUnpaid <= 0.009 ? <Badge tone="green">Paid</Badge> : paidAmount > 0 ? <Badge tone="yellow">Partially paid</Badge> : null}
                           {adjusted ? <Badge tone="purple">Adjusted</Badge> : null}
                           {row.review_flagged_at ? <Badge tone="red">Flagged for review</Badge> : null}
                         </>
@@ -366,14 +370,17 @@ export default async function VehicleDetailPage({ params }: { params: Params }) 
                     <HistoryField label="Payroll week">
                       {row.week_start ? `${row.week_start} to ${row.week_end}` : "—"}
                     </HistoryField>
-                    <HistoryField label="Payment status">
+                    <HistoryField label="Payment allocation">
                       {!row.earnings_id
                         ? "Not yet earned"
                         : row.earnings_status === "reversed"
                           ? "Reversed"
-                          : paidAmount > 0
-                            ? `Paid ${formatMoney(paidAmount)} allocated`
+                          : paidAmount > 0 || weekPaidAmount > 0
+                            ? `Allocated to this earning ${formatMoney(paidAmount)} · Week payments ${formatMoney(weekPaidAmount)}`
                             : "Unpaid"}
+                    </HistoryField>
+                    <HistoryField label="Remaining unpaid">
+                      {row.earnings_id && row.earnings_status !== "reversed" ? formatMoney(remainingUnpaid) : "—"}
                     </HistoryField>
                   </dl>
                   {row.review_flagged_at ? (

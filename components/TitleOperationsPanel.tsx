@@ -13,15 +13,14 @@ import {
   TITLE_WAITING_ON,
   TITLE_TRANSACTION_CATEGORIES,
 } from "@/lib/constants";
-import { formatDate, formatDateTime, formatMoney } from "@/lib/format";
+import { formatDate, formatDateTime, formatMoney, todayIso } from "@/lib/format";
 import type { TitleOperationsBundle } from "@/lib/title-operations";
 
-type TabKey = "overview" | "documents" | "movement" | "bmv" | "earnings";
+type TabKey = "overview" | "documents" | "activity" | "earnings";
 const TABS: Array<{ key: TabKey; label: string }> = [
   { key: "overview", label: "Overview" },
   { key: "documents", label: "Documents" },
-  { key: "movement", label: "Movement" },
-  { key: "bmv", label: "BMV & History" },
+  { key: "activity", label: "Activity" },
   { key: "earnings", label: "Earnings" },
 ];
 
@@ -42,6 +41,7 @@ type EarningsRow = {
   week_start: string | null;
   week_end: string | null;
   paid_amount: number | string | null;
+  earning_paid_amount?: number | string | null;
   review_flagged_at: string | null;
   review_flag_reason: string | null;
 };
@@ -107,6 +107,7 @@ export function TitleOperationsPanel({
   const [followUpNotes, setFollowUpNotes] = useState(initialBundle.vehicle.follow_up_notes ?? "");
   const [newCustodyLocation, setNewCustodyLocation] = useState("");
   const [fileInputKey, setFileInputKey] = useState(0);
+  const [compositeAction, setCompositeAction] = useState<"receive" | "return" | "file" | null>(null);
 
   useEffect(() => {
     setBundle(initialBundle);
@@ -123,7 +124,12 @@ export function TitleOperationsPanel({
 
   useEffect(() => {
     const requested = new URLSearchParams(window.location.search).get("tab");
-    if (requested && TABS.some((entry) => entry.key === requested)) setTab(requested as TabKey);
+    if (!requested) return;
+    if (requested === "movement" || requested === "bmv") {
+      setTab("activity");
+      return;
+    }
+    if (TABS.some((entry) => entry.key === requested)) setTab(requested as TabKey);
   }, []);
 
   function changeTab(next: TabKey) {
@@ -131,6 +137,29 @@ export function TitleOperationsPanel({
     const url = new URL(window.location.href);
     url.searchParams.set("tab", next);
     window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+  }
+
+  function scrollToElement(id: string, delay = 60) {
+    window.setTimeout(() => {
+      const element = document.getElementById(id);
+      if (!element) return;
+      element.scrollIntoView({ block: "center" });
+      if (element instanceof HTMLElement) element.focus({ preventScroll: true });
+    }, delay);
+  }
+
+  function openTitleActivity() {
+    const section = document.getElementById("title-management");
+    section?.scrollIntoView({ block: "start" });
+    const button = document.querySelector<HTMLButtonElement>("[data-title-activity-button]");
+    button?.focus();
+  }
+
+  function openTitleEdit() {
+    const section = document.getElementById("title-management");
+    section?.scrollIntoView({ block: "start" });
+    const button = document.querySelector<HTMLButtonElement>("[data-title-edit-button]");
+    button?.focus();
   }
 
   async function refreshBundle() {
@@ -195,6 +224,30 @@ export function TitleOperationsPanel({
     } finally {
       setBusy(false);
     }
+  }
+
+  async function submitComposite(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!compositeAction) return;
+    const form = new FormData(event.currentTarget);
+    const config =
+      compositeAction === "receive"
+        ? { action: "receive_title", ok: "Title received. Receipt date, custody, stage and history are updated." }
+        : compositeAction === "return"
+          ? { action: "record_title_return", ok: "Title return recorded. Return date, custody, stage and history are updated." }
+          : { action: "file_title", ok: "Title filed. Filing date, final location, stage and history are updated." };
+    const ok = await postAction(
+      {
+        action: config.action,
+        date: form.get("date"),
+        new_location: form.get("new_location"),
+        received_by_user_id: form.get("received_by_user_id") || null,
+        notes: form.get("notes") || null,
+        final_disposition: form.get("final_disposition") || null,
+      },
+      config.ok,
+    );
+    if (ok) setCompositeAction(null);
   }
 
   async function addException(event: React.FormEvent<HTMLFormElement>) {
@@ -268,6 +321,114 @@ export function TitleOperationsPanel({
 
   const v = bundle.vehicle;
 
+  type PrimaryAction = { label: string; hint: string; run: () => void };
+  const writeActions: Record<string, PrimaryAction> = {
+    awaiting_original_title: {
+      label: "Record Title Received",
+      hint: "Record receipt date, receiving employee, physical location and custody in one step.",
+      run: () => setCompositeAction("receive"),
+    },
+    title_received: {
+      label: "Verify Physical Location",
+      hint: "Confirm where the physical title is and who holds it.",
+      run: () => {
+        changeTab("activity");
+        scrollToElement("mv-location");
+      },
+    },
+    awaiting_documents: {
+      label: "Continue Processing",
+      hint: "Update the workflow or collect the missing documents.",
+      run: () => {
+        changeTab("overview");
+        scrollToElement("ops-stage");
+      },
+    },
+    ready_for_processing: {
+      label: "Continue Processing",
+      hint: "Update the workflow and move the title to In Progress.",
+      run: () => {
+        changeTab("overview");
+        scrollToElement("ops-stage");
+      },
+    },
+    in_progress: {
+      label: "Continue Processing",
+      hint: "Update the workflow, documents or BMV submission.",
+      run: () => {
+        changeTab("overview");
+        scrollToElement("ops-stage");
+      },
+    },
+    exception_needs_attention: {
+      label: "Continue Processing",
+      hint: "Resolve the open exception, then continue the workflow.",
+      run: () => {
+        changeTab("overview");
+        scrollToElement("ops-stage");
+      },
+    },
+    ready_for_bmv: {
+      label: "Submit to BMV",
+      hint: "Open Record Title Activity to submit the title to the BMV.",
+      run: openTitleActivity,
+    },
+    submitted_to_bmv: {
+      label: "Record BMV Update",
+      hint: "Record the BMV status, receipt or confirmation details.",
+      run: () => {
+        changeTab("activity");
+        scrollToElement("title-tab-bmv", 80);
+      },
+    },
+    bmv_pending: {
+      label: "Record BMV Update",
+      hint: "Record the BMV status, receipt or confirmation details.",
+      run: () => {
+        changeTab("activity");
+        scrollToElement("title-tab-bmv", 80);
+      },
+    },
+    bmv_rejected: {
+      label: "Review BMV Rejection",
+      hint: "Review the rejection and correct the submission.",
+      run: () => {
+        changeTab("activity");
+        scrollToElement("title-tab-bmv", 80);
+      },
+    },
+    bmv_approved: {
+      label: "Record Title Returned",
+      hint: "The BMV approved the title. Record the physical return when it arrives.",
+      run: () => setCompositeAction("return"),
+    },
+    awaiting_return: {
+      label: "Record Title Returned",
+      hint: "Record the return date, receiving employee and physical location in one step.",
+      run: () => setCompositeAction("return"),
+    },
+    returned_to_dealership: {
+      label: "File Title",
+      hint: "Record final storage location, filing date and disposition in one step.",
+      run: () => setCompositeAction("file"),
+    },
+    ready_for_filing: {
+      label: "File Title",
+      hint: "Record final storage location, filing date and disposition in one step.",
+      run: () => setCompositeAction("file"),
+    },
+  };
+  const historyAction: PrimaryAction = {
+    label: "View History",
+    hint: "This title is complete. Review the full activity history.",
+    run: () => {
+      changeTab("activity");
+      scrollToElement("title-activity-timeline", 80);
+    },
+  };
+  const stagePrimary = writeActions[v.processing_status];
+  const primaryAction = canEdit && stagePrimary ? stagePrimary : historyAction;
+
   return (
     <div className="mt-3">
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -293,6 +454,32 @@ export function TitleOperationsPanel({
         ) : null}
       </div>
 
+      <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-col gap-2 min-[420px]:flex-row min-[420px]:items-center">
+          <button
+            type="button"
+            className="btn-primary w-full min-[420px]:w-auto"
+            onClick={primaryAction.run}
+            data-primary-action={v.processing_status}
+          >
+            {primaryAction.label}
+          </button>
+          <details className="relative w-full min-[420px]:w-auto">
+            <summary className="btn-secondary w-full cursor-pointer list-none min-[420px]:w-auto">More Actions</summary>
+            <div className="mt-2 flex flex-col gap-1 rounded-lg border border-slate-200 bg-white p-2 shadow-lg sm:absolute sm:right-0 sm:z-20 sm:w-64">
+              <button type="button" className="btn-tertiary justify-start" onClick={() => { changeTab("overview"); scrollToElement("ops-stage"); }}>Edit workflow</button>
+              <button type="button" className="btn-tertiary justify-start" onClick={() => { changeTab("activity"); scrollToElement("mv-location"); }}>Record movement</button>
+              <button type="button" className="btn-tertiary justify-start" onClick={() => { changeTab("documents"); scrollToElement("ops-doc-upload"); }}>Upload document</button>
+              <button type="button" className="btn-tertiary justify-start" onClick={openTitleActivity}>Record title activity</button>
+              <button type="button" className="btn-tertiary justify-start" onClick={openTitleEdit}>Edit title details</button>
+              <button type="button" className="btn-tertiary justify-start" onClick={() => { changeTab("activity"); scrollToElement("title-activity-timeline", 80); }}>Open activity timeline</button>
+              <button type="button" className="btn-tertiary justify-start" onClick={() => changeTab("earnings")}>Open earnings</button>
+            </div>
+          </details>
+        </div>
+        <p className="text-[11px] text-slate-500">{primaryAction.hint}</p>
+      </div>
+
       <div className="mt-3">
         <Tabs active={tab} onChange={changeTab} />
       </div>
@@ -301,6 +488,91 @@ export function TitleOperationsPanel({
         <div role="status" className={`mt-3 flex items-start gap-2 rounded-lg border px-3 py-2 text-xs ${message.kind === "ok" ? "border-emerald-200 bg-emerald-50 text-emerald-800" : "border-red-200 bg-red-50 text-red-700"}`}>
           {message.kind === "ok" ? <CheckCircleIcon className="mt-0.5 h-3.5 w-3.5 shrink-0" /> : <AlertIcon className="mt-0.5 h-3.5 w-3.5 shrink-0" />}
           <span>{message.text}</span>
+        </div>
+      ) : null}
+
+      {compositeAction ? (
+        <div className="fixed inset-0 z-[70] flex items-start justify-center overflow-y-auto px-3 py-4 sm:py-8">
+          <button
+            type="button"
+            aria-label="Close"
+            className="fixed inset-0 bg-slate-900/50"
+            onClick={() => { if (!busy) setCompositeAction(null); }}
+          />
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={compositeAction === "receive" ? "Record title received" : compositeAction === "return" ? "Record title returned" : "File title"}
+            className="relative my-auto w-full max-w-lg rounded-xl border border-slate-200 bg-white p-4 shadow-xl sm:p-6"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-semibold text-slate-900">
+                  {compositeAction === "receive" ? "Record Title Received" : compositeAction === "return" ? "Record Title Returned" : "File Title"}
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  {compositeAction === "receive"
+                    ? "Saves the receipt date, receiving employee, physical location, custody, processing stage and movement history together."
+                    : compositeAction === "return"
+                      ? "Saves the return date, receiving employee, physical location, custody, processing stage and movement history together."
+                      : "Saves final storage location, filing date, final disposition, processing stage and movement history together."}
+                </p>
+              </div>
+              <button type="button" className="icon-button shrink-0" onClick={() => setCompositeAction(null)} disabled={busy} aria-label="Close">
+                <XIcon className="h-4 w-4" />
+              </button>
+            </div>
+            <form onSubmit={submitComposite} className="mt-4 space-y-3">
+              <div>
+                <label htmlFor="composite-date" className="label">
+                  {compositeAction === "receive" ? "Date received" : compositeAction === "return" ? "Date returned" : "Filing date"}
+                </label>
+                <input id="composite-date" name="date" type="date" className="input" defaultValue={todayIso()} required disabled={busy} />
+              </div>
+              <div>
+                <label htmlFor="composite-location" className="label">Physical title location</label>
+                <select
+                  id="composite-location"
+                  name="new_location"
+                  className="input"
+                  defaultValue={compositeAction === "file" ? "Filing Cabinet / Storage" : ""}
+                  required
+                  disabled={busy}
+                >
+                  <option value="">Select location…</option>
+                  {bundle.custody_locations.filter((location) => location.active).map((location) => (
+                    <option key={location.id} value={location.name}>{location.name}</option>
+                  ))}
+                  {bundle.custody_locations.some((location) => location.name === "Filing Cabinet / Storage") ? null : (
+                    <option value="Filing Cabinet / Storage">Filing Cabinet / Storage</option>
+                  )}
+                </select>
+              </div>
+              <div>
+                <label htmlFor="composite-receiver" className="label">Received by employee</label>
+                <select id="composite-receiver" name="received_by_user_id" className="input" defaultValue={assignedId || ""} disabled={busy}>
+                  <option value="">Use my account</option>
+                  {bundle.employees.map((employee) => (
+                    <option key={employee.id} value={employee.id}>{employee.name}</option>
+                  ))}
+                </select>
+              </div>
+              {compositeAction === "file" ? (
+                <div>
+                  <label htmlFor="composite-disposition" className="label">Final disposition</label>
+                  <input id="composite-disposition" name="final_disposition" className="input" placeholder="e.g. Filed for dealer inventory, sent to customer" disabled={busy} />
+                </div>
+              ) : null}
+              <div>
+                <label htmlFor="composite-notes" className="label">Notes</label>
+                <textarea id="composite-notes" name="notes" className="input min-h-[70px]" rows={2} disabled={busy} />
+              </div>
+              <div className="flex flex-col-reverse gap-2 pt-1 min-[420px]:flex-row min-[420px]:justify-end">
+                <button type="button" className="btn-secondary w-full min-[420px]:w-auto" onClick={() => setCompositeAction(null)} disabled={busy}>Cancel</button>
+                <button type="submit" className="btn-primary w-full min-[420px]:w-auto" disabled={busy}>{busy ? "Saving…" : "Save"}</button>
+              </div>
+            </form>
+          </div>
         </div>
       ) : null}
 
@@ -556,8 +828,8 @@ export function TitleOperationsPanel({
         </div>
       ) : null}
 
-      {tab === "movement" ? (
-        <div id="title-tab-movement" role="tabpanel" aria-labelledby="title-tab-button-movement" className="mt-4 space-y-4">
+      {tab === "activity" ? (
+        <div id="title-tab-movement" role="tabpanel" aria-labelledby="title-tab-button-activity" className="mt-4 space-y-4">
           <dl className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-3">
             <Field label="Current physical location">{v.physical_location || "Unknown / Needs Verification"}</Field>
             <Field label="Current custodian">{v.physical_custodian || "—"}</Field>
@@ -675,8 +947,8 @@ export function TitleOperationsPanel({
         </div>
       ) : null}
 
-      {tab === "bmv" ? (
-        <div id="title-tab-bmv" role="tabpanel" aria-labelledby="title-tab-button-bmv" className="mt-4 space-y-4">
+      {tab === "activity" ? (
+        <div id="title-tab-bmv" role="tabpanel" aria-labelledby="title-tab-button-activity" className="mt-4 space-y-4">
           <div>
             <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-500">BMV submissions and proof</h4>
             {bundle.submissions.length === 0 ? (
@@ -758,7 +1030,7 @@ export function TitleOperationsPanel({
             )}
           </div>
 
-          <div>
+          <div id="title-activity-timeline" className="scroll-mt-24">
             <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Complete activity timeline</h4>
             {bundle.history.length === 0 ? (
               <p className="mt-1 text-xs text-slate-500">No activity recorded yet.</p>
@@ -789,7 +1061,10 @@ export function TitleOperationsPanel({
           ) : (
             earnings.map((row) => {
               const adjusted = Number(row.adjustment_total || 0) !== 0 || Number(row.adjustment_count || 0) > 0;
-              const paid = Number(row.paid_amount || 0);
+              const weekPaid = Number(row.paid_amount || 0);
+              const paid = Number(row.earning_paid_amount ?? 0);
+              const earnedAmount = Number(row.amount || 0) + Number(row.adjustment_total || 0);
+              const remainingUnpaid = Math.max(0, Math.round((earnedAmount - paid) * 100) / 100);
               return (
                 <article key={row.submission_id} className="rounded-xl border border-slate-200 bg-white p-3 text-xs">
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -797,7 +1072,7 @@ export function TitleOperationsPanel({
                     <span className="font-semibold text-slate-900">{formatDate(row.submission_date)}</span>
                     {!row.earnings_id ? <Badge tone="slate">Not yet earned</Badge> : row.earnings_status === "reversed" ? <Badge tone="slate">Reversed</Badge> : <Badge tone="green">Earned</Badge>}
                     {row.week_start ? <Badge tone="blue">Payroll week {row.week_start} to {row.week_end}</Badge> : null}
-                    {paid > 0 ? <Badge tone="green">Paid {formatMoney(paid)}</Badge> : <Badge tone="yellow">Outstanding</Badge>}
+                    {paid > 0 && remainingUnpaid <= 0.009 ? <Badge tone="green">Paid {formatMoney(paid)}</Badge> : paid > 0 ? <Badge tone="yellow">Partially paid · {formatMoney(remainingUnpaid)} left</Badge> : <Badge tone="yellow">Outstanding</Badge>}
                     {adjusted ? <Badge tone="purple">Adjusted</Badge> : null}
                     {row.review_flagged_at ? <Badge tone="red">Flagged for review</Badge> : null}
                   </div>
@@ -806,10 +1081,13 @@ export function TitleOperationsPanel({
                     <Field label="Compensation rate">{row.earnings_id && row.pay_per_title !== null ? `${formatMoney(Number(row.pay_per_title))}/title` : "—"}</Field>
                     <Field label="Earned amount">{row.earnings_id ? formatMoney(Number(row.amount || 0) + Number(row.adjustment_total || 0)) : "—"}{adjusted ? ` (original ${formatMoney(Number(row.amount || 0))}, adjustment ${formatMoney(Number(row.adjustment_total || 0))})` : ""}</Field>
                     <Field label="Adjustment history">{Number(row.adjustment_count || 0) === 0 ? "None" : `${row.adjustment_count} adjustment record(s) · total ${formatMoney(Number(row.adjustment_total || 0))}`}</Field>
+                    <Field label="Allocated to this earning">{row.earnings_id ? formatMoney(paid) : "—"}</Field>
+                    <Field label="Remaining unpaid">{row.earnings_id && row.earnings_status !== "reversed" ? formatMoney(remainingUnpaid) : "—"}</Field>
+                    <Field label="Payroll week payments">{row.week_start ? formatMoney(weekPaid) : "—"}</Field>
                   </dl>
                   {row.review_flagged_at ? <p className="mt-1 text-red-700">Review: {row.review_flag_reason || "BMV status needs review."}</p> : null}
                   <p className="mt-1">
-                    <Link href={`/earnings?userId=${encodeURIComponent("")}`} className="font-medium text-brand-700 hover:underline">Open Earnings &amp; Payroll</Link>
+                    <Link href="/earnings" className="font-medium text-brand-700 hover:underline">Open Earnings &amp; Payroll</Link>
                   </p>
                 </article>
               );

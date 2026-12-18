@@ -1,11 +1,25 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { PlusCircleIcon, XIcon } from "./Icons";
-import { EARNINGS_PAYMENT_METHODS } from "@/lib/constants";
+import { EARNINGS_PAYMENT_METHODS, TITLE_TRANSACTION_CATEGORIES } from "@/lib/constants";
+import { formatDate, formatMoney } from "@/lib/format";
 
 type EmployeeOption = { id: string; name: string };
+
+type OpenEarning = {
+  id: string;
+  vin: string | null;
+  vehicle_label: string | null;
+  submission_date: string;
+  week_start: string;
+  week_end: string;
+  title_transaction_type: string | null;
+  amount_earned: number;
+  amount_paid: number;
+  amount_remaining: number;
+};
 
 function mondayOfDate(value: string): string {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return "";
@@ -52,12 +66,42 @@ export function RecordPaymentButton({
   const [reference, setReference] = useState("");
   const [notes, setNotes] = useState("");
   const [proofFile, setProofFile] = useState<File | null>(null);
+  const [openEarnings, setOpenEarnings] = useState<OpenEarning[]>([]);
+  const [openEarningsLoading, setOpenEarningsLoading] = useState(false);
+  const [selectedEarnings, setSelectedEarnings] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
 
   const resolvedWeek = mondayOfDate(weekDate) || initialWeek;
+
+  useEffect(() => {
+    if (!open || !userId) {
+      setOpenEarnings([]);
+      return;
+    }
+    let active = true;
+    setOpenEarningsLoading(true);
+    fetch(`/api/earnings/open-earnings?userId=${encodeURIComponent(userId)}`, { cache: "no-store" })
+      .then(async (response) => {
+        if (!response.ok) return { earnings: [] as OpenEarning[] };
+        return (await response.json().catch(() => ({ earnings: [] }))) as { earnings?: OpenEarning[] };
+      })
+      .then((data) => {
+        if (!active) return;
+        setOpenEarnings(data.earnings ?? []);
+      })
+      .catch(() => {
+        if (active) setOpenEarnings([]);
+      })
+      .finally(() => {
+        if (active) setOpenEarningsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [open, userId]);
 
   function openModal() {
     setUserId(initialUser);
@@ -68,6 +112,8 @@ export function RecordPaymentButton({
     setReference("");
     setNotes("");
     setProofFile(null);
+    setSelectedEarnings({});
+    setOpenEarnings([]);
     setError(null);
     setSavedNotice(null);
     setSaved(false);
@@ -80,6 +126,16 @@ export function RecordPaymentButton({
     setError(null);
     setSubmitting(true);
     try {
+      const allocations = Object.entries(selectedEarnings)
+        .filter(([, value]) => value.trim() !== "")
+        .map(([earning_id, value]) => ({ earning_id, amount: Number(value) }));
+      if (allocations.some((allocation) => !Number.isFinite(allocation.amount) || allocation.amount <= 0)) {
+        throw new Error("Enter a positive allocation amount for each selected earning.");
+      }
+      const allocationTotal = allocations.reduce((sum, allocation) => sum + allocation.amount, 0);
+      if (allocations.length > 0 && allocationTotal > Number(amount) + 0.005) {
+        throw new Error("Allocated amounts cannot exceed the payment amount. Reduce an allocation or raise the payment amount.");
+      }
       const response = await fetch("/api/earnings/payments", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -91,6 +147,7 @@ export function RecordPaymentButton({
           week_start: resolvedWeek,
           reference_number: reference,
           notes,
+          ...(allocations.length > 0 ? { allocations } : {}),
         }),
       });
       const payload = (await response.json().catch(() => ({}))) as {
@@ -196,7 +253,10 @@ export function RecordPaymentButton({
                     id="payment-employee"
                     className="input"
                     value={userId}
-                    onChange={(event) => setUserId(event.target.value)}
+                    onChange={(event) => {
+                      setUserId(event.target.value);
+                      setSelectedEarnings({});
+                    }}
                     required
                     disabled={saved}
                   >
@@ -207,6 +267,83 @@ export function RecordPaymentButton({
                     ))}
                   </select>
                 </div>
+
+                {openEarningsLoading ? (
+                  <p className="text-xs text-slate-500">Loading unpaid title earnings…</p>
+                ) : openEarnings.length > 0 ? (
+                  <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-3">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                      Apply to unpaid title earnings (optional)
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-slate-500">
+                      Select one or more earnings. Leave all unchecked to allocate the full payment to the work week above.
+                      Any part of the payment not allocated stays visible as unallocated.
+                    </p>
+                    <div className="mt-2 space-y-2">
+                      {openEarnings.map((earning) => {
+                        const checked = Object.prototype.hasOwnProperty.call(selectedEarnings, earning.id);
+                        return (
+                          <div key={earning.id} className="rounded-lg border border-slate-200 bg-white p-2.5 text-xs">
+                            <label className="flex min-h-[32px] items-start gap-2">
+                              <input
+                                type="checkbox"
+                                className="mt-0.5 h-4 w-4 rounded border-slate-300"
+                                checked={checked}
+                                disabled={saved}
+                                onChange={(event) => {
+                                  setSelectedEarnings((current) => {
+                                    const next = { ...current };
+                                    if (event.target.checked) next[earning.id] = earning.amount_remaining.toFixed(2);
+                                    else delete next[earning.id];
+                                    return next;
+                                  });
+                                }}
+                              />
+                              <span className="min-w-0">
+                                <span className="block font-semibold text-slate-900">
+                                  {earning.vehicle_label || "Vehicle"}{" "}
+                                  <span className="font-mono text-[11px] font-normal text-slate-500">{earning.vin}</span>
+                                </span>
+                                <span className="mt-0.5 block text-slate-600">
+                                  {earning.title_transaction_type
+                                    ? TITLE_TRANSACTION_CATEGORIES.label(earning.title_transaction_type)
+                                    : "Title submission"}{" "}
+                                  · Submitted {formatDate(earning.submission_date)} · Week {formatDate(earning.week_start)} –{" "}
+                                  {formatDate(earning.week_end)}
+                                </span>
+                                <span className="mt-0.5 block text-slate-600">
+                                  Earned {formatMoney(earning.amount_earned)} · Paid {formatMoney(earning.amount_paid)} · Remaining{" "}
+                                  <strong className="text-slate-900">{formatMoney(earning.amount_remaining)}</strong>
+                                </span>
+                              </span>
+                            </label>
+                            {checked ? (
+                              <div className="mt-2 flex items-center gap-2">
+                                <label htmlFor={`alloc-${earning.id}`} className="text-[11px] font-semibold text-slate-600">
+                                  Amount applied
+                                </label>
+                                <input
+                                  id={`alloc-${earning.id}`}
+                                  type="number"
+                                  inputMode="decimal"
+                                  step="0.01"
+                                  min="0.01"
+                                  max={earning.amount_remaining}
+                                  className="input h-9 max-w-[140px] py-1 text-sm"
+                                  value={selectedEarnings[earning.id] ?? ""}
+                                  disabled={saved}
+                                  onChange={(event) =>
+                                    setSelectedEarnings((current) => ({ ...current, [earning.id]: event.target.value }))
+                                  }
+                                />
+                              </div>
+                            ) : null}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : null}
 
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <div>

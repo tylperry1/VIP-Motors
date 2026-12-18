@@ -81,11 +81,12 @@ export function TitleManagementPanel({
         <button
           type="button"
           className="btn-primary w-full sm:w-auto"
+          data-title-activity-button
           onClick={() => setActivityOpen(true)}
         >
           <PlusIcon /> Record Title Activity
         </button>
-        <button type="button" className="btn-secondary w-full sm:w-auto" onClick={() => setEditOpen(true)}>
+        <button type="button" className="btn-secondary w-full sm:w-auto" data-title-edit-button onClick={() => setEditOpen(true)}>
           Edit title details
         </button>
         <p className="text-xs text-slate-500">
