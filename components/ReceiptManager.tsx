@@ -225,7 +225,7 @@ export function ReceiptManager({
                     <button
                       type="button"
                       onClick={() => remove(receipt)}
-                      className="btn-danger px-2.5 py-1.5 text-xs"
+                      className="btn-danger btn-sm"
                       aria-label={`Delete ${receipt.original_filename}`}
                     >
                       <TrashIcon className="h-3.5 w-3.5" /> Delete
@@ -244,7 +244,7 @@ export function ReceiptManager({
           JPG, JPEG, PNG, HEIC or PDF. Up to 25 MB per file. Add as many receipts as needed.
         </p>
         <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
-          <label className="btn-secondary w-full cursor-pointer px-3 py-2 text-sm sm:w-auto">
+          <label className="btn-secondary w-full cursor-pointer sm:w-auto">
             <UploadIcon className="h-4 w-4" />
             Choose files / photos
             <input
@@ -261,7 +261,7 @@ export function ReceiptManager({
               }}
             />
           </label>
-          <label className="btn-secondary w-full cursor-pointer px-3 py-2 text-sm sm:hidden">
+          <label className="btn-secondary w-full cursor-pointer sm:hidden">
             Take photo
             <input
               ref={cameraRef}

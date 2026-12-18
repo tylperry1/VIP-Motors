@@ -84,7 +84,7 @@ export function DeadlinePaymentForm({
 
   return (
     <>
-      <button type="button" onClick={openForm} className="btn-secondary min-h-[44px] w-full text-sm sm:w-auto">
+      <button type="button" onClick={openForm} className="btn-secondary w-full sm:w-auto">
         <ReceiptIcon className="h-4 w-4" /> Update payment
       </button>
       {open ? (

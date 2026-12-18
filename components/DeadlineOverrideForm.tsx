@@ -86,7 +86,7 @@ export function DeadlineOverrideForm({
 
   return (
     <>
-      <button type="button" onClick={openForm} className="btn-secondary min-h-[44px] w-full text-sm sm:w-auto">
+      <button type="button" onClick={openForm} className="btn-secondary w-full sm:w-auto">
         <PencilIcon className="h-4 w-4" /> Override deadline
       </button>
       {open ? (

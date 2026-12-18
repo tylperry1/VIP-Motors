@@ -30,7 +30,7 @@ export function ReceiptFileActions({
         href={href}
         target="_blank"
         rel="noopener noreferrer"
-        className={compact ? "icon-button" : "btn-secondary px-2.5 py-1.5 text-xs"}
+        className={compact ? "icon-button" : "btn-secondary btn-sm"}
         aria-label={`Open ${receipt.original_filename}`}
         title={kind === "PDF" ? "Open PDF" : "Open receipt"}
       >
@@ -39,7 +39,7 @@ export function ReceiptFileActions({
       </a>
       <a
         href={`${href}?download=1`}
-        className={compact ? "icon-button" : "btn-secondary px-2.5 py-1.5 text-xs"}
+        className={compact ? "icon-button" : "btn-secondary btn-sm"}
         aria-label={`Download ${receipt.original_filename}`}
         title="Download"
       >

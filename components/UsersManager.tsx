@@ -120,7 +120,7 @@ export function UsersManager({
               <XIcon className="h-4 w-4" />
             </button>
           </div>
-          <button type="button" className="btn-secondary mt-3 px-3 py-2 text-xs" onClick={copyLink}>
+          <button type="button" className="btn-secondary btn-sm mt-3" onClick={copyLink}>
             {copied ? "Copied" : "Copy link"}
           </button>
         </div>
@@ -203,7 +203,7 @@ export function UsersManager({
                     {user.id === currentUserId || canManageRole(actorRole, user.role) ? (
                       <button
                         type="button"
-                        className="inline-flex min-h-[44px] items-center text-xs font-semibold text-brand-600 hover:text-brand-700 disabled:opacity-60"
+                        className="btn-tertiary btn-sm"
                         onClick={() => generateResetLink(user)}
                         disabled={generatingFor === user.id}
                       >

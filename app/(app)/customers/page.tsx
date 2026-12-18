@@ -222,7 +222,7 @@ export default async function CustomersPage({ searchParams }: { searchParams: Se
               </dl>
               <div className="mt-3 flex items-center justify-between gap-2">
                 <span className="text-xs text-slate-500">Updated {formatDate(customer.updated_at)}</span>
-                <Link href={`/customers/${customer.id}`} className="btn-secondary px-3 py-1.5 text-xs">
+                <Link href={`/customers/${customer.id}`} className="btn-secondary btn-sm">
                   Open customer
                 </Link>
               </div>

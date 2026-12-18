@@ -78,7 +78,7 @@ function DuplicateNotice({
             {onUseExisting && match.contact_id ? (
               <button
                 type="button"
-                className="btn-secondary mt-1.5 min-h-[36px] px-2.5 py-1 text-xs"
+                className="btn-secondary btn-sm mt-1.5"
                 disabled={busy}
                 onClick={() => onUseExisting(match)}
               >

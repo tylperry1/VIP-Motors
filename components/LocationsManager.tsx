@@ -224,7 +224,7 @@ export function LocationsManager({ initialLocations }: { initialLocations: Locat
                         </button>
                         <button
                           type="button"
-                          className="btn-secondary px-3 py-1.5 text-xs"
+                          className="btn-secondary btn-sm"
                           onClick={() => void toggleActive(location)}
                           disabled={togglingId === location.id}
                         >

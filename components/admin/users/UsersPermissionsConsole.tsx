@@ -366,12 +366,9 @@ export function UsersPermissionsConsole({
             key={value}
             type="button"
             onClick={() => setTab(value)}
-            className={`inline-flex min-h-[44px] items-center rounded-lg border px-3 py-2 text-sm font-semibold transition-colors ${
-              tab === value
-                ? "border-brand-300 bg-brand-50 text-brand-800"
-                : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900"
-            }`}
+            className="btn-secondary btn-sm"
             aria-pressed={tab === value}
+            aria-current={tab === value ? "page" : undefined}
           >
             {label}
           </button>
@@ -395,7 +392,7 @@ export function UsersPermissionsConsole({
               <p className="text-sm font-semibold text-brand-900">Secure link for {link.name}</p>
               <p className="mt-1 text-xs text-brand-800">Single use, expires in 72 hours for invitations / 1 hour for recovery. The employee sets their own password.</p>
             </div>
-            <button type="button" className="text-sm font-semibold text-brand-700" onClick={() => setLink(null)}>
+            <button type="button" className="btn-tertiary btn-sm" onClick={() => setLink(null)}>
               Close
             </button>
           </div>
@@ -421,7 +418,7 @@ export function UsersPermissionsConsole({
                 aria-label="Search employees"
               />
             </div>
-            <button type="button" className="btn-primary min-h-[48px] w-full sm:w-auto" onClick={openAdd}>
+            <button type="button" className="btn-primary w-full sm:w-auto" onClick={openAdd}>
               Add User
             </button>
           </div>
@@ -483,7 +480,7 @@ export function UsersPermissionsConsole({
                   <th className="px-4 py-2.5">Status</th>
                   <th className="px-4 py-2.5">Last login</th>
                   <th className="px-4 py-2.5">Added</th>
-                  <th className="px-4 py-2.5">Actions</th>
+                  <th className="w-[200px] px-4 py-2.5">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -510,7 +507,7 @@ export function UsersPermissionsConsole({
                     </td>
                     <td className="px-4 py-3 text-xs text-slate-600">{user.last_login_at ? formatDateTime(user.last_login_at) : "Never"}</td>
                     <td className="px-4 py-3 text-xs text-slate-600">{formatDateTime(user.created_at)}</td>
-                    <td className="px-4 py-3">
+                    <td className="w-[200px] px-4 py-3">
                       <UserActions
                         user={user}
                         roles={roles}
@@ -548,7 +545,7 @@ export function UsersPermissionsConsole({
               Permissions are enforced on the server for every request. Employees always keep access to their own time clock, timesheets, weekly summaries, earnings and payments.
             </p>
             {isMaster ? (
-              <button type="button" className="btn-primary min-h-[44px]" onClick={() => openRole(null)}>
+              <button type="button" className="btn-primary" onClick={() => openRole(null)}>
                 New Custom Role
               </button>
             ) : (
@@ -587,7 +584,7 @@ export function UsersPermissionsConsole({
                       </ul>
                     </details>
                     {isMaster ? (
-                      <button type="button" className="btn-secondary mt-3 min-h-[40px] text-sm" onClick={() => openRole(role)}>
+                      <button type="button" className="btn-secondary mt-3" onClick={() => openRole(role)}>
                         Edit permissions
                       </button>
                     ) : null}
@@ -607,7 +604,7 @@ export function UsersPermissionsConsole({
           <form onSubmit={saveForm} className="max-h-[92vh] w-full overflow-y-auto rounded-t-2xl bg-white p-4 shadow-xl sm:max-w-2xl sm:rounded-2xl sm:p-5">
             <div className="flex items-center justify-between">
               <h2 className="text-lg font-bold text-slate-900">{form.id ? "Edit Employee" : "Add User"}</h2>
-              <button type="button" className="min-h-[40px] px-2 text-sm font-semibold text-slate-500" onClick={() => setForm(null)}>
+              <button type="button" className="btn-tertiary btn-sm" onClick={() => setForm(null)}>
                 Close
               </button>
             </div>
@@ -697,10 +694,10 @@ export function UsersPermissionsConsole({
             </div>
             {error ? <p className="mt-3 text-sm font-medium text-rose-700" role="alert">{error}</p> : null}
             <div className="mt-4 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-              <button type="button" className="btn-secondary min-h-[48px]" onClick={() => setForm(null)}>
+              <button type="button" className="btn-secondary" onClick={() => setForm(null)}>
                 Cancel
               </button>
-              <button type="submit" className="btn-primary min-h-[48px]" disabled={busy}>
+              <button type="submit" className="btn-primary" disabled={busy}>
                 {busy ? "Saving…" : form.id ? "Save Changes" : "Add User"}
               </button>
             </div>
@@ -714,7 +711,7 @@ export function UsersPermissionsConsole({
           <form onSubmit={saveRole} className="max-h-[92vh] w-full overflow-y-auto rounded-t-2xl bg-white p-4 shadow-xl sm:max-w-3xl sm:rounded-2xl sm:p-5">
             <div className="flex items-center justify-between">
               <h2 className="text-lg font-bold text-slate-900">{editingRole.id ? `Edit ${editingRole.name}` : "New Custom Role"}</h2>
-              <button type="button" className="min-h-[40px] px-2 text-sm font-semibold text-slate-500" onClick={() => setEditingRole(null)}>
+              <button type="button" className="btn-tertiary btn-sm" onClick={() => setEditingRole(null)}>
                 Close
               </button>
             </div>
@@ -754,10 +751,10 @@ export function UsersPermissionsConsole({
             </div>
             {error ? <p className="mt-3 text-sm font-medium text-rose-700" role="alert">{error}</p> : null}
             <div className="mt-4 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-              <button type="button" className="btn-secondary min-h-[48px]" onClick={() => setEditingRole(null)}>
+              <button type="button" className="btn-secondary" onClick={() => setEditingRole(null)}>
                 Cancel
               </button>
-              <button type="submit" className="btn-primary min-h-[48px]" disabled={busy}>
+              <button type="submit" className="btn-primary" disabled={busy}>
                 {busy ? "Saving…" : "Save Role"}
               </button>
             </div>
@@ -801,9 +798,8 @@ function UserActions({
   const protectedTarget = isMasterTarget && (isSelf || !isMaster);
   const [locOpen, setLocOpen] = useState(false);
   const [selectedLocations, setSelectedLocations] = useState<string[]>((user.locations ?? []).map((l) => l.id));
-  const buttonClass = compact
-    ? "rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-    : "min-h-[44px] rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50";
+  const buttonClass = compact ? "btn-secondary btn-sm" : "btn-secondary";
+  const dangerButtonClass = compact ? "btn-danger btn-sm" : "btn-danger";
 
   return (
     <div className={compact ? "flex flex-wrap gap-1.5" : "mt-3 flex flex-wrap gap-2"}>
@@ -814,7 +810,7 @@ function UserActions({
         <>
           <select
             aria-label={`Role for ${user.name}`}
-            className={compact ? "rounded-lg border border-slate-200 bg-white px-1.5 py-1 text-xs" : "min-h-[44px] rounded-lg border border-slate-200 bg-white px-2 py-2 text-sm"}
+            className="select-sm w-auto min-w-[7.5rem]"
             value={user.role}
             disabled={busy || protectedTarget}
             onChange={(e) => onRole(e.target.value)}
@@ -839,11 +835,11 @@ function UserActions({
             Locations
           </button>
           {user.is_active ? (
-            <button type="button" className={`${buttonClass} text-rose-700`} disabled={busy || protectedTarget} onClick={() => onAction("deactivate")}>
+            <button type="button" className={dangerButtonClass} disabled={busy || protectedTarget} onClick={() => onAction("deactivate")}>
               Deactivate
             </button>
           ) : (
-            <button type="button" className={`${buttonClass} text-emerald-700`} disabled={busy} onClick={() => onAction("activate")}>
+            <button type="button" className={buttonClass} disabled={busy} onClick={() => onAction("activate")}>
               Activate
             </button>
           )}
@@ -886,7 +882,7 @@ function UserActions({
           <div className="mt-2 flex gap-2">
             <button
               type="button"
-              className="btn-primary min-h-[40px] text-sm"
+              className="btn-primary"
               disabled={busy}
               onClick={() => {
                 setLocOpen(false);
@@ -895,7 +891,7 @@ function UserActions({
             >
               Save locations
             </button>
-            <button type="button" className="btn-secondary min-h-[40px] text-sm" onClick={() => setLocOpen(false)}>
+            <button type="button" className="btn-secondary" onClick={() => setLocOpen(false)}>
               Cancel
             </button>
           </div>

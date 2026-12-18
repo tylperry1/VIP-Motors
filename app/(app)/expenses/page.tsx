@@ -125,7 +125,7 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Sea
           </p>
         </div>
         <div className="grid grid-cols-1 gap-2 min-[420px]:grid-cols-3">
-          <Link href="/expenses/new" className="btn-primary min-h-[52px] w-full text-base">
+          <Link href="/expenses/new" className="btn-primary w-full">
             <PlusIcon className="h-5 w-5" /> Add Expense
           </Link>
           <a href={exportHref} className="btn-secondary w-full">
@@ -334,12 +334,12 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Sea
               </dl>
 
               <div className="mt-3 flex items-center justify-between gap-2">
-                <Link href={`/expenses/${expense.id}`} className="inline-flex min-h-[44px] items-center text-sm font-semibold text-brand-700">
+                <Link href={`/expenses/${expense.id}`} className="btn-tertiary btn-sm">
                   {expense.receipt_count > 0
                     ? `${expense.receipt_count} receipt${expense.receipt_count === 1 ? "" : "s"}`
                     : "No receipts"}
                 </Link>
-                <Link href={`/expenses/${expense.id}`} className="btn-secondary px-3 py-1.5 text-xs">
+                <Link href={`/expenses/${expense.id}`} className="btn-secondary btn-sm">
                   Open expense
                 </Link>
               </div>
@@ -353,12 +353,12 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Sea
             </span>
             <div className="flex gap-2">
               {result.page > 1 ? (
-                <Link href={pageHref(result.page - 1)} className="btn-secondary px-3 py-1.5 text-xs">
+                <Link href={pageHref(result.page - 1)} className="btn-secondary btn-sm">
                   Previous
                 </Link>
               ) : null}
               {result.page < result.totalPages ? (
-                <Link href={pageHref(result.page + 1)} className="btn-secondary px-3 py-1.5 text-xs">
+                <Link href={pageHref(result.page + 1)} className="btn-secondary btn-sm">
                   Next
                 </Link>
               ) : null}
@@ -458,12 +458,12 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Sea
             </span>
             <div className="flex gap-2">
               {result.page > 1 ? (
-                <Link href={pageHref(result.page - 1)} className="btn-secondary px-3 py-1.5 text-xs">
+                <Link href={pageHref(result.page - 1)} className="btn-secondary btn-sm">
                   Previous
                 </Link>
               ) : null}
               {result.page < result.totalPages ? (
-                <Link href={pageHref(result.page + 1)} className="btn-secondary px-3 py-1.5 text-xs">
+                <Link href={pageHref(result.page + 1)} className="btn-secondary btn-sm">
                   Next
                 </Link>
               ) : null}

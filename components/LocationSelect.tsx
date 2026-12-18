@@ -234,7 +234,7 @@ export function LocationSelect({
                 <div className="flex gap-2">
                   <button
                     type="button"
-                    className="btn-primary px-3 py-1.5 text-xs"
+                    className="btn-primary btn-sm"
                     disabled={creating}
                     onClick={() => void createLocation()}
                   >
@@ -242,7 +242,7 @@ export function LocationSelect({
                   </button>
                   <button
                     type="button"
-                    className="btn-secondary px-3 py-1.5 text-xs"
+                    className="btn-secondary btn-sm"
                     disabled={creating}
                     onClick={() => {
                       setAdding(false);
@@ -256,14 +256,14 @@ export function LocationSelect({
             ) : (
               <button
                 type="button"
-                className="flex min-h-[44px] w-full items-center gap-2 rounded-md px-2 py-2 text-left text-sm font-medium text-brand-700 hover:bg-brand-50"
+                className="btn-tertiary btn-sm w-full"
                 onClick={() => {
                   setAdding(true);
                   setNewName(query.trim());
                   setCreateError(null);
                 }}
               >
-                <PlusIcon className="h-3.5 w-3.5" />
+                <PlusIcon />
                 Add new location
               </button>
             )}

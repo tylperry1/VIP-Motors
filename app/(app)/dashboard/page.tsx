@@ -73,7 +73,7 @@ export default async function DashboardPage() {
             <h2 className="text-base font-semibold text-slate-900">My earnings &amp; time</h2>
             <p className="text-xs text-slate-500">Only your own information is shown here.</p>
           </div>
-          <Link href="/earnings" className="btn-secondary min-h-[40px] text-sm">Open Earnings &amp; Pay</Link>
+          <Link href="/earnings" className="btn-secondary">Open Earnings &amp; Pay</Link>
         </div>
         <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
           <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
@@ -94,9 +94,9 @@ export default async function DashboardPage() {
           </div>
         </div>
         <div className="mt-3 flex flex-wrap gap-2">
-          <Link href="/timesheet" className="btn-secondary min-h-[44px] text-sm">My timesheet</Link>
-          <Link href="/weekly-summary" className="btn-secondary min-h-[44px] text-sm">My weekly summary</Link>
-          <Link href="/earnings" className="btn-secondary min-h-[44px] text-sm">My payments</Link>
+          <Link href="/timesheet" className="btn-secondary">My timesheet</Link>
+          <Link href="/weekly-summary" className="btn-secondary">My weekly summary</Link>
+          <Link href="/earnings" className="btn-secondary">My payments</Link>
         </div>
         <div className="mt-3">
           <h3 className="text-sm font-semibold text-slate-900">My recent title submissions</h3>
@@ -152,13 +152,13 @@ export default async function DashboardPage() {
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
-            <Link href="/title-deadlines?priority=urgent" className="btn-secondary min-h-[40px] px-3 py-1.5 text-xs">
+            <Link href="/title-deadlines?priority=urgent" className="btn-secondary btn-sm">
               Quick access: Urgent
             </Link>
-            <Link href="/title-deadlines?priority=overdue" className="btn-secondary min-h-[40px] px-3 py-1.5 text-xs">
+            <Link href="/title-deadlines?priority=overdue" className="btn-secondary btn-sm">
               Quick access: Overdue
             </Link>
-            <Link href="/title-deadlines" className="btn-secondary min-h-[40px] px-3 py-1.5 text-xs">
+            <Link href="/title-deadlines" className="btn-secondary btn-sm">
               Open board
             </Link>
           </div>
@@ -186,7 +186,7 @@ export default async function DashboardPage() {
         <div className="card mt-3 overflow-hidden">
           <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-3 sm:px-5">
             <h3 className="text-base font-semibold text-slate-900">Upcoming Customer Title Deadlines</h3>
-            <Link href="/title-deadlines" className="inline-flex min-h-[44px] items-center text-xs font-semibold text-brand-700 hover:text-brand-600">
+            <Link href="/title-deadlines" className="btn-tertiary btn-sm">
               View all
             </Link>
           </div>
@@ -226,7 +226,7 @@ export default async function DashboardPage() {
       <div className="card mt-4 p-4">
         <div className="flex items-center justify-between gap-3">
           <p className="text-xs font-medium uppercase tracking-wide text-slate-400">Expenses this month</p>
-          <Link href="/expenses" className="inline-flex min-h-[44px] items-center text-xs font-semibold text-brand-700 hover:text-brand-600">
+          <Link href="/expenses" className="btn-tertiary btn-sm">
             Open expenses
           </Link>
         </div>
@@ -240,7 +240,7 @@ export default async function DashboardPage() {
         <section className="card overflow-hidden">
           <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-4 sm:px-5">
             <h2 className="text-base font-semibold text-slate-900">Recent title transactions</h2>
-            <Link href="/vehicles" className="inline-flex min-h-[44px] items-center text-xs font-semibold text-brand-700 hover:text-brand-600">
+            <Link href="/vehicles" className="btn-tertiary btn-sm">
               View vehicles
             </Link>
           </div>

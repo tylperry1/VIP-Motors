@@ -25,11 +25,7 @@ export function EarningsSubnav({ canAdmin }: { canAdmin: boolean }) {
             key={link.href}
             href={link.href}
             aria-current={active ? "page" : undefined}
-            className={`inline-flex min-h-[44px] items-center rounded-lg border px-3 py-2 text-sm font-semibold transition-colors ${
-              active
-                ? "border-brand-300 bg-brand-50 text-brand-800"
-                : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900"
-            }`}
+            className="btn-secondary btn-sm"
           >
             {link.label}
           </Link>

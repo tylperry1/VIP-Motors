@@ -382,19 +382,19 @@ export function AppShell({
                     <InstallApp />
                     <Link
                       href="/settings/account"
-                      className="flex min-h-[44px] w-full items-center gap-2 px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                      className="menu-item"
                       onClick={() => setMenuOpen(false)}
                     >
-                      <UserIcon className="h-4 w-4" />
+                      <UserIcon />
                       Account Settings
                     </Link>
                     <button
                       type="button"
                       onClick={signOut}
                       disabled={signingOut}
-                      className="flex min-h-[44px] w-full items-center gap-2 px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                      className="menu-item"
                     >
-                      <LogoutIcon className="h-4 w-4" />
+                      <LogoutIcon />
                       {signingOut ? "Logging out…" : "Sign out"}
                     </button>
                   </div>

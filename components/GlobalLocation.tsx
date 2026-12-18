@@ -127,7 +127,7 @@ export function GlobalLocationSelector({
         <select
           id={selectId}
           aria-label="Global dealership location"
-          className="input w-full font-semibold"
+          className="input w-full"
           value={value}
           disabled={busy}
           onChange={(event) => void setValue(event.target.value)}
@@ -145,7 +145,7 @@ export function GlobalLocationSelector({
         id={selectId}
         aria-label="Global dealership location"
         title={`Viewing location: ${label}`}
-        className="input font-medium max-[379px]:h-11 max-[379px]:py-0 max-[379px]:pr-6 max-[379px]:text-[13px]"
+        className="input"
         value={value}
         disabled={busy}
         onChange={(event) => void setValue(event.target.value)}

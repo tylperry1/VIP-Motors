@@ -108,7 +108,7 @@ export function RecordLocationFilter({
                 setChecked([]);
                 setOpen(false);
               }}
-              className="mt-1 flex min-h-[44px] items-center justify-center rounded-md border border-slate-200 px-2 text-xs font-semibold text-brand-700 hover:bg-brand-50"
+              className="btn-tertiary btn-sm mt-1 w-full"
             >
               Clear filters
             </Link>

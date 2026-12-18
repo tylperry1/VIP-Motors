@@ -341,7 +341,7 @@ export function DealersManager({
                       <p className="text-slate-500">{[match.phone, match.email].filter(Boolean).join(" · ")}</p>
                       <button
                         type="button"
-                        className="btn-secondary mt-1.5 min-h-[36px] px-2.5 py-1 text-xs"
+                        className="btn-secondary btn-sm mt-1.5"
                         disabled={saving}
                         onClick={() => void save(false, match.contact_id)}
                       >

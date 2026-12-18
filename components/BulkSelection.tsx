@@ -232,7 +232,7 @@ export function BulkSelectionProvider({
           <button
             type="button"
             onClick={() => setNotice(null)}
-            className="inline-flex min-h-[32px] min-w-[32px] items-center justify-center rounded-md text-emerald-800 hover:bg-emerald-100"
+            className="icon-button"
             aria-label="Dismiss message"
           >
             <XIcon className="h-4 w-4" />
@@ -377,7 +377,7 @@ export function BulkSelectionProvider({
               {preview.canArchive ? (
                 <button
                   type="button"
-                  className="btn-primary min-h-[48px] w-full sm:w-auto"
+                  className="btn-primary w-full sm:w-auto"
                   onClick={() => void runAction("archive")}
                   disabled={!preview.canArchiveAll || !acknowledged || busy}
                 >
@@ -407,7 +407,7 @@ export function BulkSelectionProvider({
                 />
                 <button
                   type="button"
-                  className="btn-danger mt-3 min-h-[48px] w-full"
+                  className="btn-danger mt-3 w-full"
                   onClick={() => void runAction("delete")}
                   disabled={!preview.canDeleteAll || !acknowledged || deleteText !== "DELETE" || busy}
                 >
@@ -438,7 +438,7 @@ export function BulkActionBar() {
   if (!active) {
     return (
       <div className="mt-4 flex justify-end">
-        <button type="button" className="btn-secondary min-h-[44px] w-full sm:w-auto" onClick={() => setActive(true)}>
+        <button type="button" className="btn-secondary w-full sm:w-auto" onClick={() => setActive(true)}>
           Select Records
         </button>
       </div>
@@ -468,7 +468,7 @@ export function BulkActionBar() {
         <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:justify-end">
           <button
             type="button"
-            className="btn-secondary order-1 min-h-[48px] w-full whitespace-nowrap px-2.5 text-sm sm:w-auto sm:px-4"
+            className="btn-secondary order-1 w-full whitespace-nowrap sm:w-auto"
             onClick={toggleAll}
             disabled={items.length === 0}
           >
@@ -476,7 +476,7 @@ export function BulkActionBar() {
           </button>
           <button
             type="button"
-            className="btn-secondary order-2 min-h-[48px] w-full whitespace-nowrap px-2.5 text-sm sm:order-3 sm:w-auto sm:px-4"
+            className="btn-secondary order-2 w-full whitespace-nowrap sm:order-3 sm:w-auto"
             onClick={() => {
               clearSelection();
               setActive(false);
@@ -486,7 +486,7 @@ export function BulkActionBar() {
           </button>
           <button
             type="button"
-            className="btn-danger order-3 col-span-2 min-h-[48px] w-full whitespace-nowrap sm:order-2 sm:w-auto"
+            className="btn-danger order-3 col-span-2 w-full whitespace-nowrap sm:order-2 sm:w-auto"
             onClick={() => void openConfirm()}
             disabled={selectedCount === 0}
           >

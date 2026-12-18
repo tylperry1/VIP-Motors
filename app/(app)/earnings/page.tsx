@@ -93,10 +93,10 @@ export default async function EarningsPage({ searchParams }: { searchParams: Sea
           </div>
           <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
             <div className="grid grid-cols-2 gap-2">
-              <a href={`${exportBase}&format=xlsx`} className="btn-secondary min-h-[44px] justify-center">
+              <a href={`${exportBase}&format=xlsx`} className="btn-secondary justify-center">
                 Export Excel
               </a>
-              <a href={`${exportBase}&format=pdf`} className="btn-secondary min-h-[44px] justify-center">
+              <a href={`${exportBase}&format=pdf`} className="btn-secondary justify-center">
                 Export PDF
               </a>
             </div>

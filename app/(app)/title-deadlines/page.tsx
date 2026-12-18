@@ -122,11 +122,8 @@ export default async function CustomerTitleDeadlinesPage({ searchParams }: { sea
             <Link
               key={item.value}
               href={href}
-              className={`inline-flex min-h-[40px] items-center rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors ${
-                active
-                  ? "border-brand-600 bg-brand-600 text-white"
-                  : "border-slate-200 bg-white text-slate-700 hover:border-brand-300 hover:bg-brand-50"
-              }`}
+              aria-current={active ? "page" : undefined}
+              className="btn-secondary btn-sm"
             >
               {item.label}
             </Link>
@@ -138,16 +135,18 @@ export default async function CustomerTitleDeadlinesPage({ searchParams }: { sea
         {location.pageTokens.map((token) => (
           <input key={token} type="hidden" name="locations" value={token} />
         ))}
-        <div className="relative sm:col-span-2">
+        <div className="sm:col-span-2">
           <label htmlFor="deadline-search" className="label">Search</label>
-          <SearchIcon className="pointer-events-none absolute left-3 top-[38px] h-4 w-4 text-slate-400" />
-          <input
-            id="deadline-search"
-            name="search"
-            defaultValue={params.search ?? ""}
-            className="input pl-9"
-            placeholder="Customer, VIN, deal number, tag number…"
-          />
+          <div className="relative">
+            <SearchIcon className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <input
+              id="deadline-search"
+              name="search"
+              defaultValue={params.search ?? ""}
+              className="input pl-9"
+              placeholder="Customer, VIN, deal number, tag number…"
+            />
+          </div>
         </div>
         <div>
           <label htmlFor="deadline-priority" className="label">Priority</label>

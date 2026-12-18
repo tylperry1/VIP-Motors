@@ -454,7 +454,7 @@ export default async function CustomerProfilePage({ params }: { params: Params }
               legal deadlines.
             </p>
           </div>
-          <Link href={`/transfers/new?customerId=${customer.id}`} className="btn-secondary min-h-[40px] w-full text-sm sm:w-auto">
+          <Link href={`/transfers/new?customerId=${customer.id}`} className="btn-secondary w-full sm:w-auto">
             New Customer Transfer
           </Link>
         </div>

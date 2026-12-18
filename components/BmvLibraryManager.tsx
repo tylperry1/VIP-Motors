@@ -392,19 +392,19 @@ export function BmvLibraryManager({
                           href={`/api/attachments/${form.current_attachment_id}/file`}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="btn-secondary px-3 py-2 text-xs"
+                          className="btn-secondary btn-sm"
                         >
                           <EyeIcon className="h-4 w-4" /> View
                         </a>
                         <a
                           href={`/api/attachments/${form.current_attachment_id}/file?download=1`}
-                          className="btn-secondary px-3 py-2 text-xs"
+                          className="btn-secondary btn-sm"
                         >
                           <DownloadIcon className="h-4 w-4" /> Download
                         </a>
                         {!archived ? (
                           <label
-                            className={`btn-secondary cursor-pointer px-3 py-2 text-xs ${
+                            className={`btn-secondary btn-sm cursor-pointer ${
                               busyId === form.id ? "pointer-events-none opacity-60" : ""
                             }`}
                           >

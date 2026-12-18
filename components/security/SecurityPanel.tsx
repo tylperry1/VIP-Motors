@@ -76,10 +76,10 @@ function RecoveryCodes({ codes, onDone }: { codes: string[]; onDone: () => void 
       </ul>
 
       <div className="mt-4 flex flex-wrap gap-2">
-        <button type="button" onClick={copy} className="btn-secondary px-3 py-1.5 text-xs">
+        <button type="button" onClick={copy} className="btn-secondary btn-sm">
           {copied ? "Copied" : "Copy codes"}
         </button>
-        <button type="button" onClick={download} className="btn-secondary px-3 py-1.5 text-xs">
+        <button type="button" onClick={download} className="btn-secondary btn-sm">
           <DownloadIcon className="h-3.5 w-3.5" />
           Download .txt
         </button>
@@ -95,7 +95,7 @@ function RecoveryCodes({ codes, onDone }: { codes: string[]; onDone: () => void 
         I have saved these recovery codes somewhere secure.
       </label>
 
-      <button type="button" onClick={onDone} disabled={!saved} className="btn-primary mt-4 px-4 py-2 text-xs">
+      <button type="button" onClick={onDone} disabled={!saved} className="btn-primary btn-sm mt-4">
         Done
       </button>
     </div>
@@ -302,17 +302,17 @@ export function SecurityPanel({ initial, enforced }: { initial: SecurityStatus; 
         {phase === "idle" ? (
           <div className="flex flex-wrap gap-2 border-t border-slate-200 px-5 py-4">
             {!status.enabled ? (
-              <button type="button" className="btn-primary px-4 py-2 text-sm" onClick={() => reset("password")}>
+              <button type="button" className="btn-primary" onClick={() => reset("password")}>
                 Enable two-factor authentication
               </button>
             ) : (
               <>
-                <button type="button" className="btn-secondary px-4 py-2 text-sm" onClick={() => reset("regenerate")}>
+                <button type="button" className="btn-secondary" onClick={() => reset("regenerate")}>
                   Regenerate recovery codes
                 </button>
                 <button
                   type="button"
-                  className="btn-secondary px-4 py-2 text-sm"
+                  className="btn-secondary"
                   onClick={() => reset("disable")}
                   disabled={status.required}
                   title={status.required ? "Required by platform policy" : undefined}
@@ -337,13 +337,13 @@ export function SecurityPanel({ initial, enforced }: { initial: SecurityStatus; 
             <div className="flex gap-2">
               <button
                 type="button"
-                className="btn-primary px-4 py-2 text-sm"
+                className="btn-primary"
                 onClick={beginEnrollment}
                 disabled={busy || password.length === 0}
               >
                 {busy ? "Preparing…" : "Continue"}
               </button>
-              <button type="button" className="btn-secondary px-4 py-2 text-sm" onClick={() => reset("idle")}>
+              <button type="button" className="btn-secondary" onClick={() => reset("idle")}>
                 Cancel
               </button>
             </div>
@@ -387,13 +387,13 @@ export function SecurityPanel({ initial, enforced }: { initial: SecurityStatus; 
                 <div className="flex gap-2">
                   <button
                     type="button"
-                    className="btn-primary px-4 py-2 text-sm"
+                    className="btn-primary"
                     onClick={confirmEnrollment}
                     disabled={busy || code.length !== 6}
                   >
                     {busy ? "Verifying…" : "Verify and enable"}
                   </button>
-                  <button type="button" className="btn-secondary px-4 py-2 text-sm" onClick={() => reset("idle")}>
+                  <button type="button" className="btn-secondary" onClick={() => reset("idle")}>
                     Cancel
                   </button>
                 </div>
@@ -436,13 +436,13 @@ export function SecurityPanel({ initial, enforced }: { initial: SecurityStatus; 
             <div className="flex gap-2">
               <button
                 type="button"
-                className={phase === "disable" ? "btn-secondary px-4 py-2 text-sm" : "btn-primary px-4 py-2 text-sm"}
+                className={phase === "disable" ? "btn-secondary" : "btn-primary"}
                 onClick={phase === "disable" ? disable : regenerate}
                 disabled={busy || code.length !== 6 || password.length === 0}
               >
                 {busy ? "Working…" : phase === "disable" ? "Disable two-factor" : "Generate new codes"}
               </button>
-              <button type="button" className="btn-secondary px-4 py-2 text-sm" onClick={() => reset("idle")}>
+              <button type="button" className="btn-secondary" onClick={() => reset("idle")}>
                 Cancel
               </button>
             </div>

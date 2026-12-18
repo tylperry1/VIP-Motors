@@ -289,7 +289,7 @@ export function QuickClock({
           </div>
         ) : (
           <p className="mt-3 text-sm text-slate-600">
-            Tap the green button to start your shift. The time is saved immediately.
+            Tap Clock In to start your shift. The time is saved immediately.
           </p>
         )}
 
@@ -327,19 +327,15 @@ export function QuickClock({
             onClick={() => void clock(active?.break_started_at ? "break_end" : "break_start")}
             disabled={busy}
             aria-busy={busy && (busyAction === "break_start" || busyAction === "break_end")}
-            className={`${isWidget ? "mt-2" : "mt-3"} flex min-h-[52px] w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-base font-extrabold uppercase tracking-wide text-white shadow-sm transition-colors focus:outline-none focus-visible:ring-4 disabled:cursor-not-allowed disabled:opacity-70 ${
-              active?.break_started_at
-                ? "bg-amber-600 hover:bg-amber-700 focus-visible:ring-amber-200"
-                : "bg-amber-500 hover:bg-amber-600 focus-visible:ring-amber-200"
-            }`}
+            className={`btn-secondary w-full ${isWidget ? "mt-2" : "mt-3"}`}
           >
             {busyAction === "break_start"
               ? "Starting break…"
               : busyAction === "break_end"
                 ? "Ending break…"
                 : active?.break_started_at
-                  ? "END BREAK"
-                  : "START BREAK"}
+                  ? "End Break"
+                  : "Start Break"}
           </button>
         ) : null}
 
@@ -348,19 +344,15 @@ export function QuickClock({
           onClick={() => void clock(isWorking ? "out" : "in")}
           disabled={busy || !canClockIn}
           aria-busy={busy && (busyAction === "in" || busyAction === "out")}
-          className={`${isWorking ? (isWidget ? "mt-2" : "mt-3") : isWidget ? "mt-3" : "mt-4"} flex min-h-[64px] w-full items-center justify-center gap-2 rounded-xl px-5 py-4 text-lg font-extrabold uppercase tracking-wide text-white shadow-md transition-colors focus:outline-none focus-visible:ring-4 disabled:cursor-not-allowed disabled:opacity-70 ${
-            isWorking
-              ? "bg-red-600 hover:bg-red-700 focus-visible:ring-red-200"
-              : "bg-emerald-600 hover:bg-emerald-700 focus-visible:ring-emerald-200"
-          }`}
+          className={`${isWorking ? "btn-danger" : "btn-primary"} w-full ${isWorking ? (isWidget ? "mt-2" : "mt-3") : isWidget ? "mt-3" : "mt-4"}`}
         >
           {busyAction === "in"
             ? "Clocking in…"
             : busyAction === "out"
               ? "Clocking out…"
               : isWorking
-                ? "CLOCK OUT"
-                : "CLOCK IN"}
+                ? "Clock Out"
+                : "Clock In"}
         </button>
 
         {allowDetails ? (
@@ -369,10 +361,10 @@ export function QuickClock({
               type="button"
               onClick={() => setDetailsOpen((open) => !open)}
               aria-expanded={detailsOpen}
-              className="flex min-h-[44px] w-full items-center justify-between rounded-lg px-2 text-left text-sm font-semibold text-slate-600 hover:bg-slate-100 hover:text-slate-800"
+              className="btn-tertiary w-full"
             >
               <span>Add note or break (optional)</span>
-              <span aria-hidden="true">{detailsOpen ? "▲" : "▼"}</span>
+              <span aria-hidden="true" className="ml-auto">{detailsOpen ? "▲" : "▼"}</span>
             </button>
             {detailsOpen ? (
               <div className="mt-2 grid grid-cols-1 gap-3 rounded-lg border border-slate-200 bg-white p-3 sm:grid-cols-2">

@@ -79,7 +79,7 @@ export function ResetPasswordForm({ token }: { token: string }) {
           <input
             id="password"
             type="password"
-            className="input h-12"
+            className="input"
             autoComplete="new-password"
             required
             value={password}
@@ -93,7 +93,7 @@ export function ResetPasswordForm({ token }: { token: string }) {
           <input
             id="confirm"
             type="password"
-            className="input h-12"
+            className="input"
             autoComplete="new-password"
             required
             value={confirm}
@@ -101,7 +101,7 @@ export function ResetPasswordForm({ token }: { token: string }) {
           />
         </div>
         <p className="text-xs text-slate-500">At least 10 characters with a letter and a number.</p>
-        <button type="submit" className="btn-primary h-12 w-full" disabled={submitting}>
+        <button type="submit" className="btn-primary w-full" disabled={submitting}>
           {submitting ? "Updating…" : "Update Password"}
         </button>
       </form>

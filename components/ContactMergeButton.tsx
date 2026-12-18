@@ -47,7 +47,7 @@ export function ContactMergeButton({
 
   return (
     <span className="inline-flex flex-col items-start gap-1">
-      <button type="button" className="btn-secondary px-3 py-1.5 text-xs" onClick={() => void merge()} disabled={busy}>
+      <button type="button" className="btn-secondary btn-sm" onClick={() => void merge()} disabled={busy}>
         {busy ? "Merging…" : `Keep ${targetName}, merge ${sourceName}`}
       </button>
       {error ? (

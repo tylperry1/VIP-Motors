@@ -240,12 +240,12 @@ export default async function BmvWorkflowsPage({ searchParams }: { searchParams:
           </span>
           <div className="flex gap-2">
             {result.page > 1 ? (
-              <Link href={pageHref(result.page - 1)} className="btn-secondary px-3 py-1.5 text-xs">
+              <Link href={pageHref(result.page - 1)} className="btn-secondary btn-sm">
                 Previous
               </Link>
             ) : null}
             {result.page < result.totalPages ? (
-              <Link href={pageHref(result.page + 1)} className="btn-secondary px-3 py-1.5 text-xs">
+              <Link href={pageHref(result.page + 1)} className="btn-secondary btn-sm">
                 Next
               </Link>
             ) : null}
