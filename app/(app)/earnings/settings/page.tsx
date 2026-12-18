@@ -52,7 +52,7 @@ export default async function EarningsSettingsPage({ searchParams }: { searchPar
             previous rates are never overwritten.
           </p>
         </div>
-        <EarningsSubnav canAdmin={isAdminRole(user.role)} />
+        <EarningsSubnav canAdmin={isAdminRole(user.role)} canReview={isAdminRole(user.role)} />
       </div>
 
       {selected ? (

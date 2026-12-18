@@ -111,7 +111,7 @@ export default async function EarningsPage({ searchParams }: { searchParams: Sea
             ) : null}
           </div>
         </div>
-        <EarningsSubnav canAdmin={canOpenRateSettings || supervise} />
+        <EarningsSubnav canAdmin={canOpenRateSettings || supervise} canReview={supervise} />
       </div>
 
       <section className="card mt-5 p-4 sm:p-5" aria-label="Earnings filters">

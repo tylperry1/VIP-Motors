@@ -363,7 +363,13 @@ export function TitleActivityForm({
     }
 
     try {
-      const response = await fetch(`/api/vehicles/${vehicleId}/transactions`, {
+      // A BMV submission starts per-title pay, so it must use the dedicated
+      // earnings-aware endpoint. Other activities use the transactions route.
+      const endpoint =
+        type === "bmv_submission"
+          ? `/api/vehicles/${vehicleId}/bmv-submission`
+          : `/api/vehicles/${vehicleId}/transactions`;
+      const response = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
@@ -413,7 +419,11 @@ export function TitleActivityForm({
           className="flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-sm text-emerald-800"
         >
           <CheckCircleIcon className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>Activity saved. The current title and title history are updated.</span>
+          <span>
+            {type === "bmv_submission"
+              ? "BMV submission saved. The current title and title history are updated, and per-title pay is recorded for the submitting employee."
+              : "Activity saved. The current title and title history are updated."}
+          </span>
         </div>
         {warning ? (
           <div role="alert" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-800">

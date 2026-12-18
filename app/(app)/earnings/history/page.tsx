@@ -47,7 +47,7 @@ export default async function EarningsHistoryPage({ searchParams }: { searchPara
             Finalized compensation records cannot be silently edited.
           </p>
         </div>
-        <EarningsSubnav canAdmin={isAdminRole(user.role)} />
+        <EarningsSubnav canAdmin={isAdminRole(user.role)} canReview={isAdminRole(user.role)} />
       </div>
 
       {selected ? (
