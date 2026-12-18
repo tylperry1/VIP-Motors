@@ -6,7 +6,9 @@ import { isMasterAdminRole, roleLabel } from "./roles";
 import { ALL_PERMISSION_KEYS, IMPLICIT_SELF_PERMISSIONS, PERMISSION_MODULES } from "./permissions";
 import { logUserActivity } from "./user-activity";
 import { isUuid, optionalText, text } from "./validation";
-import { emailDateTime, emailOrigin, employeeEmailData, sendTemplateEmail, type EmailDeliveryResult } from "./email/service";
+import { appOriginFallback, queueEmail } from "./email";
+import { notifyAccountStatus } from "./email-notifications";
+import type { EmailDeliveryResult } from "./email/service";
 
 /* ------------------------------------------------------------------ types */
 
@@ -91,6 +93,46 @@ async function issueInvitation(client: import("pg").PoolClient, userId: string, 
 
 export function inviteUrlFor(origin: string, token: string): string {
   return `${origin}/reset-password?token=${token}`;
+}
+
+function deliveryResultFromQueue(result: { status: string; error?: string }): EmailDeliveryResult {
+  if (result.status === "sent") return { ok: true, status: "sent", providerMessageId: null };
+  return {
+    ok: false,
+    status: result.status === "suppressed" ? "skipped" : "failed",
+    error: result.error ?? (result.status === "queued" ? "Email is queued for delivery." : result.status === "suppressed" ? "Email preferences disabled this message." : "Email delivery failed."),
+  };
+}
+
+/** Queues an invitation or recovery email after the token transaction commits. */
+async function queueAccountLinkEmail(input: {
+  userId: string;
+  name: string;
+  email: string;
+  origin: string;
+  token: string;
+  kind: "invitation" | "recovery";
+  expiresLabel: string;
+}): Promise<EmailDeliveryResult> {
+  const tokenHash = createHash("sha256").update(input.token).digest("hex");
+  const result = await queueEmail({
+    type: input.kind === "invitation" ? "employee_invitation" : "password_reset",
+    to: input.email,
+    toName: input.name,
+    userId: input.userId,
+    variables: {
+      name: input.name || "there",
+      action_url: inviteUrlFor(input.origin, input.token),
+      expires_in: input.expiresLabel,
+    },
+    idempotencyKey: `${input.kind}:${input.userId}:${tokenHash.slice(0, 24)}`,
+    critical: true,
+    attemptNow: true,
+  }).catch((error) => {
+    console.error("[user-management] account link email queue failed", input.kind, error instanceof Error ? error.message : "unknown");
+    return { id: null, status: "failed", duplicate: false, error: "Email delivery failed." };
+  });
+  return deliveryResultFromQueue(result);
 }
 
 async function canActorManageTarget(actor: UsersActor, target: { id: string; role: string; is_active?: boolean }): Promise<boolean> {
@@ -527,17 +569,15 @@ export async function createManagedUser(
   const invitationUrl = result.invitation ? inviteUrlFor(origin, result.invitation.token) : undefined;
   let emailDelivery: EmailDeliveryResult | null = null;
   if (result.invitation && invitationUrl) {
-    emailDelivery = await sendTemplateEmail({
-      key: "employee_invitation",
-      to: { email, name },
+    emailDelivery = await queueAccountLinkEmail({
+      userId: result.userId,
+      name,
+      email,
       origin,
-      actorId: actor.id,
-      data: employeeEmailData({
-        recipientName: name,
-        actionUrl: invitationUrl,
-        expiresAt: result.invitation.expiresAt,
-      }),
-    }).catch(() => null);
+      token: result.invitation.token,
+      kind: "invitation",
+      expiresLabel: "72 hours",
+    });
   }
   return {
     user,
@@ -665,20 +705,7 @@ export async function updateManagedUser(
   }
 
   if (nextActive !== target.is_active) {
-    const changedAt = emailDateTime(new Date().toISOString());
-    await sendTemplateEmail({
-      key: nextActive ? "account_activated" : "account_deactivated",
-      to: { email: target.email, name },
-      actorId: actor.id,
-      data: employeeEmailData({
-        recipientName: name,
-        actionUrl: nextActive ? `${emailOrigin()}/login` : null,
-        details: nextActive
-          ? [{ label: "Activation date", value: changedAt }]
-          : [{ label: "Deactivation date", value: changedAt }],
-        values: nextActive ? { activated_at: changedAt } : { deactivated_at: changedAt },
-      }),
-    }).catch(() => null);
+    await notifyAccountStatus({ userId, active: nextActive, actorId: actor.id });
   }
 
   const { users } = await listManagedUsers();
@@ -793,17 +820,15 @@ export async function resendInvitation(
     ip,
   });
   const url = inviteUrlFor(origin, invitation.token);
-  const emailDelivery = await sendTemplateEmail({
-    key: "employee_invitation",
-    to: { email: target.email, name: target.name },
+  const emailDelivery = await queueAccountLinkEmail({
+    userId,
+    name: target.name,
+    email: target.email,
     origin,
-    actorId: actor.id,
-    data: employeeEmailData({
-      recipientName: target.name,
-      actionUrl: url,
-      expiresAt: invitation.expiresAt,
-    }),
-  }).catch(() => ({ ok: false, status: "failed" as const, error: "Email delivery failed." }));
+    token: invitation.token,
+    kind: "invitation",
+    expiresLabel: "72 hours",
+  });
   return { url, expiresAt: invitation.expiresAt, emailDelivery, emailStatus: emailDelivery.status };
 }
 
@@ -834,17 +859,15 @@ export async function createRecoveryLink(
     ip,
   });
   const url = inviteUrlFor(origin, result.token);
-  const emailDelivery = await sendTemplateEmail({
-    key: "password_reset",
-    to: { email: target.email, name: target.name },
+  const emailDelivery = await queueAccountLinkEmail({
+    userId,
+    name: target.name,
+    email: target.email,
     origin,
-    actorId: actor.id,
-    data: employeeEmailData({
-      recipientName: target.name,
-      actionUrl: url,
-      expiresAt: result.expiresAt,
-    }),
-  }).catch(() => ({ ok: false, status: "failed" as const, error: "Email delivery failed." }));
+    token: result.token,
+    kind: "recovery",
+    expiresLabel: "60 minutes",
+  });
   return { url, expiresAt: result.expiresAt, emailDelivery, emailStatus: emailDelivery.status };
 }
 
@@ -853,7 +876,7 @@ export async function revokeInvitationLinks(
   actor: UsersActor,
   userId: string,
   ip?: string | null,
-): Promise<{ revoked: number }> {
+): Promise<{ revoked: boolean; revokedCount: number }> {
   if (!isUuid(userId)) throw new ApiError(404, "User not found.");
   const rows = await query<{ id: string; name: string; email: string; role: string }>(
     "SELECT id, name, email, role FROM users WHERE id = $1 LIMIT 1",
@@ -878,7 +901,7 @@ export async function revokeInvitationLinks(
     newValue: { revokedCount: result.length },
     ip,
   });
-  return { revoked: result.length };
+  return { revoked: result.length > 0, revokedCount: result.length };
 }
 
 /** Completes an invitation or recovery: the user chooses their own password. */
@@ -919,16 +942,18 @@ export async function acceptInvitation(token: string, password: string): Promise
   });
   const account = await query<{ name: string; email: string }>("SELECT name, email FROM users WHERE id = $1 LIMIT 1", [userId]);
   if (account[0]) {
-    const changedAt = emailDateTime(new Date().toISOString());
-    await sendTemplateEmail({
-      key: "account_activated",
-      to: { email: account[0].email, name: account[0].name },
-      data: employeeEmailData({
-        recipientName: account[0].name,
-        actionUrl: `${emailOrigin()}/login`,
-        details: [{ label: "Activation date", value: changedAt }],
-        values: { activated_at: changedAt },
-      }),
+    await queueEmail({
+      type: "account_activation",
+      to: account[0].email,
+      toName: account[0].name,
+      userId,
+      variables: {
+        name: account[0].name || "there",
+        action_url: `${appOriginFallback()}/login`,
+      },
+      idempotencyKey: `account-activated:${userId}`,
+      critical: true,
+      attemptNow: true,
     }).catch(() => null);
   }
   return { userId };

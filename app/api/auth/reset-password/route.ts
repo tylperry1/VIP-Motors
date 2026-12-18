@@ -4,7 +4,9 @@ import { clientIp, recordAuditEvent } from "@/lib/audit";
 import { query, withTransaction } from "@/lib/db";
 import { hashPassword, validatePasswordStrength } from "@/lib/password";
 import { appOrigin } from "@/lib/app-origin";
-import { emailDateTime, employeeEmailData, sendTemplateEmail } from "@/lib/email/service";
+import { queueEmail } from "@/lib/email";
+import { emailDateTime } from "@/lib/email/service";
+import { logPasswordResetEvent } from "@/lib/password-reset";
 
 type TokenRow = {
   id: string;
@@ -87,18 +89,25 @@ export async function POST(request: Request) {
     const origin = appOrigin(request);
     const changedAt = emailDateTime(new Date().toISOString());
     const wasInvitation = Boolean(record.must_accept_invite);
-    await sendTemplateEmail({
-      key: wasInvitation ? "account_activated" : "password_changed",
-      to: { email: record.email, name: record.name },
-      origin,
-      actorId: record.user_id,
-      data: employeeEmailData({
-        recipientName: record.name,
-        actionUrl: `${origin}/login`,
-        details: wasInvitation ? [{ label: "Activation date", value: changedAt }] : undefined,
-        values: wasInvitation ? { activated_at: changedAt } : { changed_at: changedAt },
-      }),
-    }).catch(() => null);
+    const queued = await queueEmail({
+      type: wasInvitation ? "account_activation" : "password_changed",
+      to: record.email,
+      toName: record.name,
+      userId: record.user_id,
+      variables: wasInvitation
+        ? { name: record.name || "there", action_url: `${origin}/login` }
+        : { name: record.name || "there", changed_at: changedAt },
+      idempotencyKey: wasInvitation
+        ? `account-activation:${record.user_id}:${tokenHash.slice(0, 24)}`
+        : `password-changed:${tokenHash.slice(0, 24)}`,
+      critical: true,
+      attemptNow: true,
+    }).catch(() => ({ id: null, status: "failed", duplicate: false }));
+    await logPasswordResetEvent(queued.status === "failed" ? "email_failed" : "email_queued", {
+      userId: record.user_id,
+      deliveryId: queued.id,
+      reason: queued.status,
+    });
 
     return Response.json({ ok: true });
   });
