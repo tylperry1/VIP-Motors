@@ -104,6 +104,19 @@ function intersectScopes(globalScope: LocationScope, pageScope: LocationScope): 
   return { mode: "filter", ids, includeUnassigned };
 }
 
+/**
+ * Default dealership location for a new record, based on the global view filter.
+ * The Unassigned view returns an empty default so the new record stays in that view.
+ */
+export function defaultRecordLocationName(
+  selection: GlobalLocationSelection,
+  locations: Array<{ name: string; active?: boolean; is_dealership?: boolean }>,
+): string {
+  if (selection.kind === "location") return selection.label;
+  if (selection.kind === "unassigned") return "";
+  return locations.find((location) => location.active !== false && location.is_dealership)?.name ?? "";
+}
+
 export function describeLocationScope(scope: LocationScope, locations: DealershipLocation[]): string {
   if (scope.mode === "all") return "All Locations";
   if (scope.mode === "none") return "No matching locations";

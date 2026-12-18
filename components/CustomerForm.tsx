@@ -21,7 +21,7 @@ type CustomerDraft = {
   notes: string;
 };
 
-function draftFrom(customer?: Customer | null): CustomerDraft {
+function draftFrom(customer?: Customer | null, defaultDealershipLocation = ""): CustomerDraft {
   return {
     first_name: customer?.first_name ?? "",
     last_name: customer?.last_name ?? "",
@@ -31,7 +31,7 @@ function draftFrom(customer?: Customer | null): CustomerDraft {
     city: customer?.city ?? "",
     state: customer?.state ?? "",
     zip: customer?.zip ?? "",
-    dealership_location: customer?.dealership_location ?? "",
+    dealership_location: customer ? (customer.dealership_location ?? "") : defaultDealershipLocation,
     notes: customer?.notes ?? "",
   };
 }
@@ -96,17 +96,19 @@ export function CustomerForm({
   mode,
   customer,
   locations,
+  defaultDealershipLocation = "",
   onSaved,
   onCancel,
 }: {
   mode: "create" | "edit";
   customer?: Customer;
   locations: LocationOption[];
+  defaultDealershipLocation?: string;
   onSaved?: (customer: Customer) => void;
   onCancel?: () => void;
 }) {
   const router = useRouter();
-  const [draft, setDraft] = useState<CustomerDraft>(() => draftFrom(customer));
+  const [draft, setDraft] = useState<CustomerDraft>(() => draftFrom(customer, defaultDealershipLocation));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});

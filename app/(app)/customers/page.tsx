@@ -9,7 +9,7 @@ import { requirePageUser } from "@/lib/auth";
 import { canBulkArchive, canBulkPermanentDelete } from "@/lib/bulk-action-types";
 import { listCustomers } from "@/lib/customers";
 import { formatDate } from "@/lib/format";
-import { resolveLocationFilter } from "@/lib/location-filter";
+import { defaultRecordLocationName, resolveLocationFilter } from "@/lib/location-filter";
 import { listLocations } from "@/lib/locations";
 
 export const dynamic = "force-dynamic";
@@ -48,6 +48,7 @@ export default async function CustomersPage({ searchParams }: { searchParams: Se
     listCustomers({ ...filters, locationScope: location.scope, limit: 500 }),
     listLocations(),
   ]);
+  const defaultCustomerLocation = defaultRecordLocationName(location.selection, locations);
   const canArchive = canBulkArchive(user.role, "customer");
   const canDeletePermanent = canBulkPermanentDelete(user.role);
   const bulkItems = customers
@@ -94,9 +95,15 @@ export default async function CustomersPage({ searchParams }: { searchParams: Se
             Central customer database linked to vehicles, title records, transfers, expenses and documents. Showing{" "}
             {location.label}.
           </p>
+          {location.selection.kind === "location" ? (
+            <p className="mt-1 text-xs text-slate-500">
+              Customers with no dealership location are hidden in this view. Choose All Locations or Unassigned to
+              include them.
+            </p>
+          ) : null}
         </div>
         <div className="w-full self-start sm:w-auto [&>button]:w-full sm:[&>button]:w-auto">
-          <CustomerCreateButton locations={locations} />
+          <CustomerCreateButton locations={locations} defaultLocation={defaultCustomerLocation} />
         </div>
       </div>
 

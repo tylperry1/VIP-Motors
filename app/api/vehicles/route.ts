@@ -1,5 +1,6 @@
 import { ApiError, apiHandler, readJson } from "@/lib/api";
 import { requireUser } from "@/lib/auth";
+import { query } from "@/lib/db";
 import { resolveLocationFilter } from "@/lib/location-filter";
 import {
   createVehicle,
@@ -10,6 +11,16 @@ import {
 import { requireAccess } from "@/lib/access";
 
 export const dynamic = "force-dynamic";
+
+async function findLocationIdByName(name: string | null): Promise<string | null> {
+  const value = (name ?? "").trim();
+  if (!value) return null;
+  const rows = await query<{ id: string }>(
+    "SELECT id FROM locations WHERE lower(name) = lower($1) LIMIT 1",
+    [value],
+  );
+  return rows[0]?.id ?? null;
+}
 
 export async function GET(request: Request) {
   return apiHandler(async () => {
@@ -42,12 +53,19 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   return apiHandler(async () => {
-    await requireAccess("vehicles:create");
-    const user = await requireUser();
+    const { user, access } = await requireAccess("vehicles:create");
     const body = await readJson(request);
     const result = validateVehicleInput(body);
     if (!result.ok) {
       throw new ApiError(400, "Please correct the highlighted fields.", result.errors);
+    }
+    if (!access.allLocations) {
+      const locationId = await findLocationIdByName(result.values.dealership_location);
+      if (!locationId || !access.locationIds.includes(locationId)) {
+        throw new ApiError(403, "You can only use dealership locations assigned to you.", {
+          dealership_location: "Select a dealership location assigned to you.",
+        });
+      }
     }
     const id = await createVehicle(result.values, user.id);
     return Response.json({ vehicle: { id } }, { status: 201 });

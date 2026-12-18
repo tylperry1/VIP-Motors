@@ -38,13 +38,24 @@ function Modal({
   );
 }
 
-export function CustomerCreateButton({ locations }: { locations: LocationOption[] }) {
+export function CustomerCreateButton({
+  locations,
+  defaultLocation = "",
+}: {
+  locations: LocationOption[];
+  defaultLocation?: string;
+}) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
 
   return (
     <>
-      <button type="button" className="btn-primary" onClick={() => setOpen(true)}>
+      <button
+        type="button"
+        className="btn-primary"
+        data-default-location={defaultLocation}
+        onClick={() => setOpen(true)}
+      >
         <PlusIcon className="h-4 w-4" /> Add Customer
       </button>
       {open ? (
@@ -52,6 +63,7 @@ export function CustomerCreateButton({ locations }: { locations: LocationOption[
           <CustomerForm
             mode="create"
             locations={locations}
+            defaultDealershipLocation={defaultLocation}
             onSaved={(customer) => {
               setOpen(false);
               router.push(`/customers/${customer.id}`);

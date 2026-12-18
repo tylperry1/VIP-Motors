@@ -362,11 +362,9 @@ export function validateVehicleInput(body: Record<string, unknown>): {
   const customer_id = optionalText(body.customer_id);
   if (customer_id && !isUuid(customer_id)) errors.customer_id = "Select a valid customer.";
 
+  // Both locations are optional so an admin can create an unassigned record from the Unassigned view.
   const dealership_location = text(body.dealership_location).slice(0, 120);
-  if (!dealership_location) errors.dealership_location = "Dealership location is required.";
-
   const vehicle_location = text(body.vehicle_location).slice(0, 120);
-  if (!vehicle_location) errors.vehicle_location = "Vehicle location is required.";
 
   const status = text(body.status) || "in_inventory";
   if (!VEHICLE_STATUSES.values.includes(status)) errors.status = "Select a valid vehicle status.";
