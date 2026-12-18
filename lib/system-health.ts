@@ -214,24 +214,32 @@ async function checkEmailProvider(): Promise<HealthResult> {
       };
     }
     const account = await brevoCheckAccount(credential.apiKey);
+    const accountFields = {
+      ...(account.responseCode ? { response_code: account.responseCode } : {}),
+      ...(account.responseMessage ? { response_message: account.responseMessage } : {}),
+    };
     if (account.authFailure) {
       return {
         service: "email",
         status: "unavailable",
-        summary: "Brevo rejected the API key. Update it in Email & Communications.",
+        summary: account.status === 403
+          ? "Brevo denied access to the account endpoint. Check API key permissions and Brevo IP restrictions."
+          : "Brevo rejected the API key or blocked the server IP. Update the key or check Brevo IP restrictions in Email & Communications.",
         error_category: "email_provider_auth",
         duration_ms: ms(start),
-        details: { provider: "brevo", http_status: account.status, auth_failure: true },
+        details: { provider: "brevo", http_status: account.status, auth_failure: true, ...accountFields },
       };
     }
     if (!account.ok || account.networkError) {
       return {
         service: "email",
         status: "unavailable",
-        summary: "Brevo connectivity check failed. Try again later.",
+        summary: account.networkError
+          ? "Could not reach Brevo. Check outbound network access and try again later."
+          : `Brevo connectivity check failed (HTTP ${account.status}). Try again later.`,
         error_category: "email_provider_unreachable",
         duration_ms: ms(start),
-        details: { provider: "brevo", http_status: account.status },
+        details: { provider: "brevo", http_status: account.status, ...accountFields },
       };
     }
     return {

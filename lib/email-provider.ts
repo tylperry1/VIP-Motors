@@ -16,10 +16,24 @@ export type BrevoConnectionStatus =
   | "configuration_missing"
   | "disconnected";
 
+export type BrevoKeyType = "api_v3" | "smtp" | "unknown";
+
+export type BrevoDiagnostic = {
+  stage: "configuration" | "encryption" | "account" | "senders";
+  httpStatus: number | null;
+  responseCode: string | null;
+  responseMessage: string | null;
+  keyType: BrevoKeyType | null;
+  networkError: boolean;
+  ipRestricted: boolean;
+  permissionDenied: boolean;
+};
+
 export type ProviderStatus = {
   code: BrevoConnectionStatus | "not_checked";
   label: string;
   message: string;
+  diagnostic?: BrevoDiagnostic;
 };
 
 export type EmailProviderAdminView = {
@@ -36,6 +50,8 @@ export type EmailProviderAdminView = {
   updatedByName: string | null;
   lastConnectionStatus: BrevoConnectionStatus | null;
   lastConnectionCheckedAt: string | null;
+  lastConnectionHttpStatus: number | null;
+  lastConnectionDiagnostic: string | null;
   lastSuccessfulConnectionAt: string | null;
   lastSuccessfulTestEmailAt: string | null;
   lastSuccessfulEmailAt: string | null;
@@ -52,6 +68,8 @@ type SafeRow = {
   configuration_version: number;
   last_connection_status: BrevoConnectionStatus | null;
   last_connection_checked_at: string | null;
+  last_connection_http_status: number | null;
+  last_connection_diagnostic: string | null;
   last_successful_connection_at: string | null;
   last_successful_test_email_at: string | null;
   disconnected_at: string | null;
@@ -65,12 +83,66 @@ type SecretRow = SafeRow & { encrypted_api_key: string | null };
 
 type Actor = { id: string; name: string; email?: string | null };
 
+type BrevoHttpResult = {
+  ok: boolean;
+  status: number;
+  networkError: boolean;
+  body: Record<string, unknown>;
+};
+
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const SAFE_COLUMNS =
-  "provider, sender_name, sender_email, reply_to_email, is_active, configuration_version, last_connection_status, last_connection_checked_at, last_successful_connection_at, last_successful_test_email_at, disconnected_at, updated_by, updated_by_name, created_at, updated_at";
+  "provider, sender_name, sender_email, reply_to_email, is_active, configuration_version, last_connection_status, last_connection_checked_at, last_connection_http_status, last_connection_diagnostic, last_successful_connection_at, last_successful_test_email_at, disconnected_at, updated_by, updated_by_name, created_at, updated_at";
 
 function clean(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
+}
+
+/** Keys must not contain line breaks, spaces, or invisible zero-width characters. */
+function normalizeApiKey(value: unknown): string {
+  if (typeof value !== "string") return "";
+  return value.replace(/[\s\u200B-\u200D\uFEFF]+/g, "");
+}
+
+export function brevoKeyType(apiKey: string): BrevoKeyType {
+  const key = normalizeApiKey(apiKey);
+  if (/^xsmtpsib-/i.test(key)) return "smtp";
+  if (/^xkeysib-/i.test(key)) return "api_v3";
+  return "unknown";
+}
+
+function sanitizeBrevoCode(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const cleaned = value.replace(/[^A-Za-z0-9_.-]/g, "").slice(0, 64);
+  return cleaned || null;
+}
+
+function sanitizeBrevoText(value: unknown, max = 200): string | null {
+  if (typeof value !== "string") return null;
+  const cleaned = value
+    .replace(/[\u0000-\u001f\u007f]+/g, " ")
+    .replace(/x(?:keysib|smtpsib)-[^\s"']+/gi, "[redacted key]")
+    .replace(/\b[A-Za-z0-9_-]{40,}\b/g, "[redacted]")
+    .replace(/\s+/g, " ")
+    .trim();
+  return cleaned ? cleaned.slice(0, max) : null;
+}
+
+function brevoErrorFields(body: Record<string, unknown>): { responseCode: string | null; responseMessage: string | null } {
+  const nested = body.error && typeof body.error === "object" ? (body.error as Record<string, unknown>) : null;
+  const responseCode = sanitizeBrevoCode(body.code) ?? sanitizeBrevoCode(nested?.code) ?? sanitizeBrevoCode(body.error);
+  const responseMessage = sanitizeBrevoText(body.message) ?? sanitizeBrevoText(nested?.message) ?? sanitizeBrevoText(body.error);
+  return { responseCode, responseMessage };
+}
+
+function formatBrevoDetail(fields: { responseCode: string | null; responseMessage: string | null }): string {
+  const parts = [fields.responseCode, fields.responseMessage].filter(Boolean);
+  return parts.length ? ` (${parts.join(": ")})` : "";
+}
+
+function looksLikeIpRestriction(fields: { responseCode: string | null; responseMessage: string | null }): boolean {
+  const text = `${fields.responseCode ?? ""} ${fields.responseMessage ?? ""}`.toLowerCase();
+  return /\bip\b|ip address|whitelist|allowlist|authori[sz]ed ip|unrecogni[sz]ed ip|unknown ip|not verified|ip restriction/.test(text);
 }
 
 function brevoApiBase(): string {
@@ -81,12 +153,13 @@ async function brevoRequest(
   path: string,
   apiKey: string,
   init: RequestInit = {},
-): Promise<{ ok: boolean; status: number; networkError: boolean; body: Record<string, unknown> }> {
+): Promise<BrevoHttpResult> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 10_000);
   try {
     const response = await fetch(`${brevoApiBase()}${path}`, {
       ...init,
+      method: init.method ?? "GET",
       headers: {
         "api-key": apiKey,
         accept: "application/json",
@@ -104,13 +177,132 @@ async function brevoRequest(
   }
 }
 
-export async function brevoCheckAccount(apiKey: string): Promise<{ ok: boolean; status: number; authFailure: boolean; networkError: boolean }> {
-  const result = await brevoRequest("/v3/account", apiKey);
+function classifyBrevoFailure(stage: "account" | "senders", result: BrevoHttpResult, keyType: BrevoKeyType): ProviderStatus & { diagnostic: BrevoDiagnostic } {
+  const fields = brevoErrorFields(result.body);
+  const detail = formatBrevoDetail(fields);
+  const httpStatus = result.networkError ? null : result.status || null;
+  const ipRestricted = looksLikeIpRestriction(fields);
+  const permissionDenied = result.status === 403 && !ipRestricted;
+  const diagnostic: BrevoDiagnostic = {
+    stage,
+    httpStatus,
+    responseCode: fields.responseCode,
+    responseMessage: fields.responseMessage,
+    keyType,
+    networkError: result.networkError,
+    ipRestricted,
+    permissionDenied,
+  };
+  // Safe server-side diagnostic: status and sanitized Brevo fields only, never the key.
+  console.warn("[email:brevo] connection check failed", {
+    stage,
+    httpStatus,
+    responseCode: fields.responseCode,
+    responseMessage: fields.responseMessage,
+    keyType,
+    networkError: result.networkError,
+    ipRestricted,
+    permissionDenied,
+  });
+  if (result.networkError) {
+    return {
+      code: "connection_failed",
+      label: "Connection Failed",
+      message: "Could not reach Brevo (network error or timeout). Check outbound network access and try again.",
+      diagnostic,
+    };
+  }
+  if (keyType === "smtp") {
+    return {
+      code: "invalid_api_key",
+      label: "Invalid API Key",
+      message: "This is a Brevo SMTP key, not an API v3 key. Use a Brevo API v3 key from Brevo SMTP & API -> API keys.",
+      diagnostic,
+    };
+  }
+  if (result.status === 401) {
+    if (ipRestricted) {
+      return {
+        code: "connection_failed",
+        label: "Connection Failed",
+        message: `Brevo blocked this server's IP address (HTTP 401${detail}). Add the server IP in Brevo Authorized IPs or turn off unknown IP blocking.`,
+        diagnostic,
+      };
+    }
+    const hint = keyType === "api_v3"
+      ? "Check that the key is active, copied completely, and belongs to this Brevo account."
+      : "The key format is not recognized. Use a Brevo API v3 key (usually starts with xkeysib-), not an SMTP key.";
+    return {
+      code: "invalid_api_key",
+      label: "Invalid API Key",
+      message: `Invalid API Key. Brevo returned HTTP 401${detail}. ${hint}`,
+      diagnostic,
+    };
+  }
+  if (result.status === 403) {
+    if (ipRestricted) {
+      return {
+        code: "connection_failed",
+        label: "Connection Failed",
+        message: `Brevo blocked this server's IP address (HTTP 403${detail}). Add the server IP in Brevo Authorized IPs or turn off unknown IP blocking.`,
+        diagnostic,
+      };
+    }
+    return {
+      code: "connection_failed",
+      label: "Connection Failed",
+      message: `Brevo denied access (HTTP 403${detail}). Give the API key permission for Account, Senders, and Transactional Email, and check Brevo IP restrictions.`,
+      diagnostic,
+    };
+  }
+  if (result.status === 402) {
+    return {
+      code: "connection_failed",
+      label: "Connection Failed",
+      message: `Brevo account requires activation or credits (HTTP 402${detail}).`,
+      diagnostic,
+    };
+  }
+  if (result.status === 429) {
+    return {
+      code: "connection_failed",
+      label: "Connection Failed",
+      message: `Brevo rate limit reached (HTTP 429${detail}). Try again later.`,
+      diagnostic,
+    };
+  }
+  if (result.status >= 500) {
+    return {
+      code: "connection_failed",
+      label: "Connection Failed",
+      message: `Brevo service error (HTTP ${result.status}${detail}). Try again later.`,
+      diagnostic,
+    };
+  }
+  return {
+    code: "connection_failed",
+    label: "Connection Failed",
+    message: `Brevo returned HTTP ${result.status}${detail}.`,
+    diagnostic,
+  };
+}
+
+export async function brevoCheckAccount(apiKey: string): Promise<{
+  ok: boolean;
+  status: number;
+  authFailure: boolean;
+  networkError: boolean;
+  responseCode: string | null;
+  responseMessage: string | null;
+}> {
+  const result = await brevoRequest("/v3/account", apiKey, { method: "GET" });
+  const fields = brevoErrorFields(result.body);
   return {
     ok: result.ok,
     status: result.status,
     authFailure: result.status === 401 || result.status === 403,
     networkError: result.networkError,
+    ...fields,
   };
 }
 
@@ -120,8 +312,10 @@ export async function brevoListSenders(apiKey: string): Promise<{
   authFailure: boolean;
   networkError: boolean;
   senders: Array<{ email: string; name?: string; active?: boolean }>;
+  responseCode: string | null;
+  responseMessage: string | null;
 }> {
-  const result = await brevoRequest("/v3/senders", apiKey);
+  const result = await brevoRequest("/v3/senders", apiKey, { method: "GET" });
   const raw = Array.isArray(result.body.senders) ? result.body.senders : [];
   const senders = raw
     .filter((entry): entry is Record<string, unknown> => Boolean(entry) && typeof entry === "object")
@@ -131,12 +325,14 @@ export async function brevoListSenders(apiKey: string): Promise<{
       active: typeof entry.active === "boolean" ? entry.active : undefined,
     }))
     .filter((entry) => Boolean(entry.email));
+  const fields = brevoErrorFields(result.body);
   return {
     ok: result.ok,
     status: result.status,
     authFailure: result.status === 401 || result.status === 403,
     networkError: result.networkError,
     senders,
+    ...fields,
   };
 }
 
@@ -156,7 +352,8 @@ export async function brevoSendTransactionalEmail(
   }
   if (result.networkError) return { ok: false, error: "Brevo connection failed. Try again later." };
   if (result.status === 401 || result.status === 403) {
-    return { ok: false, error: "Brevo authentication failed. Update the API key in Email & Communications." };
+    const detail = formatBrevoDetail(brevoErrorFields(result.body));
+    return { ok: false, error: `Brevo rejected the request (HTTP ${result.status}${detail}). Check the API key, permissions, and Brevo IP restrictions in Email & Communications.` };
   }
   if (result.status === 400) {
     return { ok: false, error: "Brevo rejected the sender or message configuration." };
@@ -209,7 +406,8 @@ export async function loadActiveBrevoProvider(): Promise<{
   let decryptionFailed = false;
   if (row.encrypted_api_key) {
     try {
-      apiKey = decryptProviderCredential(row.encrypted_api_key);
+      apiKey = normalizeApiKey(decryptProviderCredential(row.encrypted_api_key)) || null;
+      if (!apiKey) decryptionFailed = true;
     } catch {
       decryptionFailed = true;
     }
@@ -236,7 +434,8 @@ export async function getBrevoRuntimeCredential(): Promise<{
     if (!row.is_active) return { apiKey: null, source: "database", disconnected: true };
     if (!row.encrypted_api_key) return { apiKey: null, source: "database", disconnected: false };
     try {
-      return { apiKey: decryptProviderCredential(row.encrypted_api_key), source: "database", disconnected: false };
+      const apiKey = normalizeApiKey(decryptProviderCredential(row.encrypted_api_key));
+      return { apiKey: apiKey || null, source: "database", disconnected: false };
     } catch {
       return { apiKey: null, source: "database", disconnected: false };
     }
@@ -264,7 +463,7 @@ function statusFromRow(row: SecretRow | null, decryptionOk: boolean): ProviderSt
     return {
       code: "configuration_missing",
       label: "Configuration Missing",
-      message: "The saved API key cannot be read. Enter the API key again.",
+      message: row.last_connection_diagnostic || "The saved API key cannot be decrypted with the current server encryption key. Re-enter the API key.",
     };
   }
   if (!row.is_active) {
@@ -278,15 +477,15 @@ function statusFromRow(row: SecretRow | null, decryptionOk: boolean): ProviderSt
     case "connected":
       return { code: "connected", label: "Connected", message: "Brevo accepted the API key and the sender is available." };
     case "invalid_api_key":
-      return { code: "invalid_api_key", label: "Invalid API Key", message: "Brevo rejected the API key. Update the API key and try again." };
+      return { code: "invalid_api_key", label: "Invalid API Key", message: row.last_connection_diagnostic || "Brevo rejected the API key. Update the API key and try again." };
     case "sender_configuration_issue":
-      return { code: "sender_configuration_issue", label: "Sender Configuration Issue", message: "Brevo accepted the API key, but the sender address is not active in Brevo." };
+      return { code: "sender_configuration_issue", label: "Sender Configuration Issue", message: row.last_connection_diagnostic || "Brevo accepted the API key, but the sender address is not active in Brevo." };
     case "connection_failed":
-      return { code: "connection_failed", label: "Connection Failed", message: "Could not reach Brevo. Check the network and try again." };
+      return { code: "connection_failed", label: "Connection Failed", message: row.last_connection_diagnostic || "Could not reach Brevo. Check the network and try again." };
     case "configuration_missing":
-      return { code: "configuration_missing", label: "Configuration Missing", message: "No usable Brevo API key is saved. Enter the API key and save the configuration." };
+      return { code: "configuration_missing", label: "Configuration Missing", message: row.last_connection_diagnostic || "No usable Brevo API key is saved. Enter the API key and save the configuration." };
     case "disconnected":
-      return { code: "disconnected", label: "Disconnected", message: "Brevo is disconnected. Update the API key to reconnect." };
+      return { code: "disconnected", label: "Disconnected", message: row.last_connection_diagnostic || "Brevo is disconnected. Update the API key to reconnect." };
     default:
       return { code: "not_checked", label: "Not Checked", message: "Connection has not been tested yet. Run Test Connection." };
   }
@@ -301,7 +500,9 @@ export async function getEmailProviderAdminData(): Promise<EmailProviderAdminVie
   let decryptionOk = false;
   if (row?.encrypted_api_key) {
     try {
-      apiKeyMasked = maskProviderCredential(decryptProviderCredential(row.encrypted_api_key));
+      const apiKey = normalizeApiKey(decryptProviderCredential(row.encrypted_api_key));
+      if (!apiKey) throw new Error("Empty credential.");
+      apiKeyMasked = maskProviderCredential(apiKey);
       decryptionOk = true;
     } catch {
       apiKeyMasked = "•".repeat(12);
@@ -322,6 +523,8 @@ export async function getEmailProviderAdminData(): Promise<EmailProviderAdminVie
     updatedByName: row?.updated_by_name ?? null,
     lastConnectionStatus: row?.last_connection_status ?? null,
     lastConnectionCheckedAt: row?.last_connection_checked_at ?? null,
+    lastConnectionHttpStatus: row?.last_connection_http_status ?? null,
+    lastConnectionDiagnostic: row?.last_connection_diagnostic ?? null,
     lastSuccessfulConnectionAt: row?.last_successful_connection_at ?? null,
     lastSuccessfulTestEmailAt: row?.last_successful_test_email_at ?? null,
     lastSuccessfulEmailAt: lastEmail[0]?.sent_at ?? null,
@@ -341,7 +544,7 @@ export async function saveBrevoConfiguration(
   const senderEmail = clean(input.sender_email).toLowerCase();
   const replyToRaw = clean(input.reply_to_email).toLowerCase();
   const replyToEmail = replyToRaw || null;
-  const apiKeyRaw = clean(input.api_key);
+  const apiKeyRaw = normalizeApiKey(input.api_key);
   const errors: Record<string, string> = {};
   if (!senderName) errors.sender_name = "Enter a sender name.";
   if (!EMAIL_RE.test(senderEmail)) errors.sender_email = "Enter a valid sender email address.";
@@ -349,6 +552,13 @@ export async function saveBrevoConfiguration(
   if (options.requireKey && !apiKeyRaw) errors.api_key = "Enter a new Brevo API key.";
   if (apiKeyRaw && !/^\S{10,500}$/.test(apiKeyRaw)) errors.api_key = "Enter a valid Brevo API key.";
   if (Object.keys(errors).length) throw new ApiError(400, "Please correct the highlighted fields.", errors);
+  if (apiKeyRaw && brevoKeyType(apiKeyRaw) === "smtp") {
+    throw new ApiError(
+      400,
+      "This is a Brevo SMTP key, not an API v3 key. Use a Brevo API v3 key from Brevo SMTP & API -> API keys (it usually starts with xkeysib-).",
+      { api_key: "SMTP key not accepted" },
+    );
+  }
 
   const existing = await getProviderSecretRow();
   if (!apiKeyRaw && !existing?.encrypted_api_key) {
@@ -362,11 +572,26 @@ export async function saveBrevoConfiguration(
   let apiKeyChanged = false;
   if (apiKeyRaw) {
     const check = await brevoCheckAccount(apiKeyRaw);
-    if (check.networkError || (!check.ok && !check.authFailure)) {
-      throw new ApiError(502, "Connection Failed. Could not reach Brevo. Try again.");
-    }
-    if (check.authFailure || !check.ok) {
-      throw new ApiError(400, "Invalid API Key. Check the key in Brevo and try again.", { api_key: "Invalid API Key" });
+    if (!check.ok) {
+      const classification = classifyBrevoFailure(
+        "account",
+        {
+          ok: check.ok,
+          status: check.status,
+          networkError: check.networkError,
+          body: {
+            ...(check.responseCode ? { code: check.responseCode } : {}),
+            ...(check.responseMessage ? { message: check.responseMessage } : {}),
+          },
+        },
+        brevoKeyType(apiKeyRaw),
+      );
+      throw new ApiError(
+        check.networkError || !check.authFailure ? 502 : 400,
+        classification.message,
+        { api_key: classification.label },
+        { diagnostic: classification.diagnostic },
+      );
     }
     encryptedApiKey = encryptProviderCredential(apiKeyRaw);
     apiKeyChanged = true;
@@ -376,8 +601,8 @@ export async function saveBrevoConfiguration(
   const rows = await query<SafeRow>(
     `INSERT INTO email_provider_config
        (provider, encrypted_api_key, sender_name, sender_email, reply_to_email, is_active, configuration_version,
-        last_connection_status, last_connection_checked_at, disconnected_at, updated_by, updated_by_name)
-     VALUES ('brevo', $1, $2, $3, $4, $5, 1, NULL, NULL, NULL, $6, $7)
+        last_connection_status, last_connection_checked_at, last_connection_http_status, last_connection_diagnostic, disconnected_at, updated_by, updated_by_name)
+     VALUES ('brevo', $1, $2, $3, $4, $5, 1, NULL, NULL, NULL, NULL, NULL, $6, $7)
      ON CONFLICT (provider) DO UPDATE SET
        encrypted_api_key = COALESCE(EXCLUDED.encrypted_api_key, email_provider_config.encrypted_api_key),
        sender_name = EXCLUDED.sender_name,
@@ -387,6 +612,8 @@ export async function saveBrevoConfiguration(
        configuration_version = email_provider_config.configuration_version + 1,
        last_connection_status = NULL,
        last_connection_checked_at = NULL,
+       last_connection_http_status = NULL,
+       last_connection_diagnostic = NULL,
        disconnected_at = CASE WHEN $8::boolean THEN NULL ELSE email_provider_config.disconnected_at END,
        updated_by = EXCLUDED.updated_by,
        updated_by_name = EXCLUDED.updated_by_name,
@@ -413,10 +640,16 @@ export async function saveBrevoConfiguration(
   return getEmailProviderAdminData();
 }
 
-async function updateConnectionStatus(status: BrevoConnectionStatus): Promise<void> {
+async function updateConnectionStatus(
+  status: BrevoConnectionStatus,
+  diagnostic?: { httpStatus?: number | null; message?: string | null },
+): Promise<void> {
   await query(
-    "UPDATE email_provider_config SET last_connection_status = $1, last_connection_checked_at = now() WHERE provider = 'brevo'",
-    [status],
+    `UPDATE email_provider_config
+        SET last_connection_status = $1, last_connection_checked_at = now(),
+            last_connection_http_status = $2, last_connection_diagnostic = $3
+      WHERE provider = 'brevo'`,
+    [status, diagnostic?.httpStatus ?? null, diagnostic?.message ?? null],
   );
 }
 
@@ -432,72 +665,113 @@ export async function testBrevoConnection(
       label: "Configuration Missing",
       message: "No Brevo API key is saved. Enter the API key and save the configuration.",
       checkedAt,
+      diagnostic: { stage: "configuration", httpStatus: null, responseCode: null, responseMessage: null, keyType: null, networkError: false, ipRestricted: false, permissionDenied: false },
     };
   }
   if (!row.is_active) {
-    await updateConnectionStatus("disconnected");
+    const message = "Brevo is disconnected. Update the API key to reconnect.";
+    await updateConnectionStatus("disconnected", { httpStatus: null, message });
     return {
       code: "disconnected",
       label: "Disconnected",
-      message: "Brevo is disconnected. Update the API key to reconnect.",
+      message,
       checkedAt,
+      diagnostic: { stage: "configuration", httpStatus: null, responseCode: null, responseMessage: null, keyType: null, networkError: false, ipRestricted: false, permissionDenied: false },
     };
   }
   if (!credentialsEncryptionAvailable()) {
-    await updateConnectionStatus("configuration_missing");
+    const message = "Secure credential storage is not configured on the server. Contact the system owner.";
+    await updateConnectionStatus("configuration_missing", { httpStatus: null, message });
     return {
       code: "configuration_missing",
       label: "Configuration Missing",
-      message: "Secure credential storage is not configured on the server. Contact the system owner.",
+      message,
       checkedAt,
+      diagnostic: { stage: "encryption", httpStatus: null, responseCode: null, responseMessage: null, keyType: null, networkError: false, ipRestricted: false, permissionDenied: false },
     };
   }
   let apiKey: string;
   try {
-    apiKey = decryptProviderCredential(row.encrypted_api_key);
+    apiKey = normalizeApiKey(decryptProviderCredential(row.encrypted_api_key));
+    if (!apiKey) throw new Error("Empty credential.");
   } catch {
-    await updateConnectionStatus("configuration_missing");
+    const message = "The saved API key cannot be decrypted with the current server encryption key. Re-enter the API key in Email & Communications.";
+    await updateConnectionStatus("configuration_missing", { httpStatus: null, message });
     return {
       code: "configuration_missing",
       label: "Configuration Missing",
-      message: "The saved API key cannot be read. Enter the API key again.",
+      message,
       checkedAt,
+      diagnostic: { stage: "encryption", httpStatus: null, responseCode: null, responseMessage: null, keyType: null, networkError: false, ipRestricted: false, permissionDenied: false },
+    };
+  }
+  const keyType = brevoKeyType(apiKey);
+  if (keyType === "smtp") {
+    const message = "The saved credential is a Brevo SMTP key, not an API v3 key. Update it with a Brevo API v3 key from Brevo SMTP & API -> API keys (it usually starts with xkeysib-).";
+    await updateConnectionStatus("invalid_api_key", { httpStatus: null, message });
+    return {
+      code: "invalid_api_key",
+      label: "Invalid API Key",
+      message,
+      checkedAt,
+      diagnostic: { stage: "configuration", httpStatus: null, responseCode: null, responseMessage: null, keyType, networkError: false, ipRestricted: false, permissionDenied: false },
     };
   }
 
   const account = await brevoCheckAccount(apiKey);
-  if (account.authFailure) {
-    await updateConnectionStatus("invalid_api_key");
-    return { code: "invalid_api_key", label: "Invalid API Key", message: "Brevo rejected the API key. Update the API key and try again.", checkedAt };
-  }
-  if (!account.ok || account.networkError) {
-    await updateConnectionStatus("connection_failed");
-    return { code: "connection_failed", label: "Connection Failed", message: "Could not reach Brevo. Check the network and try again.", checkedAt };
+  if (!account.ok) {
+    const classification = classifyBrevoFailure(
+      "account",
+      {
+        ok: account.ok,
+        status: account.status,
+        networkError: account.networkError,
+        body: {
+          ...(account.responseCode ? { code: account.responseCode } : {}),
+          ...(account.responseMessage ? { message: account.responseMessage } : {}),
+        },
+      },
+      keyType,
+    );
+    await updateConnectionStatus(classification.code as BrevoConnectionStatus, { httpStatus: classification.diagnostic.httpStatus, message: classification.message });
+    return { ...classification, checkedAt };
   }
 
   const senders = await brevoListSenders(apiKey);
-  if (senders.authFailure) {
-    await updateConnectionStatus("invalid_api_key");
-    return { code: "invalid_api_key", label: "Invalid API Key", message: "Brevo rejected the API key. Update the API key and try again.", checkedAt };
-  }
-  if (!senders.ok || senders.networkError) {
-    await updateConnectionStatus("connection_failed");
-    return { code: "connection_failed", label: "Connection Failed", message: "Could not reach Brevo. Check the network and try again.", checkedAt };
+  if (!senders.ok) {
+    const classification = classifyBrevoFailure(
+      "senders",
+      {
+        ok: senders.ok,
+        status: senders.status,
+        networkError: senders.networkError,
+        body: {
+          ...(senders.responseCode ? { code: senders.responseCode } : {}),
+          ...(senders.responseMessage ? { message: senders.responseMessage } : {}),
+        },
+      },
+      keyType,
+    );
+    await updateConnectionStatus(classification.code as BrevoConnectionStatus, { httpStatus: classification.diagnostic.httpStatus, message: classification.message });
+    return { ...classification, checkedAt };
   }
   const sender = senders.senders.find((entry) => entry.email === row.sender_email.toLowerCase());
   if (!sender || sender.active === false) {
-    await updateConnectionStatus("sender_configuration_issue");
+    const message = `Brevo accepted the API key, but the sender address ${row.sender_email} is not active in Brevo. Add or verify the sender in Brevo.`;
+    await updateConnectionStatus("sender_configuration_issue", { httpStatus: 200, message });
     return {
       code: "sender_configuration_issue",
       label: "Sender Configuration Issue",
-      message: "Brevo accepted the API key, but the sender address is not active in Brevo.",
+      message,
       checkedAt,
+      diagnostic: { stage: "senders", httpStatus: 200, responseCode: null, responseMessage: null, keyType, networkError: false, ipRestricted: false, permissionDenied: false },
     };
   }
 
   await query(
     `UPDATE email_provider_config
-        SET last_connection_status = 'connected', last_connection_checked_at = now(), last_successful_connection_at = now()
+        SET last_connection_status = 'connected', last_connection_checked_at = now(), last_successful_connection_at = now(),
+            last_connection_http_status = 200, last_connection_diagnostic = NULL
       WHERE provider = 'brevo'`,
   );
   if (actor?.id) {
@@ -514,6 +788,7 @@ export async function testBrevoConnection(
     label: "Connected",
     message: "Brevo accepted the API key and the sender is available.",
     checkedAt,
+    diagnostic: { stage: "senders", httpStatus: 200, responseCode: null, responseMessage: null, keyType, networkError: false, ipRestricted: false, permissionDenied: false },
   };
 }
 
@@ -523,7 +798,9 @@ export async function disconnectBrevoProvider(actor: Actor, ip?: string | null):
   const rows = await query<{ configuration_version: number }>(
     `UPDATE email_provider_config
         SET is_active = false, disconnected_at = now(), last_connection_status = 'disconnected',
-            last_connection_checked_at = now(), configuration_version = configuration_version + 1,
+            last_connection_checked_at = now(), last_connection_http_status = NULL,
+            last_connection_diagnostic = 'Disconnected by Master Admin. New email delivery is paused.',
+            configuration_version = configuration_version + 1,
             updated_by = $1, updated_by_name = $2, updated_at = now()
       WHERE provider = 'brevo'
       RETURNING configuration_version`,
@@ -543,7 +820,8 @@ export async function markProviderTestEmailSent(actor: Actor, deliveryId: string
   await query(
     `UPDATE email_provider_config
         SET last_successful_test_email_at = now(), last_connection_status = 'connected',
-            last_connection_checked_at = now(), last_successful_connection_at = now()
+            last_connection_checked_at = now(), last_successful_connection_at = now(),
+            last_connection_http_status = 201, last_connection_diagnostic = NULL
       WHERE provider = 'brevo'`,
   );
   await recordAuditEvent({

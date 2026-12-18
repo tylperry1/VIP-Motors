@@ -58,12 +58,27 @@ const pool = new pg.Pool({ connectionString: DATABASE_URL });
 const results = [];
 const seeded = { userIds: [], deliveryIds: [], addresses: [] };
 let providerSnapshot = null;
-const mockState = { rejectNextSend: false, rejectAuth: false, lastSendPayload: null, sendCount: 0 };
+const mockState = {
+  rejectNextSend: false,
+  rejectAuth: false,
+  networkFailure: false,
+  accountOverride: null,
+  accountCalls: 0,
+  lastAccountKey: null,
+  lastAccountMethod: null,
+  lastAccountPath: null,
+  lastSendPayload: null,
+  sendCount: 0,
+};
 
 const mockServer = http.createServer(async (req, res) => {
   const chunks = [];
   for await (const chunk of req) chunks.push(chunk);
   const raw = Buffer.concat(chunks).toString("utf8");
+  if (mockState.networkFailure) {
+    req.socket.destroy();
+    return;
+  }
   const apiKey = String(req.headers["api-key"] || "");
   const url = new URL(req.url || "/", `http://127.0.0.1:${MOCK_PORT}`);
   const send = (status, body) => {
@@ -71,10 +86,18 @@ const mockServer = http.createServer(async (req, res) => {
     res.end(JSON.stringify(body));
   };
   if (!VALID_KEYS.has(apiKey) || mockState.rejectAuth) {
-    send(401, { message: "Key not found" });
+    send(401, { message: "Key not found", code: "unauthorized" });
     return;
   }
   if (req.method === "GET" && url.pathname === "/v3/account") {
+    mockState.accountCalls += 1;
+    mockState.lastAccountKey = apiKey;
+    mockState.lastAccountMethod = req.method;
+    mockState.lastAccountPath = url.pathname;
+    if (mockState.accountOverride) {
+      send(mockState.accountOverride.status, mockState.accountOverride.body);
+      return;
+    }
     send(200, { email: ADMIN_EMAIL, companyName: "VIP Motors QA" });
     return;
   }
@@ -186,6 +209,7 @@ async function getProviderRow() {
   return one(
     `SELECT provider, encrypted_api_key, sender_name, sender_email, reply_to_email, is_active,
             configuration_version, last_connection_status, last_connection_checked_at,
+            last_connection_http_status, last_connection_diagnostic,
             last_successful_connection_at, last_successful_test_email_at, disconnected_at,
             updated_by_name, updated_at
        FROM email_provider_config WHERE provider = 'brevo' LIMIT 1`,
@@ -223,9 +247,10 @@ async function cleanup() {
         `INSERT INTO email_provider_config
            (provider, encrypted_api_key, sender_name, sender_email, reply_to_email, is_active,
             configuration_version, last_connection_status, last_connection_checked_at,
+            last_connection_http_status, last_connection_diagnostic,
             last_successful_connection_at, last_successful_test_email_at, disconnected_at,
             updated_by, updated_by_name, created_at, updated_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
          ON CONFLICT (provider) DO UPDATE SET
            encrypted_api_key = EXCLUDED.encrypted_api_key,
            sender_name = EXCLUDED.sender_name,
@@ -235,6 +260,8 @@ async function cleanup() {
            configuration_version = EXCLUDED.configuration_version,
            last_connection_status = EXCLUDED.last_connection_status,
            last_connection_checked_at = EXCLUDED.last_connection_checked_at,
+           last_connection_http_status = EXCLUDED.last_connection_http_status,
+           last_connection_diagnostic = EXCLUDED.last_connection_diagnostic,
            last_successful_connection_at = EXCLUDED.last_successful_connection_at,
            last_successful_test_email_at = EXCLUDED.last_successful_test_email_at,
            disconnected_at = EXCLUDED.disconnected_at,
@@ -252,6 +279,8 @@ async function cleanup() {
           providerSnapshot.configuration_version,
           providerSnapshot.last_connection_status,
           providerSnapshot.last_connection_checked_at,
+          providerSnapshot.last_connection_http_status ?? null,
+          providerSnapshot.last_connection_diagnostic ?? null,
           providerSnapshot.last_successful_connection_at,
           providerSnapshot.last_successful_test_email_at,
           providerSnapshot.disconnected_at,
@@ -330,6 +359,21 @@ async function main() {
   check("Fresh configuration is not configured and not active", initial.data.provider.configured === false && initial.data.provider.active === false && initial.data.provider.apiKeyMasked === null);
   check("Fresh configuration is missing a key", initial.data.provider.status?.code === "configuration_missing");
 
+  const smtpSave = await post(adminCookie, "/api/admin/email/provider", {
+    action: "save",
+    provider: "brevo",
+    sender_name: SENDER_NAME,
+    sender_email: SENDER_EMAIL,
+    reply_to_email: SENDER_EMAIL,
+    api_key: "xsmtpsib-qa-smtp-key-1234",
+  });
+  check(
+    "Brevo SMTP key is rejected with a clear safe message",
+    smtpSave.status === 400 && /SMTP key/i.test(String(smtpSave.data?.error ?? "")) && !String(smtpSave.data?.error ?? "").includes("xsmtpsib-qa-smtp-key-1234"),
+    `${smtpSave.status} ${JSON.stringify(smtpSave.data).slice(0, 200)}`,
+  );
+  check("Brevo SMTP key is rejected before calling Brevo", mockState.accountCalls === 0 && (await getProviderRow()) === undefined);
+
   // ---------------------------------------------------------------- invalid key is rejected before activation
   const invalidInitial = await post(adminCookie, "/api/admin/email/provider", {
     action: "save",
@@ -340,7 +384,58 @@ async function main() {
     api_key: KEY_INVALID,
   });
   check("Invalid API key is rejected on save", invalidInitial.status === 400 && String(invalidInitial.data?.error ?? "").includes("Invalid API Key"), `${invalidInitial.status} ${JSON.stringify(invalidInitial.data).slice(0, 200)}`);
+  check(
+    "Invalid key error includes HTTP 401 and sanitized Brevo code without the key",
+    String(invalidInitial.data?.error ?? "").includes("HTTP 401") &&
+      String(invalidInitial.data?.error ?? "").includes("Key not found") &&
+      !JSON.stringify(invalidInitial.data).includes(KEY_INVALID),
+    JSON.stringify(invalidInitial.data).slice(0, 240),
+  );
   check("Rejected first-time key does not create an active record", (await getProviderRow()) === undefined);
+
+  mockState.accountOverride = { status: 401, body: { message: "Unauthorized IP address", code: "unauthorized" } };
+  const ipSave = await post(adminCookie, "/api/admin/email/provider", {
+    action: "save",
+    provider: "brevo",
+    sender_name: SENDER_NAME,
+    sender_email: SENDER_EMAIL,
+    reply_to_email: SENDER_EMAIL,
+    api_key: KEY_B,
+  });
+  mockState.accountOverride = null;
+  check(
+    "Save reports Brevo IP restriction instead of Invalid API Key",
+    ipSave.status === 400 &&
+      String(ipSave.data?.error ?? "").includes("IP address") &&
+      String(ipSave.data?.error ?? "").includes("HTTP 401") &&
+      !String(ipSave.data?.error ?? "").includes("Invalid API Key") &&
+      !JSON.stringify(ipSave.data).includes(KEY_B),
+    `${ipSave.status} ${JSON.stringify(ipSave.data).slice(0, 240)}`,
+  );
+
+  mockState.accountOverride = {
+    status: 403,
+    body: { message: "Access denied for resource \"account\". The API key does not include the required permission.", code: "permission_denied" },
+  };
+  const permissionSave = await post(adminCookie, "/api/admin/email/provider", {
+    action: "save",
+    provider: "brevo",
+    sender_name: SENDER_NAME,
+    sender_email: SENDER_EMAIL,
+    reply_to_email: SENDER_EMAIL,
+    api_key: KEY_B,
+  });
+  mockState.accountOverride = null;
+  check(
+    "Save reports HTTP 403 permission denial separately",
+    permissionSave.status === 400 &&
+      String(permissionSave.data?.error ?? "").includes("HTTP 403") &&
+      String(permissionSave.data?.error ?? "").toLowerCase().includes("permission") &&
+      !String(permissionSave.data?.error ?? "").includes("Invalid API Key") &&
+      !JSON.stringify(permissionSave.data).includes(KEY_B),
+    `${permissionSave.status} ${JSON.stringify(permissionSave.data).slice(0, 240)}`,
+  );
+  check("Rejected IP and permission keys do not create an active record", (await getProviderRow()) === undefined);
 
   // ---------------------------------------------------------------- save encrypted key
   const save = await post(adminCookie, "/api/admin/email/provider", {
@@ -349,7 +444,7 @@ async function main() {
     sender_name: SENDER_NAME,
     sender_email: SENDER_EMAIL,
     reply_to_email: SENDER_EMAIL,
-    api_key: KEY_A,
+    api_key: ` \n${KEY_A.slice(0, 12)}\r\n${KEY_A.slice(12)} \t `,
   });
   must(
     "Master Admin can save the Brevo API key and sender settings",
@@ -362,6 +457,11 @@ async function main() {
   check("Saved key is masked with its last four characters", save.data.provider.apiKeyMasked === "••••••••••••1111", save.data.provider.apiKeyMasked);
   check("Save response never returns the raw key or ciphertext", !JSON.stringify(save.data).includes(KEY_A) && !JSON.stringify(save.data).includes(rowA.encrypted_api_key));
   check("Configuration records who updated it and a version", rowA.configuration_version === 1 && rowA.updated_by_name === admin.name);
+  check(
+    "Account check uses GET /v3/account and sends the normalized api-key header",
+    mockState.lastAccountMethod === "GET" && mockState.lastAccountPath === "/v3/account" && mockState.lastAccountKey === KEY_A,
+    `${mockState.lastAccountMethod} ${mockState.lastAccountPath}`,
+  );
 
   const reloaded = await get(adminCookie, "/api/admin/email/provider");
   check(
@@ -436,6 +536,85 @@ async function main() {
   );
   const recoveredConnection = await post(adminCookie, "/api/admin/email/provider", { action: "test_connection" });
   check("Test Connection recovers after Brevo accepts the stored key again", recoveredConnection.data?.result?.code === "connected", JSON.stringify(recoveredConnection.data).slice(0, 160));
+
+  mockState.accountOverride = { status: 401, body: { message: "Unauthorized IP address", code: "unauthorized" } };
+  const ipConnection = await post(adminCookie, "/api/admin/email/provider", { action: "test_connection" });
+  mockState.accountOverride = null;
+  check(
+    "Test Connection reports IP restriction separately from invalid key",
+    ipConnection.status === 200 &&
+      ipConnection.data?.result?.code === "connection_failed" &&
+      String(ipConnection.data?.result?.message ?? "").includes("IP address") &&
+      String(ipConnection.data?.result?.message ?? "").includes("HTTP 401") &&
+      ipConnection.data?.provider?.lastConnectionHttpStatus === 401 &&
+      String(ipConnection.data?.provider?.lastConnectionDiagnostic ?? "").includes("IP address"),
+    `${ipConnection.status} ${JSON.stringify(ipConnection.data).slice(0, 260)}`,
+  );
+  const ipRow = await getProviderRow();
+  check("IP restriction diagnostic is stored safely", ipRow.last_connection_http_status === 401 && String(ipRow.last_connection_diagnostic ?? "").includes("IP address") && !String(ipRow.last_connection_diagnostic ?? "").includes(KEY_A));
+  const ipPage = await get(adminCookie, "/settings/admin/email");
+  check(
+    "Master Admin page displays the safe connection diagnostic",
+    ipPage.status === 200 &&
+      String(ipPage.data).includes("Last Brevo HTTP Status") &&
+      String(ipPage.data).includes("Last connection diagnostic") &&
+      String(ipPage.data).includes("IP address") &&
+      !String(ipPage.data).includes(KEY_A) &&
+      !String(ipPage.data).includes(rowA.encrypted_api_key),
+    `${ipPage.status}`,
+  );
+
+  mockState.accountOverride = {
+    status: 403,
+    body: { message: "Access denied for resource \"account\". The API key does not include the required permission.", code: "permission_denied" },
+  };
+  const permissionConnection = await post(adminCookie, "/api/admin/email/provider", { action: "test_connection" });
+  mockState.accountOverride = null;
+  check(
+    "Test Connection reports permission denial with HTTP 403",
+    permissionConnection.status === 200 &&
+      permissionConnection.data?.result?.code === "connection_failed" &&
+      String(permissionConnection.data?.result?.message ?? "").includes("permission") &&
+      String(permissionConnection.data?.result?.message ?? "").includes("HTTP 403") &&
+      permissionConnection.data?.provider?.lastConnectionHttpStatus === 403 &&
+      String(permissionConnection.data?.provider?.lastConnectionDiagnostic ?? "").includes("permission"),
+    `${permissionConnection.status} ${JSON.stringify(permissionConnection.data).slice(0, 260)}`,
+  );
+
+  mockState.networkFailure = true;
+  const networkConnection = await post(adminCookie, "/api/admin/email/provider", { action: "test_connection" });
+  mockState.networkFailure = false;
+  check(
+    "Test Connection reports network failure separately",
+    networkConnection.status === 200 &&
+      networkConnection.data?.result?.code === "connection_failed" &&
+      String(networkConnection.data?.result?.message ?? "").includes("Could not reach Brevo") &&
+      networkConnection.data?.provider?.lastConnectionHttpStatus === null &&
+      String(networkConnection.data?.provider?.lastConnectionDiagnostic ?? "").includes("Could not reach Brevo"),
+    `${networkConnection.status} ${JSON.stringify(networkConnection.data).slice(0, 260)}`,
+  );
+
+  const preTamperRow = await getProviderRow();
+  await pool.query("UPDATE email_provider_config SET encrypted_api_key = 'v1.invalid.invalid.invalid' WHERE provider = 'brevo'");
+  const encryptionConnection = await post(adminCookie, "/api/admin/email/provider", { action: "test_connection" });
+  await pool.query(
+    `UPDATE email_provider_config
+        SET encrypted_api_key = $1, last_connection_status = $2, last_connection_http_status = $3, last_connection_diagnostic = $4
+      WHERE provider = 'brevo'`,
+    [preTamperRow.encrypted_api_key, preTamperRow.last_connection_status, preTamperRow.last_connection_http_status, preTamperRow.last_connection_diagnostic],
+  );
+  check(
+    "Test Connection reports internal decryption failure without HTTP status",
+    encryptionConnection.status === 200 &&
+      encryptionConnection.data?.result?.code === "configuration_missing" &&
+      String(encryptionConnection.data?.result?.message ?? "").includes("cannot be decrypted") &&
+      encryptionConnection.data?.provider?.lastConnectionHttpStatus === null &&
+      String(encryptionConnection.data?.provider?.lastConnectionDiagnostic ?? "").includes("cannot be decrypted") &&
+      !JSON.stringify(encryptionConnection.data).includes("v1.invalid.invalid"),
+    `${encryptionConnection.status} ${JSON.stringify(encryptionConnection.data).slice(0, 260)}`,
+  );
+  const encryptionRecovery = await post(adminCookie, "/api/admin/email/provider", { action: "test_connection" });
+  check("Provider recovers after the stored credential is readable again", encryptionRecovery.data?.result?.code === "connected", JSON.stringify(encryptionRecovery.data).slice(0, 160));
 
   const senderIssueSave = await post(adminCookie, "/api/admin/email/provider", {
     action: "save",
