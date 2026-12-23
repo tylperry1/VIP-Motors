@@ -155,7 +155,8 @@ export type VehicleWorkspaceTransaction = {
   givenBy: string | null;
   receivedBy: string | null;
   receivedFrom: string | null;
-  documents: Array<{ id: string; original_filename: string; category: string; mime_type: string; file_size: number; created_at: string }>;
+  titleReceivedDate: string | null;
+  documents: Array<{ id: string; original_filename: string; category: string; mime_type: string; file_size: number; created_at: string; uploaded_by_name?: string | null }>;
   bmv: {
     statusLabel: string;
     status: string;
@@ -635,6 +636,7 @@ export function buildVehicleWorkspaceTransactions(input: {
       givenBy: tx.given_by,
       receivedBy: tx.received_by,
       receivedFrom: tx.received_from,
+      titleReceivedDate: tx.return_date ?? null,
       documents: tx.attachments,
       bmv: submission
         ? {

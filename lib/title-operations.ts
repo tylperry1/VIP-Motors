@@ -159,7 +159,7 @@ export type TitleOperationsBundle = {
   };
   outstanding_required_documents: string[];
   submissions: Array<Record<string, unknown>>;
-  attachments: Array<{ id: string; original_filename: string; category: string; mime_type: string; file_size: number; created_at: string }>;
+  attachments: Array<{ id: string; original_filename: string; category: string; mime_type: string; file_size: number; created_at: string; uploaded_by_name?: string | null }>;
   aging_settings: AgingSettings;
   next_actions: string[];
   next_action: NextActionRecommendation;
@@ -337,9 +337,11 @@ export async function getTitleOperationsBundle(
           WHERE x.vehicle_id = $1 ORDER BY (x.status = 'open') DESC, x.opened_at DESC`,
         [vehicleId],
       ),
-      query<{ id: string; original_filename: string; category: string; mime_type: string; file_size: number; created_at: string }>(
-        `SELECT a.id, a.original_filename, a.category, a.mime_type, a.file_size, a.created_at
+      query<{ id: string; original_filename: string; category: string; mime_type: string; file_size: number; created_at: string; uploaded_by_name: string | null }>(
+        `SELECT a.id, a.original_filename, a.category, a.mime_type, a.file_size, a.created_at,
+                u.name AS uploaded_by_name
            FROM attachments a
+           LEFT JOIN users u ON u.id = a.uploaded_by
           WHERE a.deleted_at IS NULL
             AND ((a.entity_type = 'vehicle' AND a.entity_id = $1)
               OR (a.entity_type = 'title_record' AND a.entity_id = $2)
@@ -415,6 +417,7 @@ export async function getTitleOperationsBundle(
     mime_type: row.mime_type,
     file_size: Number(row.file_size),
     created_at: iso(row.created_at) as string,
+    uploaded_by_name: row.uploaded_by_name ?? null,
   }));
 
   const matchAttachments = (name: string) => {

@@ -484,33 +484,32 @@ export default async function VehicleDetailPage({
 
   const titleTransactionsPanel = (
     <div className="space-y-4" data-vehicle-panel="title-transactions">
-      <section className="card p-4 sm:p-5">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-          <div>
-            <h2 className="text-base font-bold tracking-tight text-slate-900">Title Transactions</h2>
-            <p className="mt-1 text-xs text-slate-500">
-              All title transactions for this vehicle. Completed transactions stay available. Only the selected transaction workspace is open.
-            </p>
-          </div>
-          <div className="flex w-full flex-col gap-2 min-[420px]:flex-row sm:w-auto">
-            <NewTitleTransactionForm {...newTransactionFormProps} disabled={!canEditTitleOps || !titleOpsBundle} dataAttr="panel" />
-            <Link href={`/insurance?vehicleId=${vehicle.id}`} className="btn-secondary w-full min-[420px]:w-auto" data-new-total-loss>
-              Total-Loss Claim
-            </Link>
-          </div>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <h2 className="text-base font-bold tracking-tight text-slate-900">Title Transactions</h2>
+          <p className="mt-0.5 text-xs text-slate-500">
+            Manage title processing, documents, submissions, and transaction status for this vehicle.
+          </p>
         </div>
-        <TransactionWorkspaceList
-          vehicleId={vehicle.id}
-          transactions={workspaceTransactions}
-          canEdit={canEditTitleOps}
-          canViewEarnings={canSeeTitleCompensation}
-          initialTransactionId={pageParams.tx}
-          defaultInsuranceCompany={null}
-          employees={titleOpsBundle?.employees ?? []}
-          dealNumber={titleRecord?.deal_number || vehicle.deal_number || null}
-          submissions={(titleOpsBundle?.submissions ?? []) as Array<Record<string, unknown>>}
-        />
-      </section>
+        <div className="flex w-full flex-col gap-2 min-[420px]:flex-row sm:w-auto">
+          <NewTitleTransactionForm {...newTransactionFormProps} disabled={!canEditTitleOps || !titleOpsBundle} dataAttr="panel" />
+          <Link href={`/insurance?vehicleId=${vehicle.id}`} className="btn-secondary w-full min-[420px]:w-auto" data-new-total-loss>
+            Total-Loss Claim
+          </Link>
+        </div>
+      </div>
+      <TransactionWorkspaceList
+        vehicleId={vehicle.id}
+        vehicleVin={vehicle.vin}
+        transactions={workspaceTransactions}
+        canEdit={canEditTitleOps}
+        canViewEarnings={canSeeTitleCompensation}
+        initialTransactionId={pageParams.tx}
+        defaultInsuranceCompany={null}
+        employees={titleOpsBundle?.employees ?? []}
+        dealNumber={titleRecord?.deal_number || vehicle.deal_number || null}
+        submissions={(titleOpsBundle?.submissions ?? []) as Array<Record<string, unknown>>}
+      />
 
       <details
         id="title-workflow-controls"

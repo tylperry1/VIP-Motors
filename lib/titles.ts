@@ -68,6 +68,7 @@ export type TransactionAttachment = {
   mime_type: string;
   file_size: number;
   created_at: string;
+  uploaded_by_name?: string | null;
 };
 
 export type TitleTransaction = {
@@ -314,7 +315,8 @@ export async function listTitleTransactions(
                 'category', a.category,
                 'mime_type', a.mime_type,
                 'file_size', a.file_size,
-                'created_at', a.created_at
+                'created_at', a.created_at,
+                'uploaded_by_name', (SELECT u.name FROM users u WHERE u.id = a.uploaded_by)
               ) ORDER BY a.created_at)
                 FROM attachments a
                WHERE a.entity_type = 'title_transaction' AND a.entity_id = t.id AND a.deleted_at IS NULL
