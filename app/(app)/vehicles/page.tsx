@@ -28,15 +28,42 @@ import { listLocations } from "@/lib/locations";
 import { resolveLocationFilter } from "@/lib/location-filter";
 import { listTitleTransactionsWorkspace } from "@/lib/titles";
 import {
-  WORKSPACE_VIEWS,
+  PRIMARY_WORKSPACE_VIEWS,
   resolveWorkspaceView,
   workspaceViewFilters,
   workspaceViewLabel,
+  workspaceViewTransactionScope,
 } from "@/lib/title-workspace";
 import { listVehicles } from "@/lib/vehicles";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Vehicles & Titles" };
+
+/** Clear next step for legacy rows that only have a processing status. */
+function nextActionForStatus(status: string | null): string {
+  switch (status) {
+    case "awaiting_documents":
+    case "awaiting_original_title":
+    case "awaiting_release":
+      return "Collect required documents";
+    case "ready_for_bmv":
+      return "Submit paperwork to BMV";
+    case "submitted_to_bmv":
+    case "awaiting_bmv":
+    case "awaiting_returned_title":
+      return "Await BMV processing";
+    case "completed":
+    case "filed_stored":
+      return "Completed";
+    case "rejected":
+    case "correction_needed":
+      return "Fix BMV correction";
+    case "on_hold":
+      return "Review hold";
+    default:
+      return "Continue processing";
+  }
+}
 
 type SearchParams = Promise<{
   search?: string;
@@ -74,7 +101,7 @@ export default async function VehiclesPage({ searchParams }: { searchParams: Sea
   const params = await searchParams;
   const truthy = (value?: string) => value === "1" || value === "true" || value === "yes";
   const view = resolveWorkspaceView(params.view);
-  const transactionView = view === "all_title_transactions";
+  const transactionView = view === "all_title_transactions" || view === "active_title_transactions";
   const titleRecordsView = view === "title_records";
   const canEditTitles = accessHas(access, "titles:edit");
   const canEditBmv = accessHas(access, "bmv:edit");
@@ -125,6 +152,8 @@ export default async function VehiclesPage({ searchParams }: { searchParams: Sea
           locationScope: location.scope,
           page: Number(params.page ?? "1") || 1,
           sort: params.sort ?? "",
+          transactionScope: workspaceViewTransactionScope(view) ?? undefined,
+          transactionType: params.transactionType ?? "",
         })
       : Promise.resolve(null),
   ]);
@@ -203,7 +232,7 @@ export default async function VehiclesPage({ searchParams }: { searchParams: Sea
       </div>
 
       <nav aria-label="Vehicles and Titles views" className="mt-4 -mx-1 flex gap-1.5 overflow-x-auto px-1 pb-1" data-workspace-views="1">
-        {WORKSPACE_VIEWS.map((item) => {
+        {PRIMARY_WORKSPACE_VIEWS.map((item) => {
           const active = view === item.key;
           return (
             <Link
@@ -277,17 +306,74 @@ export default async function VehiclesPage({ searchParams }: { searchParams: Sea
             </span>
           </div>
 
-          <div className="card mt-3 overflow-hidden">
+          <div className="mt-3 space-y-3 lg:hidden" data-title-transactions-cards="1">
+            {transactionResult.transactions.length === 0 ? (
+              <div className="card p-6 text-center text-sm text-slate-500">No title transactions match these filters.</div>
+            ) : (
+              transactionResult.transactions.map((tx) => (
+                <article key={tx.id} className="card p-4">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <Link href={`/vehicles/${tx.vehicle_id}?tab=title-transactions&tx=${tx.id}`} className="text-base font-bold leading-snug text-slate-900 hover:text-brand-700">
+                        {tx.vehicle_label}
+                      </Link>
+                      <p className="mt-0.5 break-all font-mono text-xs text-slate-600">VIN {tx.vin}</p>
+                    </div>
+                    <Badge tone={TITLE_PROCESSING_STATUSES.tone(tx.processing_status ?? "")}>
+                      {TITLE_PROCESSING_STATUSES.label(tx.processing_status ?? "")}
+                    </Badge>
+                  </div>
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                    <Badge tone={TITLE_TRANSACTION_TYPES.tone(tx.transaction_type)}>
+                      {TITLE_TRANSACTION_TYPES.label(tx.transaction_type)}
+                    </Badge>
+                    {tx.title_transaction_type ? (
+                      <Badge tone={TITLE_TRANSACTION_CATEGORIES.tone(tx.title_transaction_type)}>
+                        {TITLE_TRANSACTION_CATEGORIES.label(tx.title_transaction_type)}
+                      </Badge>
+                    ) : null}
+                  </div>
+                  <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 text-sm">
+                    <div>
+                      <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Date</dt>
+                      <dd className="mt-0.5 text-slate-700">{formatDate(tx.transaction_date)}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Assigned</dt>
+                      <dd className="mt-0.5 break-words text-slate-700">{tx.assigned_employee_name || "Unassigned"}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Customer / dealer</dt>
+                      <dd className="mt-0.5 break-words text-slate-700">{tx.customer_name || tx.dealer_name || tx.party_name || "—"}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Next action</dt>
+                      <dd className="mt-0.5 break-words text-slate-700">{tx.next_required_action || nextActionForStatus(tx.processing_status)}</dd>
+                    </div>
+                  </dl>
+                  <div className="mt-3 flex items-center justify-between gap-2">
+                    <span className="break-all font-mono text-[11px] text-slate-400">Tx {tx.id.slice(0, 8)}</span>
+                    <Link href={`/vehicles/${tx.vehicle_id}?tab=title-transactions&tx=${tx.id}`} className="btn-secondary btn-sm">
+                      Open transaction
+                    </Link>
+                  </div>
+                </article>
+              ))
+            )}
+          </div>
+
+          <div className="card mt-3 hidden overflow-hidden lg:block">
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[980px] text-left text-sm" data-title-transactions-table="1">
+              <table className="w-full min-w-[1120px] text-left text-sm" data-title-transactions-table="1">
                 <thead>
                   <tr className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
                     <th className="px-4 py-3 font-semibold">Transaction ID</th>
                     <th className="px-4 py-3 font-semibold">Vehicle / VIN</th>
                     <th className="px-4 py-3 font-semibold">Type</th>
                     <th className="px-4 py-3 font-semibold">Date</th>
+                    <th className="px-4 py-3 font-semibold">Processing status</th>
+                    <th className="px-4 py-3 font-semibold">Next action</th>
                     <th className="px-4 py-3 font-semibold">Customer / dealer</th>
-                    <th className="px-4 py-3 font-semibold">BMV office</th>
                     <th className="px-4 py-3 font-semibold">Assigned</th>
                     <th className="px-4 py-3 font-semibold">Files</th>
                   </tr>
@@ -295,13 +381,13 @@ export default async function VehiclesPage({ searchParams }: { searchParams: Sea
                 <tbody className="divide-y divide-slate-100">
                   {transactionResult.transactions.length === 0 ? (
                     <tr>
-                      <td colSpan={8} className="px-4 py-10 text-center text-slate-500">No title transactions match these filters.</td>
+                      <td colSpan={9} className="px-4 py-10 text-center text-slate-500">No title transactions match these filters.</td>
                     </tr>
                   ) : (
                     transactionResult.transactions.map((tx) => (
                       <tr key={tx.id} className="hover:bg-slate-50/70">
                         <td className="px-4 py-3">
-                          <Link href={`/vehicles/${tx.vehicle_id}?titleOps=1&tab=activity#tx-${tx.id}`} className="font-mono text-xs font-semibold text-brand-700 hover:underline">
+                          <Link href={`/vehicles/${tx.vehicle_id}?tab=title-transactions&tx=${tx.id}`} className="font-mono text-xs font-semibold text-brand-700 hover:underline">
                             {tx.id.slice(0, 8)}
                           </Link>
                           <p className="text-[11px] text-slate-400">{formatDate(tx.created_at)}</p>
@@ -321,8 +407,13 @@ export default async function VehiclesPage({ searchParams }: { searchParams: Sea
                           ) : null}
                         </td>
                         <td className="whitespace-nowrap px-4 py-3 text-slate-600">{formatDate(tx.transaction_date)}</td>
+                        <td className="px-4 py-3">
+                          <Badge tone={TITLE_PROCESSING_STATUSES.tone(tx.processing_status ?? "")}>
+                            {TITLE_PROCESSING_STATUSES.label(tx.processing_status ?? "")}
+                          </Badge>
+                        </td>
+                        <td className="px-4 py-3 text-slate-600">{tx.next_required_action || nextActionForStatus(tx.processing_status)}</td>
                         <td className="px-4 py-3 text-slate-600">{tx.customer_name || tx.dealer_name || tx.party_name || "—"}</td>
-                        <td className="px-4 py-3 text-slate-600">{tx.bmv_location_name || "—"}</td>
                         <td className="px-4 py-3 text-slate-600">{tx.assigned_employee_name || "—"}</td>
                         <td className="px-4 py-3 text-slate-600">{tx.attachment_count}</td>
                       </tr>

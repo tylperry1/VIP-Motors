@@ -142,6 +142,8 @@ export type VehicleFilters = {
   overdueFollowUps?: boolean;
   waitingOn?: string;
   urgency?: string;
+  repossessions?: boolean;
+  wholesaleDealerTransfers?: boolean;
   sort?: string;
 };
 
@@ -231,6 +233,24 @@ function buildWhere(filters: VehicleFilters) {
     extra.push("((t.processing_status = 'bmv_rejected') OR EXISTS (SELECT 1 FROM title_exceptions x WHERE x.vehicle_id = v.id AND x.status = 'open') OR EXISTS (SELECT 1 FROM title_bmv_submissions s LEFT JOIN employee_title_earnings e ON e.submission_id = s.id WHERE s.vehicle_id = v.id AND s.status = 'qualifying' AND e.id IS NULL))");
   }
   if (filters.overdueFollowUps) extra.push("t.follow_up_date IS NOT NULL AND t.follow_up_date < CURRENT_DATE AND t.processing_status NOT IN ('completed','filed_stored')");
+  if (filters.repossessions) {
+    extra.push(`EXISTS (
+      SELECT 1 FROM title_transactions rtx
+       WHERE rtx.vehicle_id = v.id AND rtx.deleted_at IS NULL
+         AND (rtx.transaction_type = 'repossession_title_processing' OR COALESCE(rtx.notes, '') ILIKE '%repossession%')
+    )`);
+  }
+  if (filters.wholesaleDealerTransfers) {
+    extra.push(`(
+      v.status = 'wholesale'
+      OR t.title_transaction_type = 'dealer_to_dealer_transfer'
+      OR EXISTS (
+        SELECT 1 FROM title_transactions wtx
+         WHERE wtx.vehicle_id = v.id AND wtx.deleted_at IS NULL
+           AND (wtx.transaction_type = 'dealer_handoff' OR wtx.title_transaction_type = 'dealer_to_dealer_transfer')
+      )
+    )`);
+  }
   if (filters.newTitles) extra.push("v.created_at >= now() - interval '7 days'");
   if (filters.unverifiedLocation) {
     extra.push("(t.physical_location_verified = false OR NULLIF(btrim(COALESCE(t.physical_location, '')), '') IS NULL OR t.physical_location = 'Unknown / Needs Verification')");

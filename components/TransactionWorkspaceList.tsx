@@ -2,9 +2,10 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Badge } from "./Badge";
 import {
+  BMV_SUBMISSION_STATUSES,
   INSURANCE_SETTLEMENT_STATUSES,
   INSURANCE_VEHICLE_DISPOSITIONS,
   TITLE_PROCESSING_STATUSES,
@@ -12,7 +13,20 @@ import {
 import { formatDate, formatDateTime, formatMoney } from "@/lib/format";
 import type { VehicleWorkspaceTransaction, WorkspaceInsurance } from "@/lib/vehicle-workspace";
 
-type WorkspaceTab = "overview" | "documents" | "location" | "activity" | "earnings";
+type WorkspaceTab = "overview" | "documents" | "bmv" | "location" | "activity" | "earnings";
+type TransactionFilter = "all" | "active" | "needs_attention" | "submitted" | "completed";
+
+function openAdvancedControls(scrollId?: string) {
+  const controls = document.getElementById("title-workflow-controls");
+  if (controls instanceof HTMLDetailsElement) controls.open = true;
+  const target = scrollId ? document.getElementById(scrollId) : document.getElementById("title-operations");
+  if (target) window.setTimeout(() => target.scrollIntoView({ block: "start" }), 60);
+}
+
+function submissionValue(row: Record<string, unknown>, key: string): string {
+  const value = row[key];
+  return value === null || value === undefined ? "" : String(value);
+}
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -23,19 +37,19 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
   );
 }
 
-function checklistTone(status: VehicleWorkspaceTransaction["checklist"][number]["status"]): "green" | "red" | "yellow" | "blue" | "slate" {
-  if (status === "Uploaded" || status === "Accepted") return "green";
-  if (status === "Missing" || status === "Rejected") return "red";
-  if (status === "Required") return "yellow";
-  return "slate";
-}
-
-function checklistLabel(status: VehicleWorkspaceTransaction["checklist"][number]["status"]): string {
+function checklistLabel(status: VehicleWorkspaceTransaction["checklist"][number]["status"], required: boolean): string {
   if (status === "Uploaded") return "Received";
   if (status === "Accepted") return "Accepted";
   if (status === "Rejected") return "Rejected";
-  if (status === "Missing") return "Missing";
-  return "Required";
+  if (status === "Missing") return "Needed";
+  return required ? "Needed" : "Not Applicable";
+}
+
+function checklistBadgeTone(status: VehicleWorkspaceTransaction["checklist"][number]["status"], required: boolean): "green" | "red" | "yellow" | "blue" | "slate" {
+  if (status === "Uploaded" || status === "Accepted") return "green";
+  if (status === "Rejected") return "red";
+  if (status === "Missing") return "yellow";
+  return required ? "yellow" : "slate";
 }
 
 function InsuranceDetailsForm({
@@ -212,6 +226,111 @@ function InsuranceDetailsForm({
   );
 }
 
+function TransactionUpdateForm({
+  vehicleId,
+  transaction,
+  employees,
+  onSaved,
+}: {
+  vehicleId: string;
+  transaction: VehicleWorkspaceTransaction;
+  employees: Array<{ id: string; name: string }>;
+  onSaved: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  async function save(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    const form = new FormData(event.currentTarget);
+    const body: Record<string, unknown> = {
+      assigned_employee_id: String(form.get("assigned_employee_id") ?? "") || null,
+      next_required_action: String(form.get("next_required_action") ?? ""),
+      follow_up_date: String(form.get("follow_up_date") ?? "") || null,
+      notes: String(form.get("notes") ?? ""),
+    };
+    const status = String(form.get("processing_status") ?? "");
+    if (status) body.processing_status = status;
+    const overrideReason = String(form.get("override_reason") ?? "").trim();
+    if (overrideReason) body.override_reason = overrideReason;
+    try {
+      const response = await fetch(`/api/vehicles/${vehicleId}/transactions/${transaction.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const data = (await response.json().catch(() => ({}))) as { error?: string };
+      if (!response.ok) {
+        setError(data.error || "Unable to update the transaction.");
+        return;
+      }
+      setNotice("Transaction updated. The change is recorded in activity history.");
+      onSaved();
+    } catch {
+      setError("Network error. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <details className="mt-3 rounded-lg border border-slate-200 bg-slate-50/60 px-3 py-2" data-transaction-update>
+      <summary className="cursor-pointer text-xs font-semibold text-slate-700">Update transaction</summary>
+      <p className="mt-1 text-[11px] text-slate-500">
+        These fields belong to this transaction only. Other transactions for the same vehicle keep their own status and assignment.
+      </p>
+      {error ? <p role="alert" className="mt-2 rounded border border-red-200 bg-white px-2 py-1.5 text-xs text-red-700">{error}</p> : null}
+      {notice ? <p role="status" className="mt-2 rounded border border-emerald-200 bg-white px-2 py-1.5 text-xs text-emerald-800">{notice}</p> : null}
+      <form onSubmit={save} className="mt-3 grid grid-cols-1 gap-3 min-[420px]:grid-cols-2">
+        <div>
+          <label htmlFor="tx-update-status" className="label">Processing status</label>
+          <select id="tx-update-status" name="processing_status" className="input" defaultValue={transaction.processingStatusInternal ?? ""}>
+            <option value="">Keep current stage</option>
+            {TITLE_PROCESSING_STATUSES.items.map((item) => (
+              <option key={item.value} value={item.value}>{item.label}</option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label htmlFor="tx-update-assignee" className="label">Assigned employee</label>
+          <select id="tx-update-assignee" name="assigned_employee_id" className="input" defaultValue={transaction.assignedEmployeeId ?? ""}>
+            <option value="">Unassigned</option>
+            {employees.map((employee) => (
+              <option key={employee.id} value={employee.id}>{employee.name}</option>
+            ))}
+          </select>
+        </div>
+        <div className="min-[420px]:col-span-2">
+          <label htmlFor="tx-update-next" className="label">Next action</label>
+          <input id="tx-update-next" name="next_required_action" className="input" defaultValue={transaction.nextRequiredAction ?? ""} placeholder={transaction.nextAction || "Describe the next action"} />
+        </div>
+        <div>
+          <label htmlFor="tx-update-followup" className="label">Follow-up date</label>
+          <input id="tx-update-followup" name="follow_up_date" type="date" className="input" defaultValue={transaction.followUpDate ?? ""} />
+        </div>
+        <div>
+          <label htmlFor="tx-update-override" className="label">Override reason</label>
+          <input id="tx-update-override" name="override_reason" className="input" placeholder="Only if completing with missing documents" />
+        </div>
+        <div className="min-[420px]:col-span-2">
+          <label htmlFor="tx-update-notes" className="label">Transaction notes</label>
+          <textarea id="tx-update-notes" name="notes" rows={2} className="input min-h-[64px]" defaultValue={transaction.notes ?? ""} />
+        </div>
+        <div className="min-[420px]:col-span-2">
+          <button type="submit" className="btn-primary w-full min-[420px]:w-auto" disabled={busy}>
+            {busy ? "Saving…" : "Save transaction update"}
+          </button>
+        </div>
+      </form>
+    </details>
+  );
+}
+
 export function TransactionWorkspaceList({
   vehicleId,
   transactions,
@@ -219,6 +338,8 @@ export function TransactionWorkspaceList({
   canViewEarnings,
   initialTransactionId,
   employees = [],
+  dealNumber = null,
+  submissions = [],
 }: {
   vehicleId: string;
   transactions: VehicleWorkspaceTransaction[];
@@ -227,6 +348,8 @@ export function TransactionWorkspaceList({
   initialTransactionId?: string;
   defaultInsuranceCompany?: string | null;
   employees?: Array<{ id: string; name: string }>;
+  dealNumber?: string | null;
+  submissions?: Array<Record<string, unknown>>;
 }) {
   const router = useRouter();
   const initial =
@@ -234,7 +357,14 @@ export function TransactionWorkspaceList({
       ? initialTransactionId
       : transactions[0]?.id ?? "";
   const [selectedId, setSelectedId] = useState(initial);
+  // Keep the open workspace in sync with deep links and post-create navigation.
+  useEffect(() => {
+    if (initialTransactionId && transactions.some((tx) => tx.id === initialTransactionId)) {
+      setSelectedId(initialTransactionId);
+    }
+  }, [initialTransactionId, transactions]);
   const [tab, setTab] = useState<WorkspaceTab>("overview");
+  const [filter, setFilter] = useState<TransactionFilter>("all");
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [uploadedDocs, setUploadedDocs] = useState<Record<string, NonNullable<VehicleWorkspaceTransaction["documents"]>>>({});
@@ -244,6 +374,26 @@ export function TransactionWorkspaceList({
     () => transactions.find((tx) => tx.id === selectedId) ?? transactions[0] ?? null,
     [transactions, selectedId],
   );
+
+  const filterCounts = useMemo(() => {
+    const count: Record<TransactionFilter, number> = { all: transactions.length, active: 0, needs_attention: 0, submitted: 0, completed: 0 };
+    for (const tx of transactions) {
+      const completed = tx.displayStatus === "Completed";
+      if (!completed) count.active += 1;
+      if (tx.needsAttention) count.needs_attention += 1;
+      if (["Submitted", "Awaiting BMV", "Awaiting Title Return"].includes(tx.displayStatus)) count.submitted += 1;
+      if (completed) count.completed += 1;
+    }
+    return count;
+  }, [transactions]);
+
+  const visibleTransactions = useMemo(() => {
+    if (filter === "all") return transactions;
+    if (filter === "completed") return transactions.filter((tx) => tx.displayStatus === "Completed");
+    if (filter === "needs_attention") return transactions.filter((tx) => tx.needsAttention);
+    if (filter === "submitted") return transactions.filter((tx) => ["Submitted", "Awaiting BMV", "Awaiting Title Return"].includes(tx.displayStatus));
+    return transactions.filter((tx) => tx.displayStatus !== "Completed");
+  }, [filter, transactions]);
 
   function openTransaction(id: string) {
     setSelectedId(id);
@@ -292,7 +442,7 @@ export function TransactionWorkspaceList({
   if (transactions.length === 0) {
     return (
       <div className="mt-4 rounded-xl border border-dashed border-slate-200 bg-white p-4 text-sm text-slate-500" data-transaction-workspaces="1">
-        No title transactions have been recorded for this vehicle yet. Use Add Another Title Transaction or Record Title Activity to create the first transaction.
+        No title transactions have been recorded for this vehicle yet. Use <strong className="font-semibold text-slate-700">+ New Title Transaction</strong> to create the first transaction.
       </div>
     );
   }
@@ -300,9 +450,17 @@ export function TransactionWorkspaceList({
   const workspaceTabs: Array<{ key: WorkspaceTab; label: string }> = [
     { key: "overview", label: "Overview" },
     { key: "documents", label: "Documents" },
+    { key: "bmv", label: "BMV Submission" },
     { key: "location", label: "Location & History" },
     { key: "activity", label: "Activity" },
     ...(canViewEarnings ? [{ key: "earnings" as const, label: "Earnings" }] : []),
+  ];
+  const filterTabs: Array<{ key: TransactionFilter; label: string }> = [
+    { key: "all", label: "All" },
+    { key: "active", label: "Active" },
+    { key: "needs_attention", label: "Needs Attention" },
+    { key: "submitted", label: "Submitted" },
+    { key: "completed", label: "Completed" },
   ];
 
   const current = selected ?? transactions[0];
@@ -315,43 +473,78 @@ export function TransactionWorkspaceList({
     <section id="title-transaction-workspaces" className="mt-4 scroll-mt-24" data-transaction-workspaces="1" data-workspace-vehicle-id={vehicleId}>
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
-          <h2 className="text-base font-bold tracking-tight text-slate-900">Title Transaction Workspaces</h2>
+          <h2 className="text-base font-bold tracking-tight text-slate-900">Title Transactions</h2>
           <p className="mt-0.5 text-xs text-slate-500">
-            Each transaction keeps its own transaction ID, type, status, documents, custody, activity and compensation. VIN is never used as the transaction identifier.
+            Select one transaction to work on it. Each transaction keeps its own ID, status, documents, custody and history.
           </p>
         </div>
         <Badge tone="slate">{transactions.length} transaction{transactions.length === 1 ? "" : "s"}</Badge>
       </div>
 
-      <div className="mt-3 grid grid-cols-1 gap-2 md:grid-cols-2" data-transaction-selector="1">
-        {transactions.map((tx) => {
-          const active = tx.id === current.id;
+      <div className="mt-3 flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter title transactions" data-transaction-filters="1">
+        {filterTabs.map((item) => {
+          const active = filter === item.key;
           return (
             <button
-              key={tx.id}
+              key={item.key}
               type="button"
-              onClick={() => openTransaction(tx.id)}
+              onClick={() => setFilter(item.key)}
               aria-pressed={active}
-              data-transaction-select={tx.id}
-              className={`min-w-0 rounded-xl border p-3 text-left transition-colors ${
-                active ? "border-brand-400 bg-brand-50/40" : "border-slate-200 bg-white hover:border-brand-300 hover:bg-slate-50"
+              data-transaction-filter={item.key}
+              className={`min-h-[36px] rounded-full border px-3 py-1 text-xs font-semibold transition-colors ${
+                active
+                  ? "border-brand-300 bg-brand-50 text-brand-800"
+                  : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
               }`}
             >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-mono text-xs font-bold text-brand-800">Transaction {tx.shortId}</span>
-                <Badge tone={tx.statusTone}>{tx.status}</Badge>
-              </div>
-              <p className="mt-1 break-words text-sm font-semibold text-slate-900">{tx.transactionType}</p>
-              <p className="mt-0.5 text-xs text-slate-500">
-                {formatDate(tx.date)} · {tx.categoryLabel} · {tx.dealership}
-              </p>
-              <p className="mt-0.5 break-words text-xs text-slate-600">
-                {tx.party} · Assigned {tx.assignedEmployee} · Title at {tx.physicalLocation}
-              </p>
-              <p className="mt-1 text-[11px] font-semibold text-brand-700">{active ? "Workspace open" : "Open transaction workspace →"}</p>
+              {item.label} <span className="ml-0.5 tabular-nums text-slate-400">{filterCounts[item.key]}</span>
             </button>
           );
         })}
+      </div>
+
+      <div className="mt-2 overflow-hidden rounded-xl border border-slate-200 bg-white" data-transaction-selector="1">
+        {visibleTransactions.length === 0 ? (
+          <p className="px-3 py-4 text-xs text-slate-500">No transactions match this filter.</p>
+        ) : (
+          <ul className="divide-y divide-slate-100">
+            {visibleTransactions.map((tx) => {
+              const active = tx.id === current.id;
+              return (
+                <li key={tx.id}>
+                  <button
+                    type="button"
+                    onClick={() => openTransaction(tx.id)}
+                    aria-pressed={active}
+                    data-transaction-select={tx.id}
+                    className={`flex w-full min-w-0 flex-col gap-1.5 px-3 py-3 text-left transition-colors sm:flex-row sm:items-center sm:justify-between ${
+                      active ? "bg-brand-50/50" : "bg-white hover:bg-slate-50"
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="break-words text-sm font-semibold text-slate-900">{tx.transactionType}</span>
+                        <span className="text-xs text-slate-500">
+                          {formatDate(tx.date)} · {tx.dealership}
+                          {dealNumber ? ` · Deal ${dealNumber}` : ""}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 break-words text-xs text-slate-600">
+                        {tx.party}
+                        {tx.categoryLabel ? ` · ${tx.categoryLabel}` : ""}
+                        <span className="block text-[11px] text-slate-500">Next: {tx.nextAction}</span>
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 flex-wrap items-center gap-2 sm:flex-col sm:items-end sm:gap-1">
+                      <Badge tone={tx.statusTone}>{tx.displayStatus}</Badge>
+                      <span className="font-mono text-[10px] text-slate-400">Tx {tx.shortId}{active ? " · open" : ""}</span>
+                    </div>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
       </div>
 
       <article
@@ -369,10 +562,9 @@ export function TransactionWorkspaceList({
             <p className="mt-0.5 break-all font-mono text-[11px] text-slate-500">Transaction ID {current.id}</p>
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
-            <Badge tone={current.statusTone}>{current.status}</Badge>
+            <Badge tone={current.statusTone}>{current.displayStatus}</Badge>
             {current.bmv ? <Badge tone="blue">BMV: {current.bmv.statusLabel}</Badge> : null}
             {current.categoryLabel ? <Badge tone="slate">{current.categoryLabel}</Badge> : null}
-            <Badge tone="purple">{current.currentStageLabel}</Badge>
           </div>
         </div>
 
@@ -387,7 +579,7 @@ export function TransactionWorkspaceList({
               <button
                 type="button"
                 className="btn-primary btn-sm shrink-0"
-                onClick={() => document.getElementById("title-operations")?.scrollIntoView({ block: "start" })}
+                onClick={() => openAdvancedControls()}
                 data-transaction-primary-action
               >
                 {current.nextAction}
@@ -400,7 +592,7 @@ export function TransactionWorkspaceList({
             </p>
           ) : null}
           <p className="mt-1">
-            Processing status: <span className="font-semibold">{current.status}</span> · Physical title location:{" "}
+            Status: <span className="font-semibold">{current.displayStatus}</span> · Physical title location:{" "}
             <span className="font-semibold">{current.physicalLocation}</span> · Custodian:{" "}
             <span className="font-semibold">{current.custodian}</span> · Assigned:{" "}
             <span className="font-semibold">{current.assignedEmployee}</span>
@@ -435,14 +627,14 @@ export function TransactionWorkspaceList({
 
         <div id="transaction-tab-overview" role="tabpanel" aria-labelledby="transaction-tab-button-overview" hidden={tab !== "overview"} className="mt-3">
           <dl className="grid grid-cols-1 gap-x-5 gap-y-3 min-[380px]:grid-cols-2 lg:grid-cols-4">
-            <Field label="Transaction ID"><span className="break-all font-mono text-xs">{current.id}</span></Field>
             <Field label="Transaction type">{current.transactionType}</Field>
-            <Field label="Current stage">{current.currentStageLabel}</Field>
-            <Field label="Processing status">{current.status}</Field>
-            <Field label="State">{current.state || "—"}</Field>
+            <Field label="Processing status">{current.displayStatus}</Field>
             <Field label="Dealership">{current.dealership}</Field>
+            <Field label="Deal number">{dealNumber || "—"}</Field>
+            <Field label="State">{current.state || "—"}</Field>
             <Field label="Assigned employee">{current.assignedEmployee}</Field>
-            <Field label="Responsible employee">{current.responsibleEmployee}</Field>
+            <Field label="Physical title location">{current.physicalLocation}</Field>
+            <Field label="Current custodian">{current.custodian}</Field>
             <Field label="Customer / dealer">
               {current.customerId ? (
                 <Link href={`/customers/${current.customerId}`} className="font-semibold text-brand-700 hover:underline">
@@ -453,18 +645,7 @@ export function TransactionWorkspaceList({
               )}
               {current.partyType ? <span className="text-slate-500"> ({current.partyType})</span> : null}
             </Field>
-            <Field label="Current title holder">{current.holder}</Field>
-            <Field label="Physical title location">{current.physicalLocation}</Field>
-            <Field label="Current custodian">{current.custodian}</Field>
-            <Field label="Next required action">
-              {current.nextAction}
-              {current.nextActionIsOverride ? <span className="block text-[11px] text-amber-700">Override · recommended: {current.recommendedNextAction}</span> : null}
-            </Field>
-            <Field label="Current blocker">{current.blocker || "None"}</Field>
-            <Field label="Waiting on">
-              {current.waitingOn ? current.waitingOn.replace(/_/g, " ") : "Not waiting on anyone"}
-              {current.waitingReason ? <span className="block text-xs text-slate-500">{current.waitingReason}</span> : null}
-            </Field>
+            <Field label="Current stage">{current.currentStageLabel}</Field>
             <Field label="Follow-up date">{current.followUpDate ? formatDate(current.followUpDate) : "—"}</Field>
             <Field label="Applicable deadline">
               {current.deadline ? (
@@ -481,8 +662,34 @@ export function TransactionWorkspaceList({
                 "—"
               )}
             </Field>
-            <Field label="Last meaningful activity">{formatDateTime(current.lastMeaningfulActivity)}</Field>
           </dl>
+          <details className="mt-3 rounded-lg border border-slate-200 bg-slate-50/60 px-3 py-2" data-transaction-advanced>
+            <summary className="cursor-pointer text-xs font-semibold text-slate-700">More transaction details</summary>
+            <dl className="mt-3 grid grid-cols-1 gap-x-5 gap-y-3 min-[380px]:grid-cols-2 lg:grid-cols-4">
+              <Field label="Transaction ID"><span className="break-all font-mono text-xs">{current.id}</span></Field>
+              <Field label="Responsible employee">{current.responsibleEmployee}</Field>
+              <Field label="Current title holder">{current.holder}</Field>
+              <Field label="Next required action">
+                {current.nextAction}
+                {current.nextActionIsOverride ? <span className="block text-[11px] text-amber-700">Override · recommended: {current.recommendedNextAction}</span> : null}
+              </Field>
+              <Field label="Current blocker">{current.blocker || "None"}</Field>
+              <Field label="Waiting on">
+                {current.waitingOn ? current.waitingOn.replace(/_/g, " ") : "Not waiting on anyone"}
+                {current.waitingReason ? <span className="block text-xs text-slate-500">{current.waitingReason}</span> : null}
+              </Field>
+              <Field label="Last meaningful activity">{formatDateTime(current.lastMeaningfulActivity)}</Field>
+            </dl>
+          </details>
+          {canEdit ? (
+            <TransactionUpdateForm
+              key={current.id}
+              vehicleId={vehicleId}
+              transaction={current}
+              employees={employees}
+              onSaved={() => router.refresh()}
+            />
+          ) : null}
           {current.notes ? (
             <p className="mt-3 whitespace-pre-wrap rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">{current.notes}</p>
           ) : null}
@@ -556,7 +763,7 @@ export function TransactionWorkspaceList({
           <div className="flex flex-wrap gap-2 text-xs" data-transaction-document-summary>
             <Badge tone="slate">Required {documentSummary.required}</Badge>
             <Badge tone="green">Received {documentSummary.uploaded}</Badge>
-            <Badge tone={documentSummary.missing > 0 ? "red" : "green"}>Missing {documentSummary.missing}</Badge>
+            <Badge tone={documentSummary.missing > 0 ? "yellow" : "green"}>Needed {documentSummary.missing}</Badge>
             <Badge tone={documentSummary.rejected > 0 ? "red" : "slate"}>Rejected {documentSummary.rejected}</Badge>
             <Badge tone="green">Accepted {documentSummary.accepted}</Badge>
           </div>
@@ -566,7 +773,7 @@ export function TransactionWorkspaceList({
               {current.checklist.map((item) => (
                 <li key={item.key} className="rounded-lg border border-slate-200 p-2.5 text-xs">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <Badge tone={checklistTone(item.status)}>{checklistLabel(item.status)}</Badge>
+                    <Badge tone={checklistBadgeTone(item.status, item.required)}>{checklistLabel(item.status, item.required)}</Badge>
                     <span className="font-semibold text-slate-900">{item.name}</span>
                     <span className="text-[10px] uppercase tracking-wide text-slate-400">{item.required ? "Required" : "Optional"}</span>
                   </div>
@@ -627,6 +834,79 @@ export function TransactionWorkspaceList({
           ) : null}
         </div>
 
+        <div id="transaction-tab-bmv" role="tabpanel" aria-labelledby="transaction-tab-button-bmv" hidden={tab !== "bmv"} className="mt-3 space-y-3" data-transaction-bmv="1">
+          <div className="rounded-lg border border-blue-200 bg-blue-50/40 p-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-600">BMV submission &amp; processing</h4>
+              <Badge tone={current.bmv ? "blue" : "slate"}>{current.bmv?.statusLabel || "Not submitted"}</Badge>
+            </div>
+            {current.bmv ? (
+              <dl className="mt-2 grid grid-cols-1 gap-x-5 gap-y-2 min-[380px]:grid-cols-2 lg:grid-cols-4">
+                <Field label="BMV location">{current.bmv.office || "—"}</Field>
+                <Field label="Submission date">{formatDate(current.bmv.submissionDate)}</Field>
+                <Field label="Employee who submitted">{current.bmv.submittedBy || "—"}</Field>
+                <Field label="Submission method">{current.bmv.receiptNumber || current.bmv.confirmationNumber ? "Receipt recorded" : "Not recorded"}</Field>
+                <Field label="Receipt / reference">{current.bmv.confirmationNumber || current.bmv.receiptNumber || current.receiptNumber || current.submissionReference || "—"}</Field>
+                <Field label="Fees">{current.bmv.feesAmount !== null ? formatMoney(current.bmv.feesAmount) : "—"}</Field>
+                <Field label="BMV result">{current.bmv.statusLabel}</Field>
+              </dl>
+            ) : (
+              <p className="mt-2 text-slate-600">No BMV submission is recorded for this transaction yet. Keep collecting documents, then record the submission when ready.</p>
+            )}
+            {current.bmv?.reviewFlagReason ? <p className="mt-2 font-medium text-red-700">Correction or review note: {current.bmv.reviewFlagReason}</p> : null}
+            {canEdit ? (
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <button type="button" className="btn-secondary btn-sm" onClick={() => openAdvancedControls()} data-open-bmv-controls>
+                  Record BMV response, receipt or proof
+                </button>
+                <span className="text-[11px] text-slate-500">Opens the existing BMV recording controls below.</span>
+              </div>
+            ) : null}
+          </div>
+
+          <div>
+            <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+              BMV submission history for this vehicle ({submissions.length})
+            </h4>
+            {submissions.length === 0 ? (
+              <p className="mt-1 rounded-lg border border-dashed border-slate-200 px-3 py-3 text-xs text-slate-500">No submission attempts have been recorded yet. Previous attempts are kept in history and never overwritten.</p>
+            ) : (
+              <ol className="mt-2 space-y-2">
+                {submissions.map((row, index) => {
+                  const id = submissionValue(row, "id") || `submission-${index}`;
+                  const txId = submissionValue(row, "title_transaction_id");
+                  const status = submissionValue(row, "bmv_status") || "submitted";
+                  const reference = submissionValue(row, "confirmation_number") || submissionValue(row, "receipt_number");
+                  const reason = submissionValue(row, "review_flag_reason") || submissionValue(row, "reversal_reason");
+                  const canOpen = Boolean(txId) && transactions.some((tx) => tx.id === txId);
+                  return (
+                    <li key={id} className="rounded-lg border border-slate-200 bg-white p-2.5 text-xs" data-bmv-submission={id}>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Badge tone={BMV_SUBMISSION_STATUSES.tone(status)}>{BMV_SUBMISSION_STATUSES.label(status)}</Badge>
+                          <span className="font-semibold text-slate-900">{formatDate(submissionValue(row, "submission_date"))}</span>
+                          <span className="text-slate-500">{submissionValue(row, "bmv_location_name") || "BMV office not recorded"}</span>
+                        </div>
+                        {canOpen ? (
+                          <button type="button" className="text-xs font-semibold text-brand-700 hover:underline" onClick={() => { openTransaction(txId); setTab("bmv"); }}>
+                            Open attempt
+                          </button>
+                        ) : null}
+                      </div>
+                      <p className="mt-1 text-slate-600">
+                        Submitted by {submissionValue(row, "submitted_by_name") || "—"}
+                        {reference ? ` · Reference ${reference}` : ""}
+                        {submissionValue(row, "fees_amount") ? ` · Fees ${formatMoney(Number(submissionValue(row, "fees_amount")))}` : ""}
+                      </p>
+                      {reason ? <p className="mt-1 text-red-700">Reason: {reason}</p> : null}
+                    </li>
+                  );
+                })}
+              </ol>
+            )}
+          </div>
+        </div>
+
         <div id="transaction-tab-location" role="tabpanel" aria-labelledby="transaction-tab-button-location" hidden={tab !== "location"} className="mt-3 space-y-3" data-transaction-location>
           <dl className="grid grid-cols-1 gap-x-5 gap-y-3 min-[380px]:grid-cols-2 lg:grid-cols-4">
             <Field label="Physical title location">
@@ -642,7 +922,7 @@ export function TransactionWorkspaceList({
           {canEdit ? (
             <p className="text-xs text-slate-600">
               Custody changes separately from processing status.{" "}
-              <button type="button" className="font-semibold text-brand-700 hover:underline" onClick={() => document.getElementById("mv-location")?.scrollIntoView({ block: "center" })}>
+              <button type="button" className="font-semibold text-brand-700 hover:underline" onClick={() => openAdvancedControls("mv-location")}>
                 Record a title movement →
               </button>
             </p>
@@ -710,20 +990,6 @@ export function TransactionWorkspaceList({
             </ol>
           )}
 
-          {current.bmv ? (
-            <div className="mt-3 rounded-lg border border-blue-200 bg-blue-50/40 p-3 text-xs">
-              <h4 className="font-semibold text-slate-900">BMV submission details</h4>
-              <dl className="mt-2 grid grid-cols-1 gap-x-4 gap-y-2 min-[380px]:grid-cols-2">
-                <Field label="BMV office">{current.bmv.office || "—"}</Field>
-                <Field label="Submission date">{formatDate(current.bmv.submissionDate)}</Field>
-                <Field label="Submitted by">{current.bmv.submittedBy || "—"}</Field>
-                <Field label="Result">{current.bmv.statusLabel}</Field>
-                <Field label="Submission reference">{current.bmv.confirmationNumber || current.bmv.receiptNumber || current.receiptNumber || current.submissionReference || "—"}</Field>
-                <Field label="Fees">{current.bmv.feesAmount !== null ? formatMoney(current.bmv.feesAmount) : "—"}</Field>
-              </dl>
-              {current.bmv.reviewFlagReason ? <p className="mt-1 text-red-700">Review: {current.bmv.reviewFlagReason}</p> : null}
-            </div>
-          ) : null}
         </div>
 
         {canViewEarnings ? (

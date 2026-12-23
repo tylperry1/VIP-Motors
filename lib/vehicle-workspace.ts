@@ -118,6 +118,14 @@ export type VehicleWorkspaceTransaction = {
   assignedEmployeeId: string | null;
   responsibleEmployee: string;
   status: string;
+  /** Clear user-facing status mapped from the existing internal status. */
+  displayStatus: string;
+  /** Internal workflow value used by the transaction update control. */
+  workflowStatus: string;
+  processingStatusInternal: string | null;
+  nextRequiredAction: string | null;
+  completedAt: string | null;
+  needsAttention: boolean;
   statusTone: "slate" | "blue" | "green" | "yellow" | "red" | "purple";
   currentStage: string;
   currentStageLabel: string;
@@ -195,6 +203,42 @@ function transactionStatus(
   return { label: "Recorded", tone: "slate" };
 }
 
+function friendlyDisplayStatus(
+  tx: TitleTransaction,
+  bmvStatus: string | null,
+  latestProcessing: string | null,
+  isLatest: boolean,
+  insuranceStage: string | null,
+): string {
+  if (insuranceStage) {
+    if (["bmv_rejected", "exception_needs_attention"].includes(insuranceStage)) return "Correction Needed";
+    if (["submitted_to_bmv", "bmv_pending"].includes(insuranceStage)) return insuranceStage === "bmv_pending" ? "Awaiting BMV" : "Submitted";
+    if (["bmv_approved", "awaiting_return", "returned_to_dealership", "ready_for_filing", "filed_stored", "completed"].includes(insuranceStage)) {
+      return ["filed_stored", "completed"].includes(insuranceStage) ? "Completed" : "Awaiting Title Return";
+    }
+    if (["awaiting_original_title", "title_documents_requested", "awaiting_documents", "disposition_confirmed", "final_disposition_recorded"].includes(insuranceStage)) return "Documents Needed";
+    return "New";
+  }
+  if (bmvStatus === "rejected") return "Correction Needed";
+  if (bmvStatus === "submitted") return "Submitted";
+  if (bmvStatus === "pending") return "Awaiting BMV";
+  if (bmvStatus === "approved" || bmvStatus === "completed") {
+    return tx.transaction_type === "bmv_return" ? "Completed" : "Awaiting Title Return";
+  }
+  if (tx.transaction_type === "bmv_return") return "Completed";
+  if (tx.transaction_type === "customer_title_transfer") return "Completed";
+  if (!isLatest) return "Completed";
+  if (["completed", "filed_stored"].includes(String(latestProcessing ?? ""))) return "Completed";
+  if (["bmv_rejected", "exception_needs_attention"].includes(String(latestProcessing ?? ""))) return "Correction Needed";
+  if (latestProcessing === "submitted_to_bmv") return "Submitted";
+  if (latestProcessing === "bmv_pending") return "Awaiting BMV";
+  if (["bmv_approved", "awaiting_return", "returned_to_dealership", "ready_for_filing"].includes(String(latestProcessing ?? ""))) return "Awaiting Title Return";
+  if (["in_progress", "ready_for_processing"].includes(String(latestProcessing ?? ""))) return "In Progress";
+  if (["ready_for_bmv", "title_received"].includes(String(latestProcessing ?? ""))) return "Ready for BMV";
+  if (["awaiting_original_title", "awaiting_documents", "title_documents_requested"].includes(String(latestProcessing ?? ""))) return "Documents Needed";
+  return "New";
+}
+
 function textOrNull(value: unknown): string | null {
   return value === null || value === undefined || String(value).trim() === "" ? null : String(value);
 }
@@ -267,6 +311,23 @@ function mapInsurance(detail: InsuranceDetail): WorkspaceInsurance {
  * existing transaction, movement, BMV submission, insurance claim and earnings
  * records. The transaction UUID is always the identity key; VIN is never used.
  */
+function toneForDisplayStatus(status: string): VehicleWorkspaceTransaction["statusTone"] {
+  if (status === "Completed") return "green";
+  if (status === "Correction Needed") return "red";
+  if (status === "Documents Needed" || status === "Awaiting Title Return") return "yellow";
+  if (status === "In Progress" || status === "Ready for BMV" || status === "Submitted" || status === "Awaiting BMV") return "blue";
+  return "slate";
+}
+
+type WorkspaceTransactionEvent = {
+  id: string;
+  transaction_id: string;
+  event_type: string;
+  description: string;
+  actor_name: string | null;
+  created_at: string;
+};
+
 export function buildVehicleWorkspaceTransactions(input: {
   transactions: TitleTransaction[];
   bundle: TitleOperationsBundle;
@@ -274,8 +335,9 @@ export function buildVehicleWorkspaceTransactions(input: {
   earnings: WorkspaceEarningRow[];
   canViewEarnings: boolean;
   insuranceDetails?: InsuranceDetail[];
+  transactionEvents?: WorkspaceTransactionEvent[];
 }): VehicleWorkspaceTransaction[] {
-  const { transactions, bundle, deadlines, earnings, canViewEarnings, insuranceDetails = [] } = input;
+  const { transactions, bundle, deadlines, earnings, canViewEarnings, insuranceDetails = [], transactionEvents = [] } = input;
   const latestId = transactions.length > 0 ? transactions[transactions.length - 1].id : null;
   const submissions = bundle.submissions as Array<Record<string, unknown>>;
   const checklistItems = bundle.checklist.items;
@@ -286,13 +348,23 @@ export function buildVehicleWorkspaceTransactions(input: {
     const insurance = rawInsurance ? mapInsurance(rawInsurance) : null;
     const submission = submissions.find((row) => String(row.title_transaction_id || "") === tx.id) ?? null;
     const bmvStatus = submission ? String(submission.bmv_status || "submitted") : null;
-    const baseStatus = transactionStatus(tx, bmvStatus, bundle.vehicle.processing_status, isLatest);
+    const perTxStatus = tx.processing_status ?? null;
+    const workflowStatus = insurance?.stage ?? perTxStatus ?? bundle.vehicle.processing_status;
+    const statusIsLatest = perTxStatus ? true : isLatest;
+    const baseStatus = transactionStatus(tx, bmvStatus, workflowStatus, statusIsLatest);
     const status = insurance
       ? {
           label: insurance.stageLabel,
           tone: (TITLE_PROCESSING_STATUSES.tone(insurance.stage) || "blue") as VehicleWorkspaceTransaction["statusTone"],
         }
       : baseStatus;
+    const displayStatus = friendlyDisplayStatus(
+      tx,
+      bmvStatus,
+      workflowStatus,
+      statusIsLatest,
+      insurance?.stage ?? null,
+    );
     const linkedDeadline = tx.customer_transfer_id ? deadlines.find((item) => item.id === tx.customer_transfer_id) ?? null : null;
     const deadline = linkedDeadline?.target_completion_date || (isLatest && !insurance ? bundle.vehicle.action_due_date : null);
     const deadlineLabel = linkedDeadline
@@ -345,23 +417,32 @@ export function buildVehicleWorkspaceTransactions(input: {
     );
     const effectiveStatus = insurance
       ? insurance.stage
-      : isLatest
-        ? bundle.vehicle.processing_status
-        : bmvStatus === "rejected"
-          ? "bmv_rejected"
-          : ["submitted", "pending"].includes(String(bmvStatus))
-            ? "submitted_to_bmv"
-            : bmvStatus === "approved"
-              ? "awaiting_return"
-              : "completed";
+      : perTxStatus
+        ? perTxStatus
+        : isLatest
+          ? bundle.vehicle.processing_status
+          : bmvStatus === "rejected"
+            ? "bmv_rejected"
+            : ["submitted", "pending"].includes(String(bmvStatus))
+              ? "submitted_to_bmv"
+              : bmvStatus === "approved"
+                ? "awaiting_return"
+                : "completed";
     const physicalLocation = insurance?.physicalTitleLocation || tx.new_location || (isLatest ? bundle.vehicle.physical_location : null) || "Unknown Location";
     const locationVerified = insurance
       ? Boolean(insurance.physicalTitleLocation && !/unknown|needs verification/i.test(insurance.physicalTitleLocation))
       : isLatest
         ? Boolean(bundle.vehicle.physical_location_verified && !/unknown|needs verification/i.test(physicalLocation))
         : Boolean(tx.new_location && !/unknown|needs verification/i.test(tx.new_location));
-    const assignedEmployeeId = insurance?.assignedEmployeeId ?? (isLatest ? bundle.vehicle.assigned_employee_id : null);
-    const assignedEmployee = insurance?.assignedEmployeeName || (isLatest ? bundle.vehicle.assigned_employee_name : tx.created_by_name) || "Unassigned";
+    const assignedEmployeeId =
+      insurance?.assignedEmployeeId ??
+      tx.assigned_employee_id ??
+      (isLatest && !perTxStatus ? bundle.vehicle.assigned_employee_id : null);
+    const assignedEmployee =
+      insurance?.assignedEmployeeName ||
+      tx.assigned_employee_name ||
+      (perTxStatus ? "Unassigned" : (isLatest ? bundle.vehicle.assigned_employee_name : tx.created_by_name)) ||
+      "Unassigned";
     const engine = recommendNextAction({
       transactionType: tx.transaction_type,
       titleTransactionType: tx.title_transaction_type || bundle.vehicle.title_transaction_type,
@@ -396,7 +477,10 @@ export function buildVehicleWorkspaceTransactions(input: {
             missingDocuments: insuranceMissing,
           }
         : null,
-      completed: !isLatest && !insurance && !bmvStatus,
+      completed:
+        perTxStatus !== null
+          ? ["completed", "filed_stored"].includes(perTxStatus)
+          : !isLatest && !insurance && !bmvStatus,
     });
 
     const mappedMovements: WorkspaceMovement[] = movementRows.map((movement) => ({
@@ -458,6 +542,15 @@ export function buildVehicleWorkspaceTransactions(input: {
           ]
         : []),
       ...insuranceActivity,
+      ...transactionEvents
+        .filter((event) => event.transaction_id === tx.id)
+        .map((event) => ({
+          id: `event-${event.id}`,
+          label: event.event_type.replace(/_/g, " "),
+          detail: event.description,
+          at: event.created_at,
+          actor: event.actor_name,
+        })),
       ...txEarnings.map((row) => ({
         id: `earning-${row.submission_id}`,
         label: "Compensation record",
@@ -480,15 +573,23 @@ export function buildVehicleWorkspaceTransactions(input: {
         assignedEmployee: item.assigned_employee_name,
       }));
 
+    const useCategoryAsType =
+      !insurance && Boolean(tx.title_transaction_type) &&
+      ["title_registration", "title_reassignment", "repossession_title_processing"].includes(tx.transaction_type);
+    const typeLabel = insurance
+      ? "Insurance Total Loss"
+      : TITLE_TRANSACTION_TYPES.label(tx.transaction_type);
+    const rawCategoryLabel = insurance
+      ? TITLE_TRANSACTION_CATEGORIES.label("insurance_total_loss")
+      : tx.title_transaction_type
+        ? TITLE_TRANSACTION_CATEGORIES.label(tx.title_transaction_type)
+        : "Title transaction";
+    const displayTypeLabel = useCategoryAsType ? rawCategoryLabel : typeLabel;
     return {
       id: tx.id,
       shortId: tx.id.slice(0, 8),
-      transactionType: insurance ? "Insurance Total Loss" : TITLE_TRANSACTION_TYPES.label(tx.transaction_type),
-      categoryLabel: insurance
-        ? TITLE_TRANSACTION_CATEGORIES.label("insurance_total_loss")
-        : tx.title_transaction_type
-          ? TITLE_TRANSACTION_CATEGORIES.label(tx.title_transaction_type)
-          : "Title transaction",
+      transactionType: displayTypeLabel,
+      categoryLabel: rawCategoryLabel === displayTypeLabel ? "" : rawCategoryLabel,
       date: tx.transaction_date,
       state: tx.destination_state || bundle.vehicle.title_state || null,
       dealership: tx.dealership_location_name || bundle.vehicle.dealership_location || "Unassigned",
@@ -499,24 +600,30 @@ export function buildVehicleWorkspaceTransactions(input: {
       assignedEmployeeId,
       responsibleEmployee: assignedEmployee,
       status: status.label,
-      statusTone: status.tone,
+      displayStatus,
+      workflowStatus: String(workflowStatus ?? ""),
+      processingStatusInternal: perTxStatus,
+      nextRequiredAction: tx.next_required_action ?? null,
+      completedAt: tx.completed_at ?? null,
+      needsAttention: displayStatus === "Correction Needed" || openExceptions.length > 0 || Boolean(engine.blocker),
+      statusTone: toneForDisplayStatus(displayStatus),
       currentStage: engine.stage,
       currentStageLabel: engine.stageLabel,
       holder: insurance?.currentTitleHolder || tx.new_holder || tx.previous_holder || bundle.vehicle.title_holder || "—",
       physicalLocation,
       physicalLocationVerified: locationVerified,
       custodian: insurance?.physicalTitleLocation ? bundle.vehicle.physical_custodian || "—" : tx.received_by || tx.new_holder || bundle.vehicle.physical_custodian || "—",
-      nextAction: engine.action,
+      nextAction: tx.next_required_action || engine.action,
       recommendedNextAction: engine.recommendedAction,
-      nextActionIsOverride: engine.isOverride,
-      nextActionOverrideReason: engine.overrideReason,
-      nextActionReason: engine.reason,
+      nextActionIsOverride: Boolean(tx.next_required_action) || engine.isOverride,
+      nextActionOverrideReason: tx.next_required_action ? "Custom next action recorded on this transaction." : engine.overrideReason,
+      nextActionReason: tx.next_required_action ? "Next action set on this transaction." : engine.reason,
       blocker: engine.blocker,
       waitingOn: engine.waitingOn,
       waitingReason: isLatest && !insurance ? bundle.vehicle.waiting_reason : null,
       actionDueDate: engine.deadline,
       isLatest,
-      followUpDate: engine.followUpDate,
+      followUpDate: tx.follow_up_date ?? engine.followUpDate,
       deadline,
       deadlineLabel,
       lastActivity: tx.created_at,

@@ -785,8 +785,10 @@ async function outstandingRequiredDocuments(
         AND NOT EXISTS (
           SELECT 1 FROM attachments a
            WHERE a.deleted_at IS NULL
-             AND a.entity_type = 'title_transaction'
-             AND a.entity_id IN (SELECT id FROM title_transactions WHERE vehicle_id = $1 AND deleted_at IS NULL)
+             AND ((a.entity_type = 'vehicle' AND a.entity_id = $1)
+               OR (a.entity_type = 'title_record' AND a.entity_id IN (SELECT id FROM title_records WHERE vehicle_id = $1))
+               OR (a.entity_type = 'title_transaction'
+                   AND a.entity_id IN (SELECT id FROM title_transactions WHERE vehicle_id = $1 AND deleted_at IS NULL)))
              AND (a.original_filename ILIKE '%' || r.name || '%' OR LOWER(r.name) = ANY(ARRAY['poa','power of attorney']))
         )
      UNION
@@ -798,8 +800,10 @@ async function outstandingRequiredDocuments(
         AND NOT EXISTS (
           SELECT 1 FROM attachments a
            WHERE a.deleted_at IS NULL
-             AND a.entity_type = 'title_transaction'
-             AND a.entity_id IN (SELECT id FROM title_transactions WHERE vehicle_id = $1 AND deleted_at IS NULL)
+             AND ((a.entity_type = 'vehicle' AND a.entity_id = $1)
+               OR (a.entity_type = 'title_record' AND a.entity_id IN (SELECT id FROM title_records WHERE vehicle_id = $1))
+               OR (a.entity_type = 'title_transaction'
+                   AND a.entity_id IN (SELECT id FROM title_transactions WHERE vehicle_id = $1 AND deleted_at IS NULL)))
              AND a.original_filename ILIKE '%' || req.name || '%'
         )
       ORDER BY name`,

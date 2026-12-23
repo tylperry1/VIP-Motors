@@ -109,6 +109,14 @@ export type TitleTransaction = {
   receipt_date: string | null;
   return_date: string | null;
   notes: string | null;
+  processing_status: string | null;
+  assigned_employee_id: string | null;
+  assigned_employee_name?: string | null;
+  next_required_action: string | null;
+  follow_up_date: string | null;
+  status_entered_at: string | null;
+  completed_at: string | null;
+  completed_by: string | null;
   created_by_name: string | null;
   created_at: string;
   attachments: TransactionAttachment[];
@@ -298,6 +306,7 @@ export async function listTitleTransactions(
             COALESCE(t.bmv_location_zip_snapshot, b.zip) AS bmv_location_zip,
             COALESCE(t.bmv_location_phone_snapshot, b.phone) AS bmv_location_phone,
             u.name AS created_by_name,
+            au.name AS assigned_employee_name,
             COALESCE((
               SELECT json_agg(json_build_object(
                 'id', a.id,
@@ -317,6 +326,7 @@ export async function listTitleTransactions(
        LEFT JOIN bmv_locations b ON b.id = t.bmv_location_id
        LEFT JOIN locations dl ON dl.id = t.dealership_location_id
        LEFT JOIN users u ON u.id = t.created_by
+       LEFT JOIN users au ON au.id = t.assigned_employee_id
       WHERE t.vehicle_id = $1 AND t.deleted_at IS NULL
         AND (t.excluded_at IS NULL OR t.transaction_type <> 'bmv_submission')
         AND ${scope.sql}
@@ -561,6 +571,11 @@ export async function createTitleTransaction(
 ): Promise<TitleTransaction> {
   if (!isUuid(vehicleId)) throw new ApiError(404, "Vehicle not found.");
   const editingRequested = Boolean(options.editingSubmissionId && isUuid(options.editingSubmissionId));
+  const startNewWork = body.start_new_work === true || body.startNewWork === true;
+  const requestedAssignedId = optionalText(body.assigned_employee_id);
+  if (requestedAssignedId && !isUuid(requestedAssignedId)) {
+    throw new ApiError(400, "Select a valid employee.", { assigned_employee_id: "Employee not found." });
+  }
   const validation = validateTransactionInput(body, { editing: editingRequested });
   if (!validation.ok) {
     throw new ApiError(400, "Please correct the highlighted fields.", validation.errors);
@@ -713,6 +728,18 @@ export async function createTitleTransaction(
       values.return_date ??
       (values.transaction_type === "bmv_return" ? values.transaction_date : null);
 
+    let assignedEmployeeId: string | null = null;
+    if (requestedAssignedId) {
+      const employee = await client.query<{ id: string }>(
+        "SELECT id FROM users WHERE id = $1 AND is_active = true LIMIT 1",
+        [requestedAssignedId],
+      );
+      if (!employee.rows[0]) {
+        throw new ApiError(400, "Select a valid employee.", { assigned_employee_id: "Employee not found." });
+      }
+      assignedEmployeeId = employee.rows[0].id;
+    }
+
     // Employee who submitted the title to the BMV. Defaults to the signed-in user.
     let submittedById = values.transaction_type === "bmv_submission" ? values.submitted_by ?? userId : null;
     if (submittedById) {
@@ -831,12 +858,38 @@ export async function createTitleTransaction(
       dealer_handoff: "awaiting_return",
       title_sent: "awaiting_return",
     };
-    const nextProcessingStage = stageForTransaction[values.transaction_type];
+    // A guided new-title-transaction form starts a new active work item.
+    // Stage-specific rules (receipt, BMV submission, transfer completion) are
+    // kept; otherwise the record moves to Documents Needed instead of keeping
+    // a previous completed stage from an older transaction.
+    const nextProcessingStage = stageForTransaction[values.transaction_type] ?? (startNewWork ? "awaiting_documents" : undefined);
+    // Independent transaction status. Legacy rows remain NULL and use the
+    // existing title-record fallback in the workspace.
+    const initialTxStatus =
+      values.transaction_type === "customer_title_transfer" ? "completed" :
+      values.transaction_type === "bmv_submission" ? "submitted_to_bmv" :
+      values.transaction_type === "bmv_return" ? "completed" :
+      values.transaction_type === "title_received" ? "title_received" :
+      values.transaction_type === "dealer_handoff" || values.transaction_type === "title_sent" ? "awaiting_return" :
+      stageForTransaction[values.transaction_type] ??
+      (startNewWork ? "awaiting_documents" :
+        values.transaction_type === "title_reassignment" && !values.title_transaction_type && body.title_work_required === false ? "completed" : null);
+    await client.query(
+      `UPDATE title_transactions
+          SET processing_status = $2::text,
+              status_entered_at = CASE WHEN $2::text IS NOT NULL THEN now() ELSE NULL END,
+              completed_at = CASE WHEN $2::text IN ('completed', 'filed_stored') THEN now() ELSE NULL END,
+              completed_by = CASE WHEN $2::text IN ('completed', 'filed_stored') THEN $3::uuid ELSE NULL END,
+              assigned_employee_id = $4::uuid
+        WHERE id = $1`,
+      [txId, initialTxStatus, userId, assignedEmployeeId],
+    );
     const handoffRequired = values.transaction_type === "title_sent" || values.transaction_type === "dealer_handoff";
     if (movementTypes.includes(values.transaction_type)) {
       await client.query(
         `UPDATE title_records
             SET processing_status = COALESCE($2, processing_status),
+                status_entered_at = CASE WHEN $2 IS NOT NULL AND $2 <> processing_status THEN now() ELSE status_entered_at END,
                 previous_physical_location = physical_location,
                 previous_physical_custodian = physical_custodian,
                 physical_location = COALESCE(NULLIF($3, ''), physical_location),
@@ -873,6 +926,15 @@ export async function createTitleTransaction(
           userId,
           null,
         ],
+      );
+    } else if (startNewWork && nextProcessingStage) {
+      await client.query(
+        `UPDATE title_records
+            SET processing_status = $2,
+                status_entered_at = CASE WHEN processing_status <> $2 THEN now() ELSE status_entered_at END,
+                updated_at = now()
+          WHERE id = $1`,
+        [current.id, nextProcessingStage],
       );
     }
 
@@ -1196,7 +1258,10 @@ export type WorkspaceTitleTransaction = {
   submission_reference: string | null;
   notes: string | null;
   processing_status: string | null;
+  assigned_employee_id: string | null;
   assigned_employee_name: string | null;
+  next_required_action: string | null;
+  follow_up_date: string | null;
   created_by_name: string | null;
   attachment_count: number;
   created_at: string;
@@ -1210,6 +1275,8 @@ export async function listTitleTransactionsWorkspace(
     page?: number;
     pageSize?: number;
     sort?: string;
+    transactionScope?: "active" | "needs_attention" | "completed";
+    transactionType?: string;
   } = {},
 ): Promise<{ transactions: WorkspaceTitleTransaction[]; total: number; page: number; pageSize: number; totalPages: number }> {
   const search = (filters.search ?? "").trim().slice(0, 100);
@@ -1234,6 +1301,21 @@ export async function listTitleTransactionsWorkspace(
         : filters.sort === "vin"
           ? "v.vin ASC, t.transaction_date DESC"
           : "t.transaction_date DESC, t.created_at DESC";
+  const extraClauses: string[] = [];
+  const effectiveStatusSql = "COALESCE(t.processing_status, tr.processing_status)";
+  if (filters.transactionScope === "active") {
+    extraClauses.push(`AND ${effectiveStatusSql} IS NOT NULL AND ${effectiveStatusSql} NOT IN ('completed', 'filed_stored', 'cancelled')`);
+  } else if (filters.transactionScope === "completed") {
+    extraClauses.push(`AND (${effectiveStatusSql} IN ('completed', 'filed_stored') OR t.completed_at IS NOT NULL)`);
+  } else if (filters.transactionScope === "needs_attention") {
+    extraClauses.push(`AND (${effectiveStatusSql} IN ('bmv_rejected', 'exception_needs_attention', 'awaiting_original_title')
+      OR EXISTS (SELECT 1 FROM title_exceptions x WHERE x.vehicle_id = v.id AND x.status = 'open')
+      OR EXISTS (SELECT 1 FROM title_bmv_submissions rs WHERE rs.vehicle_id = v.id AND rs.bmv_status = 'rejected'))`);
+  }
+  if (filters.transactionType) {
+    params.push(filters.transactionType);
+    extraClauses.push(`AND t.title_transaction_type = $${params.length}`);
+  }
   const where = `
     FROM title_transactions t
     JOIN vehicles v ON v.id = t.vehicle_id
@@ -1242,19 +1324,22 @@ export async function listTitleTransactionsWorkspace(
     LEFT JOIN dealers d ON d.id = t.dealer_id
     LEFT JOIN bmv_locations b ON b.id = t.bmv_location_id
     LEFT JOIN users u ON u.id = t.created_by
-    LEFT JOIN users au ON au.id = tr.assigned_employee_id
+    LEFT JOIN users au ON au.id = t.assigned_employee_id
+    LEFT JOIN users tru ON tru.id = tr.assigned_employee_id
     WHERE t.deleted_at IS NULL AND v.deleted_at IS NULL
       AND ($1 = ''
         OR t.id::text ILIKE $1
         OR v.vin ILIKE $1
         OR concat_ws(' ', v.year, v.make, v.model) ILIKE $1
         OR COALESCE(t.transaction_type, '') ILIKE $1
+        OR COALESCE(t.title_transaction_type, '') ILIKE $1
         OR COALESCE(t.notes, '') ILIKE $1
         OR COALESCE(t.receipt_number, '') ILIKE $1
         OR COALESCE(t.submission_reference, '') ILIKE $1
         OR COALESCE(c.first_name || ' ' || c.last_name, '') ILIKE $1
         OR COALESCE(d.name, '') ILIKE $1)
       ${scopeClause}
+      ${extraClauses.join("\n")}
   `;
   const limitIndex = params.length + 1;
   const offsetIndex = params.length + 2;
@@ -1268,7 +1353,9 @@ export async function listTitleTransactionsWorkspace(
               t.dealer_id, d.name AS dealer_name,
               COALESCE(t.bmv_location_name_snapshot, b.name) AS bmv_location_name,
               t.receipt_number, t.submission_reference, t.notes,
-              tr.processing_status, au.name AS assigned_employee_name, u.name AS created_by_name,
+              COALESCE(t.processing_status, tr.processing_status) AS processing_status,
+              t.assigned_employee_id, COALESCE(au.name, tru.name) AS assigned_employee_name,
+              t.next_required_action, t.follow_up_date::text AS follow_up_date, u.name AS created_by_name,
               (SELECT COUNT(*)::int FROM attachments a
                 WHERE a.entity_type = 'title_transaction' AND a.entity_id = t.id AND a.deleted_at IS NULL) AS attachment_count,
               t.created_at
@@ -1311,12 +1398,13 @@ async function fetchTitleTransaction(client: PoolClient, transactionId: string):
             COALESCE(t.bmv_location_street_address_snapshot, b.street_address) AS bmv_location_street_address,
             COALESCE(t.bmv_location_zip_snapshot, b.zip) AS bmv_location_zip,
             COALESCE(t.bmv_location_phone_snapshot, b.phone) AS bmv_location_phone,
-            u.name AS created_by_name, '[]'::json AS attachments
+            u.name AS created_by_name, au.name AS assigned_employee_name, '[]'::json AS attachments
        FROM title_transactions t
        LEFT JOIN dealers d ON d.id = t.dealer_id
        LEFT JOIN customers c ON c.id = t.customer_id
        LEFT JOIN bmv_locations b ON b.id = t.bmv_location_id
        LEFT JOIN users u ON u.id = t.created_by
+       LEFT JOIN users au ON au.id = t.assigned_employee_id
       WHERE t.id = $1`,
     [transactionId],
   );

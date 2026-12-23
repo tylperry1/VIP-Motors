@@ -6,6 +6,7 @@ import { Badge } from "@/components/Badge";
 import { DeadlinePriorityBadge } from "@/components/DeadlinePriorityBadge";
 import { BmvWorkflowSummaryList } from "@/components/BmvWorkflowSummaryList";
 import { BulkActionBar, BulkSelectCheckbox, BulkSelectionProvider } from "@/components/BulkSelection";
+import { NewTitleTransactionForm } from "@/components/NewTitleTransactionForm";
 import { TitleManagementPanel } from "@/components/TitleManagementPanel";
 import { TitleOperationsPanel } from "@/components/TitleOperationsPanel";
 import { TransactionWorkspaceList } from "@/components/TransactionWorkspaceList";
@@ -62,6 +63,18 @@ export async function generateMetadata({ params }: { params: Params }): Promise<
   const { id } = await params;
   const vehicle = await getVehicle(id).catch(() => null);
   return { title: vehicle ? `${vehicle.year} ${vehicle.make} ${vehicle.model}` : "Vehicle" };
+}
+
+function friendlyProcessingLabel(status: string | null | undefined): string {
+  const value = String(status ?? "");
+  if (["completed", "filed_stored"].includes(value)) return "Completed";
+  if (["bmv_rejected", "exception_needs_attention"].includes(value)) return "Correction Needed";
+  if (value === "submitted_to_bmv") return "Submitted";
+  if (value === "bmv_pending") return "Awaiting BMV";
+  if (["bmv_approved", "awaiting_return", "returned_to_dealership", "ready_for_filing"].includes(value)) return "Awaiting Title Return";
+  if (["ready_for_bmv", "title_received", "ready_for_processing", "in_progress"].includes(value)) return "Ready for BMV";
+  if (["awaiting_original_title", "awaiting_documents", "title_documents_requested", "disposition_confirmed", "final_disposition_recorded"].includes(value)) return "Documents Needed";
+  return "New";
 }
 
 function HeaderField({ label, children, wide = false }: { label: string; children: React.ReactNode; wide?: boolean }) {
@@ -235,6 +248,21 @@ export default async function VehicleDetailPage({
 
   const initialTab: VehicleWorkspaceTabKey =
     pageParams.titleOps === "1" ? "title-transactions" : normalizeVehicleWorkspaceTab(pageParams.tab);
+  const transactionEvents = await query<{
+    id: string;
+    transaction_id: string;
+    event_type: string;
+    description: string;
+    actor_name: string | null;
+    created_at: string;
+  }>(
+    `SELECT id, transaction_id, event_type, description, actor_name, created_at
+       FROM title_transaction_events
+      WHERE vehicle_id = $1
+      ORDER BY created_at DESC
+      LIMIT 500`,
+    [vehicle.id],
+  ).catch(() => []);
   const workspaceTransactions = titleOpsBundle
     ? buildVehicleWorkspaceTransactions({
         transactions,
@@ -243,11 +271,12 @@ export default async function VehicleDetailPage({
         earnings: compensationRows,
         canViewEarnings: canSeeTitleCompensation,
         insuranceDetails,
+        transactionEvents,
       })
     : [];
   const activeTitleStatus = titleRecord
     ? titleOpsBundle
-      ? TITLE_PROCESSING_STATUSES.label(titleOpsBundle.vehicle.processing_status)
+      ? friendlyProcessingLabel(titleOpsBundle.vehicle.processing_status)
       : TITLE_STATUSES.label(titleRecord.title_status)
     : "No title record";
   const titleLocation = titleRecord?.title_location || titleOpsBundle?.vehicle.physical_location || "Not recorded";
@@ -256,7 +285,10 @@ export default async function VehicleDetailPage({
     titleOpsBundle?.next_actions[0] ||
     titleRecord?.next_required_action ||
     (titleRecord ? "Review the title record and confirm the next step" : "Add a title transaction");
-  const activeTransactions = transactions.filter((entry, index, list) => index === list.length - 1 || entry.transaction_type !== "customer_title_transfer");
+  const activeTransactions = transactions.filter((entry) => {
+    const workspace = workspaceTransactions.find((item) => item.id === entry.id);
+    return workspace ? workspace.displayStatus !== "Completed" : true;
+  });
   const recentActivity = [
     ...(titleOpsBundle?.history ?? []).map((item) => ({
       id: `${item.kind}-${item.id}`,
@@ -264,6 +296,13 @@ export default async function VehicleDetailPage({
       detail: `${item.detail}${item.actor ? ` · ${item.actor}` : ""}`,
       occurredAt: item.occurred_at,
       tone: item.kind === "bmv" ? "blue" : item.kind === "movement" ? "purple" : item.kind === "exception" ? "red" : item.kind === "stage" ? "yellow" : "slate",
+    })),
+    ...transactionEvents.map((event) => ({
+      id: `tx-event-${event.id}`,
+      label: "Transaction update",
+      detail: event.description,
+      occurredAt: event.created_at,
+      tone: event.event_type === "completed" ? "green" : "slate",
     })),
     ...attachments.map((file) => ({
       id: `document-${file.id}`,
@@ -283,6 +322,31 @@ export default async function VehicleDetailPage({
     .sort((a, b) => Date.parse(b.occurredAt) - Date.parse(a.occurredAt))
     .slice(0, 40);
 
+  const newTransactionFormProps = {
+    vehicle: {
+      id: vehicle.id,
+      vin: vehicle.vin,
+      year: vehicle.year,
+      make: vehicle.make,
+      model: vehicle.model,
+      trim: vehicle.trim,
+      dealershipLocation: vehicle.dealership_location,
+      dealershipLocationId: vehicle.dealership_location_id,
+      customerId: vehicle.customer_id,
+      customerName: vehicle.customer_name,
+      titleState: titleRecord?.title_state ?? null,
+      titleHolder: titleRecord?.title_holder ?? null,
+      physicalLocation: titleOpsBundle?.vehicle.physical_location ?? titleRecord?.title_location ?? null,
+      physicalCustodian: titleOpsBundle?.vehicle.physical_custodian ?? titleRecord?.title_holder ?? null,
+      vehicleLocation: vehicle.vehicle_location ?? null,
+    },
+    employees: titleOpsBundle?.employees ?? [],
+    bmvLocations: bmvLocations.filter((location) => location.active).map((location) => ({ id: location.id, name: location.name })),
+    custodyLocations: (titleOpsBundle?.custody_locations ?? [])
+      .filter((location) => location.active)
+      .map((location) => ({ id: location.id, name: location.name })),
+  };
+
   const overviewPanel = (
     <div className="space-y-4" data-vehicle-panel="overview">
       <section id="vehicle-information" className="card scroll-mt-24 p-4">
@@ -294,7 +358,7 @@ export default async function VehicleDetailPage({
             </p>
           </div>
         </div>
-        <dl className="mt-3 grid grid-cols-1 gap-x-5 gap-y-3 min-[380px]:grid-cols-2 lg:grid-cols-4">
+        <dl className="mt-3 grid grid-cols-1 gap-x-5 gap-y-3 min-[380px]:grid-cols-2 lg:grid-cols-3">
           <InfoField label="Customer">
             {vehicle.customer_id && vehicle.customer_name ? (
               <Link href={`/customers/${vehicle.customer_id}`} className="font-semibold text-brand-700 hover:underline">
@@ -304,34 +368,39 @@ export default async function VehicleDetailPage({
               vehicle.customer_name || "—"
             )}
           </InfoField>
-          <InfoField label="Customer phone">{vehicle.customer_phone || "—"}</InfoField>
           <InfoField label="Deal number">{vehicle.deal_number || "—"}</InfoField>
-          <InfoField label="Body style / exterior color">
-            {[vehicle.body_style, vehicle.exterior_color].filter(Boolean).join(" · ") || "—"}
-          </InfoField>
-          <InfoField label="Added">{formatDate(vehicle.created_at)}</InfoField>
-          <InfoField label="Last updated">{formatDateTime(vehicle.updated_at)}</InfoField>
-          <div className="min-w-0 min-[380px]:col-span-2 lg:col-span-2">
-            <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Notes</dt>
-            <dd className="mt-0.5 whitespace-pre-wrap break-words text-sm text-slate-800">{vehicle.notes || "No vehicle notes."}</dd>
-          </div>
+          <InfoField label="Dealership">{vehicle.dealership_location || "Unassigned"}</InfoField>
+          <InfoField label="Vehicle status">{VEHICLE_STATUSES.label(vehicle.status)}</InfoField>
+          <InfoField label="Physical vehicle location">{vehicle.vehicle_location || "Not recorded"}</InfoField>
+          <InfoField label="Current title status">{activeTitleStatus}</InfoField>
         </dl>
+        <details className="mt-3 rounded-lg border border-slate-200 bg-slate-50/60 px-3 py-2">
+          <summary className="cursor-pointer text-xs font-semibold text-slate-700">More vehicle details</summary>
+          <dl className="mt-3 grid grid-cols-1 gap-x-5 gap-y-3 min-[380px]:grid-cols-2 lg:grid-cols-4">
+            <InfoField label="Customer phone">{vehicle.customer_phone || "—"}</InfoField>
+            <InfoField label="Body style / exterior color">
+              {[vehicle.body_style, vehicle.exterior_color].filter(Boolean).join(" · ") || "—"}
+            </InfoField>
+            <InfoField label="Added">{formatDate(vehicle.created_at)}</InfoField>
+            <InfoField label="Last updated">{formatDateTime(vehicle.updated_at)}</InfoField>
+            <div className="min-w-0 min-[380px]:col-span-2 lg:col-span-4">
+              <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Notes</dt>
+              <dd className="mt-0.5 whitespace-pre-wrap break-words text-sm text-slate-800">{vehicle.notes || "No vehicle notes."}</dd>
+            </div>
+          </dl>
+        </details>
       </section>
 
       <section className="card p-4" data-title-summary="1">
         <h2 className="text-base font-bold tracking-tight text-slate-900">Current Title Summary</h2>
         {titleRecord && titleOpsBundle ? (
+          <>
           <dl className="mt-3 grid grid-cols-1 gap-x-5 gap-y-3 min-[380px]:grid-cols-2 lg:grid-cols-4">
             <InfoField label="Processing status">
               <Badge tone={TITLE_PROCESSING_STATUSES.tone(titleOpsBundle.vehicle.processing_status)}>
-                {TITLE_PROCESSING_STATUSES.label(titleOpsBundle.vehicle.processing_status)}
+                {friendlyProcessingLabel(titleOpsBundle.vehicle.processing_status)}
               </Badge>
             </InfoField>
-            <InfoField label="Title record status">
-              <Badge tone={TITLE_STATUSES.tone(titleRecord.title_status)}>{TITLE_STATUSES.label(titleRecord.title_status)}</Badge>
-            </InfoField>
-            <InfoField label="Title state">{stateLabel(titleRecord.title_state)}</InfoField>
-            <InfoField label="Title number">{titleRecord.title_number || "—"}</InfoField>
             <InfoField label="Physical title location">
               {titleOpsBundle.vehicle.physical_location || "Unknown / Needs Verification"}
               {titleOpsBundle.vehicle.physical_location_verified ? " · verified" : " · unverified"}
@@ -345,7 +414,25 @@ export default async function VehicleDetailPage({
               )}
             </InfoField>
             <InfoField label="Next required action">{nextRequiredAction}</InfoField>
+            <InfoField label="Next follow-up">
+              {titleOpsBundle.vehicle.follow_up_date ? formatDate(titleOpsBundle.vehicle.follow_up_date) : "—"}
+            </InfoField>
+            <InfoField label="Internal target date">
+              {titleOpsBundle.vehicle.action_due_date ? formatDate(titleOpsBundle.vehicle.action_due_date) : "—"}
+            </InfoField>
           </dl>
+          <details className="mt-3 rounded-lg border border-slate-200 bg-slate-50/60 px-3 py-2">
+            <summary className="cursor-pointer text-xs font-semibold text-slate-700">More title details</summary>
+            <dl className="mt-3 grid grid-cols-1 gap-x-5 gap-y-3 min-[380px]:grid-cols-2 lg:grid-cols-4">
+              <InfoField label="Legacy title status">
+                <Badge tone={TITLE_STATUSES.tone(titleRecord.title_status)}>{TITLE_STATUSES.label(titleRecord.title_status)}</Badge>
+              </InfoField>
+              <InfoField label="Title state">{stateLabel(titleRecord.title_state)}</InfoField>
+              <InfoField label="Title number">{titleRecord.title_number || "—"}</InfoField>
+              <InfoField label="Dealership">{vehicle.dealership_location || "Unassigned"}</InfoField>
+            </dl>
+          </details>
+          </>
         ) : (
           <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-900">
             No title record is linked to this vehicle. The vehicle record is still available.
@@ -384,7 +471,7 @@ export default async function VehicleDetailPage({
                         {workspace?.party || entry.party_name || "—"} · {workspace?.physicalLocation || entry.new_location || "—"} · Assigned {workspace?.assignedEmployee || "Unassigned"}
                       </p>
                     </div>
-                    <Badge tone={workspace?.statusTone || "slate"}>{workspace?.status || TITLE_TRANSACTION_TYPES.label(entry.transaction_type)}</Badge>
+                    <Badge tone={workspace?.statusTone || "slate"}>{workspace?.displayStatus || workspace?.status || TITLE_TRANSACTION_TYPES.label(entry.transaction_type)}</Badge>
                   </Link>
                 </li>
               );
@@ -397,56 +484,21 @@ export default async function VehicleDetailPage({
 
   const titleTransactionsPanel = (
     <div className="space-y-4" data-vehicle-panel="title-transactions">
-      <section id="title-operations" className="card scroll-mt-24 p-4 sm:p-5">
-        <span id="title-management" className="scroll-mt-24" aria-hidden="true" />
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+      <section className="card p-4 sm:p-5">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div>
-            <h2 className="text-base font-bold uppercase tracking-wide text-slate-900">Title Transactions</h2>
+            <h2 className="text-base font-bold tracking-tight text-slate-900">Title Transactions</h2>
             <p className="mt-1 text-xs text-slate-500">
-              The active title workflow and its guided stages. Use More Actions for less common controls; each recorded transaction also has its own workspace below.
+              All title transactions for this vehicle. Completed transactions stay available. Only the selected transaction workspace is open.
             </p>
           </div>
-          <Link href={`/insurance?vehicleId=${vehicle.id}`} className="btn-secondary btn-sm w-full shrink-0 sm:w-auto" data-new-total-loss>
-            + New Total-Loss Claim
-          </Link>
+          <div className="flex w-full flex-col gap-2 min-[420px]:flex-row sm:w-auto">
+            <NewTitleTransactionForm {...newTransactionFormProps} disabled={!canEditTitleOps || !titleOpsBundle} dataAttr="panel" />
+            <Link href={`/insurance?vehicleId=${vehicle.id}`} className="btn-secondary w-full min-[420px]:w-auto" data-new-total-loss>
+              Total-Loss Claim
+            </Link>
+          </div>
         </div>
-        {titleOpsBundle ? (
-          <TitleOperationsPanel
-            vehicleId={vehicle.id}
-            initialBundle={titleOpsBundle}
-            earnings={compensationRows}
-            canEdit={canEditTitleOps}
-            canViewCompensation={canSeeTitleCompensation}
-            overviewExtra={
-              titleRecord ? (
-                <div>
-                  <h3 className="mb-3 text-xs font-semibold uppercase tracking-wide text-slate-500">Title record details</h3>
-                  <TitleManagementPanel
-                    vehicleId={vehicle.id}
-                    record={titleRecord}
-                    titleStatus={vehicle.title_status ?? undefined}
-                    locations={locations}
-                    bmvLocations={bmvLocations}
-                    dealershipLocation={vehicle.dealership_location}
-                    latestBmvLocation={latestBmvLocation}
-                    defaultActivityOpen={pageParams.addTransaction === "1"}
-                  />
-                </div>
-              ) : (
-                <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-900">
-                  No title record is linked to this vehicle. The vehicle record is still available. Restore the title record or contact an administrator before recording title activity.
-                </p>
-              )
-            }
-          />
-        ) : (
-          <p className="mt-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-900">
-            Title transactions are unavailable until a title record exists for this vehicle.
-          </p>
-        )}
-      </section>
-
-      <section className="card p-4 sm:p-5">
         <TransactionWorkspaceList
           vehicleId={vehicle.id}
           transactions={workspaceTransactions}
@@ -455,8 +507,59 @@ export default async function VehicleDetailPage({
           initialTransactionId={pageParams.tx}
           defaultInsuranceCompany={null}
           employees={titleOpsBundle?.employees ?? []}
+          dealNumber={titleRecord?.deal_number || vehicle.deal_number || null}
+          submissions={(titleOpsBundle?.submissions ?? []) as Array<Record<string, unknown>>}
         />
       </section>
+
+      <details
+        id="title-workflow-controls"
+        open={pageParams.titleOps === "1" || pageParams.addTransaction === "1"}
+        className="card scroll-mt-24 p-4 sm:p-5"
+        data-title-workflow-controls
+      >
+        <summary className="cursor-pointer text-sm font-bold text-slate-900">Advanced title processing controls</summary>
+        <p className="mt-1 text-xs text-slate-500">
+          Guided workflow stages, document requirements, custody movements, BMV proof, exceptions and next-action override. Open this only when you need these controls.
+        </p>
+        <span id="title-management" className="scroll-mt-24" aria-hidden="true" />
+        <div id="title-operations" className="mt-3 scroll-mt-24">
+          {titleOpsBundle ? (
+            <TitleOperationsPanel
+              vehicleId={vehicle.id}
+              initialBundle={titleOpsBundle}
+              earnings={compensationRows}
+              canEdit={canEditTitleOps}
+              canViewCompensation={canSeeTitleCompensation}
+              overviewExtra={
+                titleRecord ? (
+                  <div>
+                    <h3 className="mb-3 text-xs font-semibold uppercase tracking-wide text-slate-500">Title record details</h3>
+                    <TitleManagementPanel
+                      vehicleId={vehicle.id}
+                      record={titleRecord}
+                      titleStatus={vehicle.title_status ?? undefined}
+                      locations={locations}
+                      bmvLocations={bmvLocations}
+                      dealershipLocation={vehicle.dealership_location}
+                      latestBmvLocation={latestBmvLocation}
+                      defaultActivityOpen={false}
+                    />
+                  </div>
+                ) : (
+                  <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-900">
+                    No title record is linked to this vehicle. The vehicle record is still available. Restore the title record or contact an administrator before recording title activity.
+                  </p>
+                )
+              }
+            />
+          ) : (
+            <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-900">
+              Title transactions are unavailable until a title record exists for this vehicle.
+            </p>
+          )}
+        </div>
+      </details>
     </div>
   );
 
@@ -558,6 +661,13 @@ export default async function VehicleDetailPage({
               No title activity yet. Use Add Another Title Transaction above to add the first entry.
             </div>
           ) : (
+            <details className="mt-3 rounded-lg border border-slate-200 bg-slate-50/60 px-3 py-2" data-title-history-full>
+              <summary className="cursor-pointer text-xs font-semibold text-slate-700">
+                Show permanent title history records ({transactions.length})
+              </summary>
+              <p className="mt-1 text-[11px] text-slate-500">
+                Complete record fields for every transaction. Use the transaction workspace for the normal working view.
+              </p>
             <div className="mt-3 space-y-3">
               {transactions.map((entry) => {
                 const party = entry.dealer_name || entry.customer_name || entry.party_name;
@@ -681,6 +791,7 @@ export default async function VehicleDetailPage({
                 );
               })}
             </div>
+            </details>
           )}
         </div>
       </section>
@@ -918,29 +1029,27 @@ export default async function VehicleDetailPage({
                 )}
               </div>
               <div className="flex w-full flex-col gap-2 min-[420px]:flex-row min-[420px]:flex-wrap lg:justify-end">
-                <Link
-                  href={`/vehicles/${vehicle.id}?tab=title-transactions&addTransaction=1#title-management`}
-                  className="btn-primary w-full min-[420px]:w-auto"
-                  data-add-title-transaction
-                >
-                  Add Another Title Transaction
-                </Link>
-                <Link href={`/transfers/new?vehicleId=${vehicle.id}`} className="btn-secondary w-full min-[420px]:w-auto">
-                  New Customer Transfer
-                </Link>
+                <NewTitleTransactionForm {...newTransactionFormProps} disabled={!canEditTitleOps || !titleOpsBundle} dataAttr="header" />
                 {canEditVehicle ? <VehicleEditButton vehicle={vehicle} locations={locations} /> : null}
               </div>
             </div>
           </div>
 
-          <dl className="mt-3 grid grid-cols-1 gap-x-4 gap-y-2.5 border-t border-slate-100 pt-3 min-[380px]:grid-cols-2 sm:grid-cols-3 lg:grid-cols-5">
+          <dl className="mt-3 grid grid-cols-1 gap-x-4 gap-y-2.5 border-t border-slate-100 pt-3 min-[380px]:grid-cols-2 sm:grid-cols-3 lg:grid-cols-6">
             <HeaderField label="Dealership">{vehicle.dealership_location || "Unassigned"}</HeaderField>
-            <HeaderField label="Vehicle status">{VEHICLE_STATUSES.label(vehicle.status)}</HeaderField>
-            <HeaderField label="Active title status">{activeTitleStatus}</HeaderField>
+            <HeaderField label="Current customer">
+              {vehicle.customer_id && vehicle.customer_name ? (
+                <Link href={`/customers/${vehicle.customer_id}`} className="font-semibold text-brand-700 hover:underline">
+                  {vehicle.customer_name}
+                </Link>
+              ) : (
+                vehicle.customer_name || "—"
+              )}
+            </HeaderField>
             <HeaderField label="Vehicle location">{vehicle.vehicle_location || "Not recorded"}</HeaderField>
             <HeaderField label="Title location">{titleLocation}</HeaderField>
             <HeaderField label="Assigned processor">{assignedProcessor}</HeaderField>
-            <HeaderField label="Next required action" wide>
+            <HeaderField label="Next required action">
               <span className="font-semibold text-amber-900">{nextRequiredAction}</span>
             </HeaderField>
           </dl>
