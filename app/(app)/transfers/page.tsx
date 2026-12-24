@@ -14,6 +14,7 @@ import { formatDate } from "@/lib/format";
 import { formatDaysRemaining } from "@/lib/title-deadline-calc";
 import { resolveLocationFilter } from "@/lib/location-filter";
 import { listTransfers } from "@/lib/transfers";
+import { PageHeader } from "@/components/PageHeader";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Customer Title Transfers" };
@@ -49,22 +50,20 @@ export default async function TransfersPage({ searchParams }: { searchParams: Se
       canDeletePermanent={canDeletePermanent}
     >
     <div className="mx-auto max-w-7xl">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">Customer Title Transfers</h1>
-          <p className="mt-1 text-sm text-slate-500">
-            Track titles that need to be switched or transferred to customers. Showing {location.label}.
-          </p>
-        </div>
-        <div className="flex w-full flex-col gap-2 min-[420px]:flex-row sm:w-auto">
-          <Link href="/transfers/new" className="btn-primary w-full sm:w-auto">
-            <PlusIcon className="h-4 w-4" /> New Transfer
-          </Link>
-          <Link href="/title-deadlines" className="btn-secondary w-full sm:w-auto">
-            Customer Title Deadlines
-          </Link>
-        </div>
-      </div>
+      <PageHeader
+        title="Customer Title Transfers"
+        description={`Track titles that need to be switched or transferred to customers. Showing ${location.label}.`}
+        actions={
+          <>
+            <Link href="/transfers/new" className="btn-primary">
+              <PlusIcon className="h-4 w-4" /> New Transfer
+            </Link>
+            <Link href="/title-deadlines" className="btn-secondary">
+              Customer Title Deadlines
+            </Link>
+          </>
+        }
+      />
 
       <TitleWorkspaceNav
         active="transfers"
@@ -74,7 +73,7 @@ export default async function TransfersPage({ searchParams }: { searchParams: Se
         canViewTitleCompensation={canViewTitleCompensation(access)}
       />
 
-      <form method="get" className="card mt-5 grid grid-cols-1 gap-4 p-4 sm:grid-cols-2 lg:grid-cols-4">
+      <form method="get" className="form-card grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="relative lg:col-span-2">
           <label htmlFor="search" className="label">Search</label>
           <SearchIcon className="pointer-events-none absolute left-3 top-[38px] h-4 w-4 text-slate-400" />

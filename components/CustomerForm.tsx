@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AlertIcon, CheckCircleIcon } from "./Icons";
+import { FormActions, FormSection } from "./FormSection";
 import { LocationSelect, type LocationOption } from "./LocationSelect";
 import { US_STATES } from "@/lib/constants";
 import type { Customer, DuplicateMatch } from "@/lib/customers";
@@ -289,6 +290,7 @@ export function CustomerForm({
         </div>
       ) : null}
 
+      <FormSection title="Customer Information">
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div>
           <label htmlFor="customer-first-name" className="label">
@@ -427,17 +429,18 @@ export function CustomerForm({
           {fieldErrors.notes ? <p className="field-error">{fieldErrors.notes}</p> : null}
         </div>
       </div>
+      </FormSection>
 
-      <div className="grid grid-cols-1 gap-2 min-[420px]:grid-cols-2">
-        <button type="submit" className="btn-primary w-full" disabled={saving}>
+      <FormActions>
+        <button type="submit" className="btn-primary w-full sm:w-auto" disabled={saving}>
           {saving ? "Saving…" : mode === "create" ? "Save Customer" : "Save Changes"}
         </button>
         {onCancel ? (
-          <button type="button" className="btn-secondary w-full" onClick={onCancel} disabled={saving}>
+          <button type="button" className="btn-secondary w-full sm:w-auto" onClick={onCancel} disabled={saving}>
             Cancel
           </button>
         ) : null}
-      </div>
+      </FormActions>
     </form>
   );
 }

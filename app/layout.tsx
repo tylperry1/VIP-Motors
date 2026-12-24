@@ -15,8 +15,7 @@ export const metadata: Metadata = {
   appleWebApp: {
     capable: true,
     title: "VIP Title Tracker",
-    // "default" keeps the status bar readable above the white app header;
-    // black-translucent would put white clock text on a white header.
+    // "default" keeps the status bar readable above the app header.
     statusBarStyle: "default",
   },
   icons: {
@@ -31,15 +30,27 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#080808",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#080808" },
+    { media: "(prefers-color-scheme: dark)", color: "#111113" },
+  ],
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
 };
 
+/**
+ * Applies the saved appearance before first paint so the wrong theme never
+ * flashes. Default is Auto (follows the OS). Keep this script tiny and inline.
+ */
+const themeBootstrap = `(function(){try{var m=localStorage.getItem('vip-theme');if(m!=='light'&&m!=='dark'&&m!=='auto')m='auto';var d=m==='dark'||(m==='auto'&&window.matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.dataset.theme=d?'dark':'light';}catch(e){document.documentElement.dataset.theme='light';}})();`;
+
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: themeBootstrap }} />
+      </head>
       <body className="min-h-screen bg-slate-50 text-slate-900 antialiased">
         {children}
         <ServiceWorkerRegistration />

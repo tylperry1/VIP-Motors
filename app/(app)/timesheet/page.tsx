@@ -6,6 +6,7 @@ import { resolveLocationFilter } from "@/lib/location-filter";
 import { canSupervise } from "@/lib/roles";
 import { getActiveEntry } from "@/lib/timesheet";
 import { validDateParam } from "@/lib/validation";
+import { PageHeader } from "@/components/PageHeader";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Timesheet" };
@@ -33,11 +34,10 @@ export default async function TimesheetPage({ searchParams }: { searchParams: Se
 
   return (
     <div className="mx-auto max-w-6xl">
-      <h1 className="text-2xl font-bold tracking-tight text-slate-900">Timesheet</h1>
-      <p className="mt-1 text-sm text-slate-500">
-        Quick clock in and clock out, manual entries, corrections with an audit history, and Excel export. Showing{" "}
-        {location.label}.
-      </p>
+      <PageHeader
+        title="Timesheet"
+        description={`Quick clock in and clock out, manual entries, corrections with an audit history, and Excel export. Showing ${location.label}.`}
+      />
       <div className="mt-5 sm:mt-6">
         <TimesheetClient
           currentUser={{ id: user.id, name: user.name, role: user.role }}

@@ -7,6 +7,8 @@ import { query } from "@/lib/db";
 import { getCustomer } from "@/lib/customers";
 import { canSuperviseExpenses, type ExpenseAccessActor } from "@/lib/expenses";
 import { getVehicle } from "@/lib/vehicles";
+import { PageHeader } from "@/components/PageHeader";
+import { FormCard } from "@/components/FormSection";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Add Expense" };
@@ -68,19 +70,20 @@ export default async function NewExpensePage({ searchParams }: { searchParams: S
       <Link href="/expenses" className="inline-flex min-h-[44px] items-center text-sm font-medium text-brand-700 hover:text-brand-600">
         ← Back to Expenses
       </Link>
-      <h1 className="mt-3 text-2xl font-bold tracking-tight text-slate-900">
-        {employeeMode ? "Submit an Expense" : "Add Expense"}
-      </h1>
-      <p className="mt-1 text-sm text-slate-500">
-        {employeeMode
-          ? "Submit a work-related expense for approval and reimbursement. Attach a receipt now or after saving a draft."
-          : vehicle
-            ? `Linked to ${vehicle.year} ${vehicle.make} ${vehicle.model} · VIN ${vehicle.vin}.`
-            : customer
-              ? `Linked to customer ${customer.name}.`
-              : "Customer, vehicle and dealer links are optional. Attach receipts now or add more after saving."}
-      </p>
-      <div className="card mt-6 p-5 sm:p-6">
+      <PageHeader
+        className="mt-3"
+        title={employeeMode ? "Submit an Expense" : "Add Expense"}
+        description={
+          employeeMode
+            ? "Submit a work-related expense for approval and reimbursement. Attach a receipt now or after saving a draft."
+            : vehicle
+              ? `Linked to ${vehicle.year} ${vehicle.make} ${vehicle.model} · VIN ${vehicle.vin}.`
+              : customer
+                ? `Linked to customer ${customer.name}.`
+                : "Customer, vehicle and dealer links are optional. Attach receipts now or add more after saving."
+        }
+      />
+      <FormCard>
         <ExpenseForm
           mode="create"
           employeeMode={employeeMode}
@@ -90,7 +93,7 @@ export default async function NewExpensePage({ searchParams }: { searchParams: S
           presetVehicle={presetVehicle}
           redirectTo={redirectTo}
         />
-      </div>
+      </FormCard>
     </div>
   );
 }

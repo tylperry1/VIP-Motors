@@ -16,7 +16,7 @@ export default async function EditBmvTemplatePage({ params }: { params: Params }
   if (!isAdminRole(user.role)) {
     return (
       <div className="card p-6">
-        <h1 className="text-xl font-bold text-slate-900">Administrator access required</h1>
+        <h1 className="page-title text-xl">Administrator access required</h1>
         <p className="mt-2 text-sm text-slate-600">
           Only administrators can create or edit BMV workflow templates.
         </p>
@@ -39,7 +39,7 @@ export default async function EditBmvTemplatePage({ params }: { params: Params }
         ← Back to Workflow Templates
       </Link>
       <div className="mt-2">
-        <h1 className="break-words text-2xl font-bold tracking-tight text-slate-900">{template.name}</h1>
+        <h1 className="break-words page-title">{template.name}</h1>
         <p className="mt-1 text-sm text-slate-500">
           {template.state_name || template.state_code} · {template.transaction_type} · Changes apply to future workflows
           only.

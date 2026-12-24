@@ -16,6 +16,7 @@ import {
 import { formatDate, formatMoney, todayIso } from "@/lib/format";
 import { canAccessTitleCompensation, canManageTitleCompensation, isMasterAdminRole } from "@/lib/roles";
 import { isUuid } from "@/lib/validation";
+import { PageHeader } from "@/components/PageHeader";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Pay Rate Settings" };
@@ -55,15 +56,15 @@ export default async function EarningsSettingsPage({ searchParams }: { searchPar
   return (
     <div className="mx-auto max-w-5xl">
       <div className="flex flex-col gap-3">
-        <div>
-          <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-brand-600">VIP Motors</p>
-          <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900">Earnings &amp; Pay Settings</h1>
-          <p className="mt-1 text-sm text-slate-500">
-            {canEdit
+        <PageHeader
+          eyebrow="VIP Motors"
+          title="Earnings &amp; Pay Settings"
+          description={
+            canEdit
               ? "Configure effective-dated hourly and per-title compensation. Rates are restricted to the Master Administrator, and previous rates are never overwritten."
-              : "View your effective-dated hourly and per-title compensation. Only the Master Administrator can change title pay rates."}
-          </p>
-        </div>
+              : "View your effective-dated hourly and per-title compensation. Only the Master Administrator can change title pay rates."
+          }
+        />
         <EarningsSubnav canAdmin canReview={isMaster} canMasterOverview={isMaster} />
       </div>
 

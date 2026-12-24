@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Badge } from "@/components/Badge";
 import { BmvLocationFilter } from "@/components/BmvLocationFilter";
+import { PageHeader } from "@/components/PageHeader";
 import { PrintReportButton } from "@/components/PrintReportButton";
 import { WeeklyReportView } from "@/components/WeeklyReportView";
 import { WeeklySubmitPanel } from "@/components/WeeklySubmitPanel";
@@ -136,32 +137,29 @@ export default async function WeeklySummaryPage({ searchParams }: { searchParams
 
   return (
     <div className="mx-auto max-w-7xl">
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between print:block">
-        <div>
-          <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-brand-600">VIP Motors</p>
-          <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900">Weekly Summary</h1>
-          <p className="mt-1 text-sm text-slate-500">
-            One centralized weekly report for titles processed, hours worked and expenses incurred. Monday through
-            Sunday in the business timezone. Showing {location.label}
-            {filteredBmv && bmvOffice ? ` · BMV office: ${bmvOffice.name}` : ""}.
-          </p>
-        </div>
-        <div className="grid grid-cols-1 gap-2 min-[420px]:grid-cols-2 lg:flex lg:flex-wrap no-print">
-          <Link href="/weekly-summary/reports" className="btn-secondary w-full lg:w-auto">
-            Report History
-          </Link>
-          <a href={pdfHref} className="btn-secondary w-full lg:w-auto">
-            Download PDF
-          </a>
-          <a href={xlsxHref} className="btn-secondary w-full lg:w-auto">
-            Download Excel
-          </a>
-          <a href={receiptsHref} className="btn-secondary w-full lg:w-auto">
-            Receipt Package (ZIP)
-          </a>
-          <PrintReportButton />
-        </div>
-      </div>
+      <PageHeader
+        className="print:block"
+        eyebrow="VIP Motors"
+        title="Weekly Summary"
+        description={`One centralized weekly report for titles processed, hours worked and expenses incurred. Monday through Sunday in the business timezone. Showing ${location.label}${filteredBmv && bmvOffice ? ` · BMV office: ${bmvOffice.name}` : ""}.`}
+        actions={
+          <div className="grid grid-cols-1 gap-2 min-[420px]:grid-cols-2 lg:flex lg:flex-wrap lg:justify-end no-print">
+            <Link href="/weekly-summary/reports" className="btn-secondary w-full lg:w-auto">
+              Report History
+            </Link>
+            <a href={pdfHref} className="btn-secondary w-full lg:w-auto">
+              Download PDF
+            </a>
+            <a href={xlsxHref} className="btn-secondary w-full lg:w-auto">
+              Download Excel
+            </a>
+            <a href={receiptsHref} className="btn-secondary w-full lg:w-auto">
+              Receipt Package (ZIP)
+            </a>
+            <PrintReportButton />
+          </div>
+        }
+      />
 
       <WeeklyWeekControls
         weekStart={weekStart}

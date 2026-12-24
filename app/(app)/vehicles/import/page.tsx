@@ -22,7 +22,7 @@ export default async function BulkVinImportPage() {
       <Link href="/vehicles" className="inline-flex min-h-[44px] items-center text-sm font-medium text-brand-700 hover:text-brand-600">
         ← Back to Vehicles &amp; Titles
       </Link>
-      <h1 className="mt-3 text-2xl font-bold tracking-tight text-slate-900">Bulk VIN Import</h1>
+      <h1 className="mt-3 page-title">Bulk VIN Import</h1>
       <p className="mt-1 text-sm text-slate-500">
         Decode a list of VINs and review the vehicles before importing. Existing vehicles are never changed, and
         duplicate VINs are skipped automatically.

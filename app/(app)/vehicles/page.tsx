@@ -3,6 +3,7 @@ import Link from "next/link";
 import { Badge } from "@/components/Badge";
 import { BulkActionBar, BulkSelectCell, BulkSelectCheckbox, BulkSelectHeader, BulkSelectionProvider } from "@/components/BulkSelection";
 import { FileIcon, PlusIcon, SearchIcon, UploadIcon } from "@/components/Icons";
+import { PageHeader } from "@/components/PageHeader";
 import { RecordLocationFilter } from "@/components/RecordLocationFilter";
 import { requirePageUser } from "@/lib/auth";
 import { accessHas, canViewTitleCompensation, loadAccessContext } from "@/lib/access";
@@ -200,22 +201,25 @@ export default async function VehiclesPage({ searchParams }: { searchParams: Sea
       canDeletePermanent={canDeletePermanent}
     >
     <div className="mx-auto max-w-7xl">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div className="min-w-0">
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">Vehicles &amp; Titles</h1>
-          <p className="mt-1 text-sm text-slate-500">
-            {workspaceViewLabel(view)} · {location.label}
-            {transactionView && transactionResult
-              ? ` · ${transactionResult.total} title transaction${transactionResult.total === 1 ? "" : "s"}`
-              : ` · ${result.total} vehicle${result.total === 1 ? "" : "s"}`}
-          </p>
-          {location.selection.kind === "location" ? (
-            <p className="mt-1 text-xs text-slate-500">
-              Vehicles with no dealership location are hidden in this view. Choose All Locations or Unassigned to
-              include them.
+      <PageHeader
+        title="Vehicles & Titles"
+        description={
+          <>
+            <p>
+              {workspaceViewLabel(view)} · {location.label}
+              {transactionView && transactionResult
+                ? ` · ${transactionResult.total} title transaction${transactionResult.total === 1 ? "" : "s"}`
+                : ` · ${result.total} vehicle${result.total === 1 ? "" : "s"}`}
             </p>
-          ) : null}
-        </div>
+            {location.selection.kind === "location" ? (
+              <p className="mt-1 text-xs text-slate-500">
+                Vehicles with no dealership location are hidden in this view. Choose All Locations or Unassigned to
+                include them.
+              </p>
+            ) : null}
+          </>
+        }
+        actions={
         <div className="grid w-full shrink-0 grid-cols-1 gap-2 min-[420px]:flex min-[420px]:flex-wrap min-[420px]:justify-end sm:w-auto">
           <Link href="/vehicles?view=all_title_transactions" className="btn-secondary w-full min-[420px]:w-auto">
             <FileIcon /> All Title Transactions
@@ -240,7 +244,8 @@ export default async function VehiclesPage({ searchParams }: { searchParams: Sea
             <PlusIcon /> Add Vehicle
           </Link>
         </div>
-      </div>
+        }
+      />
 
       <nav aria-label="Vehicles and Titles views" className="mt-4 -mx-1 flex gap-1.5 overflow-x-auto px-1 pb-1" data-workspace-views="1">
         {PRIMARY_WORKSPACE_VIEWS.map((item) => {
@@ -278,7 +283,7 @@ export default async function VehiclesPage({ searchParams }: { searchParams: Sea
         <TitleRecordsWorkspace searchParams={params} />
       ) : transactionView && transactionResult ? (
         <>
-          <form method="get" className="card mt-4 grid grid-cols-1 gap-3 p-4 sm:grid-cols-2 lg:grid-cols-4">
+          <form method="get" className="form-card grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <input type="hidden" name="view" value="all_title_transactions" />
             {location.pageTokens.map((token) => (
               <input key={token} type="hidden" name="locations" value={token} />
@@ -447,7 +452,7 @@ export default async function VehiclesPage({ searchParams }: { searchParams: Sea
         </>
       ) : (
       <>
-      <form method="get" className="card mt-4 grid grid-cols-1 gap-4 p-4 sm:grid-cols-2 lg:grid-cols-4">
+      <form method="get" className="form-card grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {view !== "all_vehicles" ? <input type="hidden" name="view" value={view} /> : null}
         <div className="sm:col-span-2">
           <label htmlFor="search" className="label">

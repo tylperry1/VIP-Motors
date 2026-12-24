@@ -24,7 +24,7 @@ export default async function VehicleMergeHistoryPage() {
           Archived Vehicles
         </Link>
       </div>
-      <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900">Merge History</h1>
+      <h1 className="mt-1 page-title">Merge History</h1>
       <p className="mt-1 text-sm text-slate-500">
         Master Admin review of previous vehicle merges. Each record keeps the original vehicle snapshots, primary record, employee, date and time, resolved fields, conflicts and consolidated record counts. Reversal restores original relationships only when no subsequent activity makes that unsafe.
       </p>

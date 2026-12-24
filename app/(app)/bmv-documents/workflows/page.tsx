@@ -9,6 +9,7 @@ import { getBmvOptions, listBmvWorkflows } from "@/lib/bmv-documents";
 import { listBmvLocations } from "@/lib/bmv-locations";
 import { BMV_WORKFLOW_STATUSES } from "@/lib/constants";
 import { resolveLocationFilter } from "@/lib/location-filter";
+import { PageHeader } from "@/components/PageHeader";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "BMV Active Workflows" };
@@ -84,18 +85,15 @@ export default async function BmvWorkflowsPage({ searchParams }: { searchParams:
 
   return (
     <div>
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div className="min-w-0">
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">Active Workflows</h1>
-          <p className="mt-1 text-sm text-slate-500">
-            {result.total} workflow{result.total === 1 ? "" : "s"} match {location.label}. Dealership location is the
-            originating dealership; BMV location is the office used for submission.
-          </p>
-        </div>
-        <Link href="/bmv-documents/workflows/new" className="btn-primary w-full sm:w-auto">
-          <PlusIcon className="h-4 w-4" /> Start New Workflow
-        </Link>
-      </div>
+      <PageHeader
+        title="Active Workflows"
+        description={`${result.total} workflow${result.total === 1 ? "" : "s"} match ${location.label}. Dealership location is the originating dealership; BMV location is the office used for submission.`}
+        actions={
+          <Link href="/bmv-documents/workflows/new" className="btn-primary w-full sm:w-auto">
+            <PlusIcon className="h-4 w-4" /> Start New Workflow
+          </Link>
+        }
+      />
 
       <form method="get" action="/bmv-documents/workflows" className="card mt-4 grid grid-cols-1 gap-4 p-4 sm:grid-cols-2 lg:grid-cols-4">
         <div>

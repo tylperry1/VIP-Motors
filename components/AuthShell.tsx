@@ -56,10 +56,10 @@ export function AuthShell({ children }: { children: React.ReactNode }) {
           <div className="mb-5 rounded-2xl border border-brand-400/25 bg-navy-900 px-4 py-4 sm:mb-7 sm:px-5 sm:py-5 lg:hidden">
             <Logo stacked />
           </div>
-          <div className="rounded-2xl border border-[#e6dfd0] bg-white p-4 shadow-[0_18px_50px_-24px_rgba(24,20,12,0.35)] min-[380px]:p-6 sm:p-8">
+          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-[0_18px_50px_-24px_rgba(24,20,12,0.35)] min-[380px]:p-6 sm:p-8">
             {children}
           </div>
-          <p className="mt-6 text-center text-[11px] font-medium uppercase tracking-[0.2em] text-[#78725f]">
+          <p className="mt-6 text-center text-[11px] font-medium uppercase tracking-[0.2em] text-slate-500">
             VIP Motors · Title Tracker
           </p>
         </div>

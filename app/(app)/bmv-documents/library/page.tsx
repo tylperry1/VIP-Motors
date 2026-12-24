@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { BmvLibraryManager } from "@/components/BmvLibraryManager";
 import { requirePageUser } from "@/lib/auth";
 import { listBmvLibraryForms, listBmvStates, listBmvTemplates } from "@/lib/bmv-documents";
+import { PageHeader } from "@/components/PageHeader";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "BMV Document Library" };
@@ -39,13 +40,10 @@ export default async function BmvLibraryPage({ searchParams }: { searchParams: S
 
   return (
     <div>
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight text-slate-900">Document Library</h1>
-        <p className="mt-1 text-sm text-slate-500">
-          Reusable blank BMV forms organized by state, document type and workflow type. These reference forms are separate
-          from customer-specific completed documents.
-        </p>
-      </div>
+      <PageHeader
+        title="Document Library"
+        description="Reusable blank BMV forms organized by state, document type and workflow type. These reference forms are separate from customer-specific completed documents."
+      />
       <BmvLibraryManager
         initialForms={forms}
         states={states}

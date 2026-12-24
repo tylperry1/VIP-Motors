@@ -13,7 +13,7 @@ export default async function NewBmvTemplatePage() {
   if (!isAdminRole(user.role)) {
     return (
       <div className="card p-6">
-        <h1 className="text-xl font-bold text-slate-900">Administrator access required</h1>
+        <h1 className="page-title text-xl">Administrator access required</h1>
         <p className="mt-2 text-sm text-slate-600">
           Only administrators can create or edit BMV workflow templates.
         </p>
@@ -34,7 +34,7 @@ export default async function NewBmvTemplatePage() {
         ← Back to Workflow Templates
       </Link>
       <div className="mt-2">
-        <h1 className="text-2xl font-bold tracking-tight text-slate-900">New Workflow Template</h1>
+        <h1 className="page-title">New Workflow Template</h1>
         <p className="mt-1 text-sm text-slate-500">
           Define the workflow details and document checklist. You can load an editable Indiana Repossession Title example
           below — it is not a verified statement of official BMV requirements.

@@ -64,7 +64,7 @@ export default async function ExpenseDetailPage({ params }: { params: Params }) 
       </Link>
       <div className="mt-3 flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">{expense.description}</h1>
+          <h1 className="page-title">{expense.description}</h1>
           <p className="mt-1 text-sm text-slate-500">
             {formatDate(expense.expense_date)} · {EXPENSE_CATEGORIES.label(expense.category)} ·{" "}
             {formatMoney(expense.amount)} · {PAYMENT_METHODS.label(expense.payment_method)}

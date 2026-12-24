@@ -13,6 +13,7 @@ import { isUuid } from "@/lib/validation";
 import { WEEKLY_STATUS_TONE, listSubmittedRevisions } from "@/lib/weekly-summary";
 import { getTitleOperationsPerformance } from "@/lib/title-operations-workflows";
 import { TITLE_PROCESSING_STATUSES, TITLE_TRANSACTION_CATEGORIES } from "@/lib/constants";
+import { PageHeader } from "@/components/PageHeader";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Weekly Report History" };
@@ -77,20 +78,16 @@ export default async function WeeklyReportHistoryPage({ searchParams }: { search
 
   return (
     <div className="mx-auto max-w-7xl">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-brand-600">VIP Motors</p>
-          <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900">Weekly Report History</h1>
-          <p className="mt-1 text-sm text-slate-500">
-            Permanent submitted snapshots. Downloads use the stored totals and details and never recalculate. Showing{" "}
-            {location.label}
-            {bmvOffice ? ` · BMV office: ${bmvOffice.name}` : ""}.
-          </p>
-        </div>
-        <Link href="/weekly-summary" className="btn-secondary">
-          ← Back to Weekly Summary
-        </Link>
-      </div>
+      <PageHeader
+        eyebrow="VIP Motors"
+        title="Weekly Report History"
+        description={`Permanent submitted snapshots. Downloads use the stored totals and details and never recalculate. Showing ${location.label}${bmvOffice ? ` · BMV office: ${bmvOffice.name}` : ""}.`}
+        actions={
+          <Link href="/weekly-summary" className="btn-secondary">
+            ← Back to Weekly Summary
+          </Link>
+        }
+      />
 
       <form method="get" className="card mt-4 flex flex-col gap-4 p-4 sm:flex-row sm:flex-wrap sm:items-end">
         {supervise ? (

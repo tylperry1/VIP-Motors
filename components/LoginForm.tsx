@@ -109,7 +109,7 @@ export function LoginForm() {
       <div>
         <p className="text-[10px] font-semibold uppercase tracking-[0.24em] text-brand-600">Step 2 of 2</p>
         <h1 className="mt-2 text-[26px] font-bold tracking-tight text-navy-900">Two-factor verification</h1>
-        <p className="mt-1.5 text-sm text-[#6f6a60]">
+        <p className="mt-1.5 text-sm text-slate-500">
           {useRecoveryCode
             ? "Enter one of the recovery codes you saved when you enabled two-factor."
             : "Enter the 6-digit code from your authenticator app."}
@@ -188,7 +188,7 @@ export function LoginForm() {
     <div>
               <p className="text-[10px] font-semibold uppercase tracking-[0.24em] text-brand-600">Secure access</p>
       <h1 className="mt-2 text-[26px] font-bold tracking-tight text-navy-900">Sign In</h1>
-      <p className="mt-1.5 text-sm text-[#6f6a60]">Access the VIP Motors Title Tracker</p>
+      <p className="mt-1.5 text-sm text-slate-500">Access the VIP Motors Title Tracker</p>
 
       {errorBanner}
 

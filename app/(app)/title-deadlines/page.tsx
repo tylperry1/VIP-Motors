@@ -12,6 +12,7 @@ import {
 } from "@/lib/title-deadline-calc";
 import { listDeadlineRecords, listDeadlineStates } from "@/lib/title-deadlines";
 import { isUuid } from "@/lib/validation";
+import { PageHeader } from "@/components/PageHeader";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Customer Title Deadlines" };
@@ -87,24 +88,21 @@ export default async function CustomerTitleDeadlinesPage({ searchParams }: { sea
 
   return (
     <div className="mx-auto max-w-7xl">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-brand-600">VIP Motors</p>
-          <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900">Customer Title Deadlines</h1>
-          <p className="mt-1 text-sm text-slate-500">
-            State-aware customer title target dates, payment window, temporary tag expiration and color-coded priority.
-            Showing {location.label}.
-          </p>
-        </div>
-        <div className="action-group w-full sm:w-auto sm:shrink-0 sm:justify-end">
-          <Link href="/transfers/new" className="btn-primary w-full min-[420px]:w-auto">
-            <PlusIcon /> New Customer Transfer
-          </Link>
-          <Link href="/transfers" className="btn-secondary w-full min-[420px]:w-auto">
-            Customer Title Transfers
-          </Link>
-        </div>
-      </div>
+      <PageHeader
+        eyebrow="VIP Motors"
+        title="Customer Title Deadlines"
+        description={`State-aware customer title target dates, payment window, temporary tag expiration and color-coded priority. Showing ${location.label}.`}
+        actions={
+          <>
+            <Link href="/transfers/new" className="btn-primary">
+              <PlusIcon /> New Customer Transfer
+            </Link>
+            <Link href="/transfers" className="btn-secondary">
+              Customer Title Transfers
+            </Link>
+          </>
+        }
+      />
 
       <TitleWorkspaceNav
         active="deadlines"
@@ -141,7 +139,7 @@ export default async function CustomerTitleDeadlinesPage({ searchParams }: { sea
         })}
       </div>
 
-      <form method="get" action="/title-deadlines" className="card mt-4 grid grid-cols-1 gap-4 p-4 sm:grid-cols-2 lg:grid-cols-4">
+      <form method="get" action="/title-deadlines" className="form-card grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {location.pageTokens.map((token) => (
           <input key={token} type="hidden" name="locations" value={token} />
         ))}

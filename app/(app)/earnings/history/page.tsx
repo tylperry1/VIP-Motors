@@ -14,6 +14,7 @@ import {
 } from "@/lib/earnings";
 import { formatDate, formatHours, formatLongDate, formatMoney } from "@/lib/format";
 import { canAccessTitleCompensation, canManageTitleCompensation, isMasterAdminRole } from "@/lib/roles";
+import { PageHeader } from "@/components/PageHeader";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Compensation History" };
@@ -51,14 +52,11 @@ export default async function EarningsHistoryPage({ searchParams }: { searchPara
   return (
     <div className="mx-auto max-w-6xl">
       <div className="flex flex-col gap-3">
-        <div>
-          <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-brand-600">VIP Motors</p>
-          <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900">Compensation History</h1>
-          <p className="mt-1 text-sm text-slate-500">
-            Permanent effective-dated rate history and the weekly earnings periods associated with each employee.
-            Finalized compensation records cannot be silently edited.
-          </p>
-        </div>
+        <PageHeader
+          eyebrow="VIP Motors"
+          title="Compensation History"
+          description="Permanent effective-dated rate history and the weekly earnings periods associated with each employee. Finalized compensation records cannot be silently edited."
+        />
         <EarningsSubnav canAdmin canReview={isMaster} canMasterOverview={isMaster} />
       </div>
 
