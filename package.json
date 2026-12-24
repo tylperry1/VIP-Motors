@@ -21,10 +21,12 @@
     "fflate": "^0.8.2",
     "jose": "^6.1.0",
     "next": "15.5.29",
+    "pdf-lib": "1.17.1",
     "pg": "^8.16.3",
     "qrcode": "^1.5.4",
     "react": "19.1.10",
-    "react-dom": "19.1.10"
+    "react-dom": "19.1.10",
+    "tesseract.js": "^6.0.1"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",

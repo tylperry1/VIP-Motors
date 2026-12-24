@@ -18,6 +18,8 @@ type DealerDraft = {
   zip: string;
   notes: string;
   license_number: string;
+  fi_number: string;
+  vendor_number: string;
   license_state: string;
   license_expiration: string;
 };
@@ -44,6 +46,8 @@ const EMPTY: DealerDraft = {
   zip: "",
   notes: "",
   license_number: "",
+  fi_number: "",
+  vendor_number: "",
   license_state: "",
   license_expiration: "",
 };
@@ -59,7 +63,9 @@ function draftFrom(dealer: Dealer): DealerDraft {
     state: dealer.state ?? "",
     zip: dealer.zip ?? "",
     notes: dealer.notes ?? "",
-    license_number: dealer.license_number ?? "",
+    license_number: dealer.dealer_number ?? dealer.license_number ?? "",
+    fi_number: dealer.fi_number ?? "",
+    vendor_number: dealer.vendor_number ?? "",
     license_state: dealer.license_state ?? "",
     license_expiration: dealer.license_expiration ?? "",
   };
@@ -88,7 +94,7 @@ export function DealersManager({
     const term = search.trim().toLowerCase();
     if (!term) return dealers;
     return dealers.filter((dealer) =>
-      [dealer.name, dealer.contact_name, dealer.phone, dealer.email, dealer.city, dealer.state]
+      [dealer.name, dealer.contact_name, dealer.phone, dealer.email, dealer.license_number, dealer.fi_number, dealer.vendor_number, dealer.city, dealer.state]
         .filter(Boolean)
         .some((value) => (value as string).toLowerCase().includes(term)),
     );
@@ -218,6 +224,16 @@ export function DealersManager({
                   </div>
                   <dl className="mt-2 grid grid-cols-1 gap-y-2 text-sm">
                     <div>
+                      <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Dealer number</dt>
+                      <dd className="mt-0.5 break-words text-slate-700">{dealer.dealer_number ?? dealer.license_number ?? "—"}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">FI / Vendor</dt>
+                      <dd className="mt-0.5 break-words text-slate-700">
+                        FI: {dealer.fi_number || "—"} · Vendor: {dealer.vendor_number || "—"}
+                      </dd>
+                    </div>
+                    <div>
                       <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Contact</dt>
                       <dd className="mt-0.5 break-words text-slate-700">{dealer.contact_name || "—"}</dd>
                     </div>
@@ -249,6 +265,7 @@ export function DealersManager({
               <tr className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
                 <BulkSelectHeader />
                 <th className="px-4 py-3 font-semibold">Dealer</th>
+                <th className="px-4 py-3 font-semibold">Dealer No.</th>
                 <th className="px-4 py-3 font-semibold">Contact</th>
                 <th className="px-4 py-3 font-semibold">Phone</th>
                 <th className="px-4 py-3 font-semibold">Email</th>
@@ -260,7 +277,7 @@ export function DealersManager({
             <tbody className="divide-y divide-slate-100">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={canArchive ? 8 : 7} className="px-4 py-8 text-center text-slate-500">
+                  <td colSpan={canArchive ? 9 : 8} className="px-4 py-8 text-center text-slate-500">
                     No dealers found. Add a dealer here, or add one during a dealer handoff.
                   </td>
                 </tr>
@@ -273,6 +290,7 @@ export function DealersManager({
                         {dealer.name}
                       </Link>
                     </td>
+                    <td className="px-4 py-3 font-mono text-xs text-slate-600">{dealer.dealer_number ?? dealer.license_number ?? "—"}</td>
                     <td className="px-4 py-3 text-slate-600">{dealer.contact_name || "—"}</td>
                     <td className="px-4 py-3 text-slate-600">{dealer.phone || "—"}</td>
                     <td className="px-4 py-3 text-slate-600">{dealer.email || "—"}</td>
@@ -443,13 +461,13 @@ export function DealersManager({
               </div>
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                 <div>
-                  <label htmlFor="dealer-form-license-number" className="label">Dealer license number</label>
+                  <label htmlFor="dealer-form-license-number" className="label">Dealer number</label>
                   <input
                     id="dealer-form-license-number"
                     className="input"
                     value={draft.license_number}
                     onChange={(event) => setDraft({ ...draft, license_number: event.target.value })}
-                    placeholder="Optional"
+                    placeholder="License / registration number"
                   />
                 </div>
                 <div>
@@ -474,6 +492,28 @@ export function DealersManager({
                     className="input"
                     value={draft.license_expiration}
                     onChange={(event) => setDraft({ ...draft, license_expiration: event.target.value })}
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="dealer-form-fi-number" className="label">FI number</label>
+                  <input
+                    id="dealer-form-fi-number"
+                    className="input"
+                    value={draft.fi_number}
+                    onChange={(event) => setDraft({ ...draft, fi_number: event.target.value })}
+                    placeholder="Dedicated FI number"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="dealer-form-vendor-number" className="label">Vendor number</label>
+                  <input
+                    id="dealer-form-vendor-number"
+                    className="input"
+                    value={draft.vendor_number}
+                    onChange={(event) => setDraft({ ...draft, vendor_number: event.target.value })}
+                    placeholder="Dedicated vendor number"
                   />
                 </div>
               </div>

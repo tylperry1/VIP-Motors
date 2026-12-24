@@ -19,7 +19,7 @@ export async function PATCH(request: Request, { params }: Params) {
     const body = await readJson(request);
     const result = validateLocationPatchInput(body);
     if (!result.ok) throw new ApiError(400, "Please correct the highlighted fields.", result.errors);
-    const location = await updateLocation(id, result.values);
+    const location = await updateLocation(id, result.values, user.id);
     return Response.json({ location });
   });
 }

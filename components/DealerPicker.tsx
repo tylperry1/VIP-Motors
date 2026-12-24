@@ -104,7 +104,7 @@ export function DealerPicker({
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder="Search by dealer, contact, phone or city…"
+            placeholder="Search by dealer, dealer no., FI, vendor or city…"
             className="dropdown-search"
             aria-label="Search dealers"
           />
@@ -127,7 +127,17 @@ export function DealerPicker({
                 >
                   <span className="dropdown-option-title">{dealer.name}</span>
                   <span className="dropdown-option-subtitle">
-                    {[dealer.contact_name, dealer.phone, dealer.city, dealer.state].filter(Boolean).join(" · ")}
+                    {[
+                      dealer.dealer_number ?? dealer.license_number ? `Dealer No. ${dealer.dealer_number ?? dealer.license_number}` : null,
+                      dealer.fi_number ? `FI ${dealer.fi_number}` : null,
+                      dealer.vendor_number ? `Vendor ${dealer.vendor_number}` : null,
+                      dealer.contact_name,
+                      dealer.phone,
+                      dealer.city,
+                      dealer.state,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
                   </span>
                 </button>
               ))

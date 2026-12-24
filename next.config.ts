@@ -21,6 +21,7 @@ const securityHeaders = [
       "font-src 'self' data:",
       // vercel.com is required for the Blob client-upload handshake used by private stores.
       "connect-src 'self' https://vercel.com https://blob.vercel-storage.com https://*.blob.vercel-storage.com https://*.public.blob.vercel-storage.com",
+      "frame-src 'self' blob:",
       "frame-ancestors 'self'",
       "base-uri 'self'",
       "form-action 'self'",
@@ -32,6 +33,13 @@ const securityHeaders = [
 const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
+  // Tesseract runs its OCR worker from node_modules at request time.
+  serverExternalPackages: ["tesseract.js"],
+  // Initial official state PDF templates are read by the server at seed time.
+  outputFileTracingIncludes: {
+    "/api/forms/**": ["./form-templates/**/*"],
+    "/forms/**": ["./form-templates/**/*"],
+  },
   // Allow the cloud preview hostname while developing locally.
   allowedDevOrigins: ["*.agent37.app", "*.style.dev"],
   async headers() {

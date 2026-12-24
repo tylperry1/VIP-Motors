@@ -4,7 +4,14 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Badge } from "./Badge";
+import { OriginalTitleReceiptConfirm } from "./OriginalTitleReceiptConfirm";
+import { SmartFormGenerator } from "./SmartFormGenerator";
 import { TitleCustodyTransfer } from "./TitleCustodyTransfer";
+import { TitleLocationResolver } from "./TitleLocationResolver";
+import { ATTACHMENT_CATEGORIES } from "@/lib/constants";
+import { categoryLabelOf, isTitleRelevantDocument, suggestDocumentCategory } from "@/lib/document-categories";
+import { uploadDocumentWithProgress } from "@/lib/upload-client";
+import type { VehicleDocument } from "@/lib/attachments";
 import {
   BMV_SUBMISSION_STATUSES,
   INSURANCE_SETTLEMENT_STATUSES,
@@ -12,10 +19,11 @@ import {
   TITLE_PROCESSING_STATUSES,
 } from "@/lib/constants";
 import { formatDate, formatDateTime, formatMoney } from "@/lib/format";
-import { formatCustodyDetails, formatCustodyLocation } from "@/lib/title-custody";
+import { formatCustodyDetails, formatCustodyLocation, isMissingCustodyLocation } from "@/lib/title-custody";
 import type { VehicleWorkspaceTransaction, WorkspaceInsurance } from "@/lib/vehicle-workspace";
 
 type WorkspaceTab = "overview" | "documents" | "bmv" | "location" | "activity" | "earnings";
+type TransactionDoc = VehicleWorkspaceTransaction["documents"][number] & Partial<VehicleDocument>;
 type TransactionFilter = "all" | "active" | "needs_attention" | "submitted" | "completed";
 
 const DOCUMENT_CATEGORY_ORDER = [
@@ -53,6 +61,18 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
       <dd className="mt-0.5 break-words text-sm text-slate-800">{children}</dd>
     </div>
   );
+}
+
+function previousPlaceLabel(value?: string | null): string {
+  const place = (value ?? "").trim();
+  if (!place || place === "—" || isMissingCustodyLocation(place)) return "Not recorded";
+  return formatCustodyLocation(place);
+}
+
+function previousPersonLabel(value?: string | null): string {
+  const person = (value ?? "").trim();
+  if (!person || person === "—" || /^unknown$/i.test(person)) return "Not recorded";
+  return person;
 }
 
 function checklistLabel(status: VehicleWorkspaceTransaction["checklist"][number]["status"], required: boolean): string {
@@ -406,6 +426,9 @@ export function TransactionWorkspaceList({
   employees = [],
   dealNumber = null,
   submissions = [],
+  vehicleDocuments = [],
+  originalTitleReceipt = null,
+  canGenerateForms = false,
 }: {
   vehicleId: string;
   vehicleVin?: string | null;
@@ -417,6 +440,9 @@ export function TransactionWorkspaceList({
   employees?: Array<{ id: string; name: string }>;
   dealNumber?: string | null;
   submissions?: Array<Record<string, unknown>>;
+  vehicleDocuments?: VehicleDocument[];
+  originalTitleReceipt?: { attachmentId: string; confirmed: boolean; receiptDate: string | null } | null;
+  canGenerateForms?: boolean;
 }) {
   const router = useRouter();
   const initialOpen = Boolean(initialTransactionId && transactions.some((tx) => tx.id === initialTransactionId));
@@ -435,8 +461,18 @@ export function TransactionWorkspaceList({
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
-  const [uploadedDocs, setUploadedDocs] = useState<Record<string, NonNullable<VehicleWorkspaceTransaction["documents"]>>>({});
+  const [uploadNotice, setUploadNotice] = useState<string | null>(null);
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [docCategory, setDocCategory] = useState("supporting_document");
+  const [docSuggestion, setDocSuggestion] = useState<string | null>(null);
+  const [uploadedDocs, setUploadedDocs] = useState<Record<string, TransactionDoc[]>>({});
+  const [linkDocId, setLinkDocId] = useState("");
+  const [linkingDocId, setLinkingDocId] = useState<string | null>(null);
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [physicalReceiptConfirmed, setPhysicalReceiptConfirmed] = useState(false);
+  const [physicalReceiptDate, setPhysicalReceiptDate] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
+  const cameraRef = useRef<HTMLInputElement>(null);
 
   // Keep the open workspace in sync with deep links and post-create navigation.
   useEffect(() => {
@@ -589,36 +625,136 @@ export function TransactionWorkspaceList({
     action();
   }
 
-  async function uploadDocument(file: File | undefined) {
+  function handleTransactionFileChosen(file: File | undefined) {
     if (!file || !selected) return;
-    setUploading(true);
+    setSelectedFile(file);
+    const suggestion = suggestDocumentCategory(file.name, "title_transaction");
+    setDocSuggestion(suggestion);
+    setDocCategory(suggestion === "other" && selected.insurance ? "insurance" : suggestion);
     setUploadError(null);
+    setUploadNotice(`Suggested category: ${ATTACHMENT_CATEGORIES.label(suggestion)}. Confirm or change it before upload.`);
+  }
+
+  async function uploadDocument(file: File | undefined) {
+    if (!file || !selected) {
+      setUploadError("Choose a file first.");
+      return;
+    }
+    setUploading(true);
+    setUploadProgress(0);
+    setUploadError(null);
+    setUploadNotice(null);
     try {
       const form = new FormData();
       form.set("entityType", "title_transaction");
       form.set("entityId", selected.id);
-      form.set("category", selected.insurance ? "insurance" : file.name.toLowerCase().includes("bmv") ? "bmv_document" : "title");
+      form.set("category", docCategory);
+      form.set("documentType", docCategory);
+      if (docCategory === "original_title") {
+        form.set("physicalReceiptConfirmed", physicalReceiptConfirmed ? "1" : "0");
+        if (physicalReceiptConfirmed && physicalReceiptDate) form.set("physicalReceiptDate", physicalReceiptDate);
+      }
       form.set("file", file);
-      const response = await fetch("/api/attachments", { method: "POST", body: form });
-      const data = (await response.json().catch(() => ({}))) as {
-        attachment?: NonNullable<VehicleWorkspaceTransaction["documents"]>[number];
-        error?: string;
-      };
-      if (!response.ok || !data.attachment) {
-        setUploadError(data.error || "Unable to upload the document.");
+      const result = await uploadDocumentWithProgress<{ attachment?: TransactionDoc; error?: string }>(
+        "/api/attachments",
+        form,
+        setUploadProgress,
+      );
+      if (!result.ok || !result.data.attachment) {
+        setUploadError(result.data.error || "Unable to upload the document.");
         return;
       }
-      const uploaded = data.attachment;
+      const uploaded = result.data.attachment;
       setUploadedDocs((current) => ({
         ...current,
-        [selected.id]: [uploaded, ...(current[selected.id] ?? [])],
+        [selected.id]: [uploaded, ...(current[selected.id] ?? []).filter((item) => item.id !== uploaded.id)],
       }));
       if (fileRef.current) fileRef.current.value = "";
+      if (cameraRef.current) cameraRef.current.value = "";
+      setSelectedFile(null);
+      setUploadNotice(
+        docCategory === "original_title"
+          ? physicalReceiptConfirmed
+            ? "Original title uploaded and physical receipt confirmed. The transaction and vehicle title status are updated."
+            : "Original title scan uploaded. It is in this transaction and vehicle library. Physical receipt is still pending confirmation."
+          : "Document uploaded. It is in this transaction and the vehicle document library.",
+      );
+      setDocSuggestion(null);
+      router.refresh();
+    } catch (error) {
+      setUploadError(error instanceof Error ? error.message : "Network error. Please try again.");
+    } finally {
+      setUploading(false);
+      setUploadProgress(0);
+    }
+  }
+
+  async function linkVehicleDocument(doc: TransactionDoc) {
+    if (!selected) return;
+    setLinkingDocId(doc.id);
+    setUploadError(null);
+    setUploadNotice(null);
+    try {
+      const response = await fetch(`/api/attachments/${doc.id}/links`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ titleTransactionId: selected.id }),
+      });
+      const data = (await response.json().catch(() => ({}))) as { error?: string; alreadyDirect?: boolean };
+      if (!response.ok) {
+        setUploadError(data.error || "Unable to link the document to this transaction.");
+        return;
+      }
+      const linkedDoc: TransactionDoc = {
+        ...doc,
+        linked_transactions: [
+          ...(doc.linked_transactions ?? []).filter((link) => link.title_transaction_id !== selected.id),
+          {
+            id: `local-${doc.id}`,
+            title_transaction_id: selected.id,
+            transaction_type: selected.transactionType,
+            transaction_date: selected.date,
+            linked_at: new Date().toISOString(),
+            unlinked_at: null,
+          },
+        ],
+      };
+      setUploadedDocs((current) => ({
+        ...current,
+        [selected.id]: [linkedDoc, ...(current[selected.id] ?? []).filter((item) => item.id !== doc.id)],
+      }));
+      setLinkDocId("");
+      setUploadNotice(`${doc.original_filename} linked to this transaction. No new file copy was created.`);
       router.refresh();
     } catch {
       setUploadError("Network error. Please try again.");
     } finally {
-      setUploading(false);
+      setLinkingDocId(null);
+    }
+  }
+
+  async function unlinkDocument(doc: TransactionDoc) {
+    if (!selected) return;
+    if (!window.confirm(`Remove ${doc.original_filename} from this transaction only? The file stays in the vehicle library.`)) return;
+    setLinkingDocId(doc.id);
+    setUploadError(null);
+    try {
+      const response = await fetch(`/api/attachments/${doc.id}?transactionId=${selected.id}`, { method: "DELETE" });
+      const data = (await response.json().catch(() => ({}))) as { error?: string };
+      if (!response.ok) {
+        setUploadError(data.error || "Unable to unlink the document.");
+        return;
+      }
+      setUploadedDocs((current) => ({
+        ...current,
+        [selected.id]: (current[selected.id] ?? []).filter((item) => item.id !== doc.id),
+      }));
+      setUploadNotice(`${doc.original_filename} removed from this transaction. It remains in the vehicle library.`);
+      router.refresh();
+    } catch {
+      setUploadError("Network error. Please try again.");
+    } finally {
+      setLinkingDocId(null);
     }
   }
 
@@ -647,17 +783,50 @@ export function TransactionWorkspaceList({
   ];
 
   const current = selected ?? transactions[0];
-  const documents = [
-    ...(uploadedDocs[current.id] ?? []),
-    ...current.documents.filter((doc) => !(uploadedDocs[current.id] ?? []).some((item) => item.id === doc.id)),
+  const fallbackDocuments: TransactionDoc[] = current.documents.map((doc) => ({
+    ...doc,
+    linked_transactions: [],
+    status: "current",
+    is_current_original_title: false,
+  }));
+  const libraryDocs: TransactionDoc[] = vehicleDocuments.length > 0 ? vehicleDocuments : fallbackDocuments;
+  const localDocs = uploadedDocs[current.id] ?? [];
+  const documents: TransactionDoc[] = [
+    ...localDocs,
+    ...libraryDocs.filter((doc) => !localDocs.some((item) => item.id === doc.id)),
   ];
-  const documentGroups = groupDocuments(documents);
+  const activeDocuments = documents.filter((doc) => !doc.superseded_at);
+  const transactionDocuments = activeDocuments.filter((doc) => {
+    if (localDocs.some((item) => item.id === doc.id)) return true;
+    if (doc.entity_type === "title_transaction" && doc.entity_id === current.id) return true;
+    return (doc.linked_transactions ?? []).some((link) => link.title_transaction_id === current.id && !link.unlinked_at);
+  });
+  const transactionDocumentIds = new Set(transactionDocuments.map((doc) => doc.id));
+  const sharedVehicleDocuments = activeDocuments.filter(
+    (doc) =>
+      !transactionDocumentIds.has(doc.id) &&
+      doc.entity_type !== "title_transaction" &&
+      isTitleRelevantDocument(doc),
+  );
+  const linkableVehicleDocuments = activeDocuments.filter(
+    (doc) => !transactionDocumentIds.has(doc.id) && doc.entity_type !== "title_transaction",
+  );
   const activity = current.activity;
   const documentSummary = current.documentSummary;
   const insurance = current.insurance;
+  const hasRecordedLocation = !isMissingCustodyLocation(current.physicalLocation);
+  const isCurrentLocationRecord = current.isLatest || Boolean(insurance);
+  const currentLocationVerified = isCurrentLocationRecord && hasRecordedLocation && current.physicalLocationVerified;
+  const openLocationException = current.openExceptions.find((item) => item.type === "title_location_unknown") ?? null;
+  const previousLocationRaw = [current.movements[0]?.previousLocation, current.previousPhysicalLocation].find(
+    (value) => value && value !== "—" && !isMissingCustodyLocation(value),
+  );
+  const previousCustodianRaw = [current.movements[0]?.previousCustodian, current.previousPhysicalCustodian].find(
+    (value) => value && value !== "—" && !isMissingCustodyLocation(value),
+  );
   const primaryAction = primaryActionFor(current);
   const hasToolbarFilters = Boolean(search || statusFilter || typeFilter || stateFilter || assigneeFilter || dateFilter !== "any" || filter !== "all");
-  const bmvReturnDocuments = documents.filter((file) => /receipt|bmv/i.test(`${file.category} ${file.original_filename}`));
+  const bmvReturnDocuments = activeDocuments.filter((file) => /receipt|bmv/i.test(`${file.category} ${file.original_filename}`));
 
   function handlePrimaryAction() {
     if (!primaryAction) return;
@@ -1145,22 +1314,127 @@ export function TransactionWorkspaceList({
                   {documentSummary.accepted > 0 ? <Badge tone="green">Accepted {documentSummary.accepted}</Badge> : null}
                 </div>
 
-                {canEdit ? (
-                  <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50/50 p-3">
-                    <label htmlFor="transaction-doc-upload" className="label">Upload document to this transaction</label>
-                    <input
-                      ref={fileRef}
-                      id="transaction-doc-upload"
-                      type="file"
-                      accept=".pdf,.jpg,.jpeg,.png,.heic,.heif,.xlsx,.xls,.csv"
-                      className="block w-full min-w-0 text-xs text-slate-600"
-                      disabled={uploading}
-                      onChange={(event) => void uploadDocument(event.target.files?.[0])}
-                    />
-                    <p className="mt-1 text-[11px] text-slate-500">
-                      Uses the existing private document storage and links the file to this transaction ID. {uploading ? "Uploading…" : ""}
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2" data-transaction-generate-form>
+                  <p className="min-w-0 text-[11px] text-slate-500">Generate an official state form for this vehicle. Saving stores the PDF once in Vehicle Documents and links it to this title transaction.</p>
+                  <SmartFormGenerator
+                    vehicleId={vehicleId}
+                    transactionId={current.id}
+                    triggerLabel="Generate Form"
+                    triggerClassName="btn-secondary btn-sm shrink-0"
+                    canGenerate={canGenerateForms}
+                  />
+                </div>
+
+                {uploadError ? <p role="alert" className="rounded border border-red-200 bg-red-50 px-2 py-1.5 text-xs font-medium text-red-700">{uploadError}</p> : null}
+                {uploadNotice ? <p role="status" className="rounded border border-emerald-200 bg-emerald-50 px-2 py-1.5 text-xs font-medium text-emerald-800">{uploadNotice}</p> : null}
+                {originalTitleReceipt && !originalTitleReceipt.confirmed && canEdit ? (
+                  <div className="rounded-lg border border-amber-200 bg-amber-50/60 p-2.5" data-transaction-original-title-confirm="1">
+                    <p className="mb-2 text-xs text-amber-900">
+                      The current original title is a scan. Physical receipt of the original paper title is still pending confirmation.
                     </p>
-                    {uploadError ? <p role="alert" className="mt-1 text-xs font-medium text-red-600">{uploadError}</p> : null}
+                    <OriginalTitleReceiptConfirm vehicleId={vehicleId} attachmentId={originalTitleReceipt.attachmentId} />
+                  </div>
+                ) : null}
+
+                {canEdit ? (
+                  <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50/50 p-3" data-transaction-doc-upload="1">
+                    <p className="label">Upload transaction document</p>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end">
+                      <div className="min-w-0">
+                        <label htmlFor="transaction-doc-upload" className="sr-only">File</label>
+                        <input
+                          ref={fileRef}
+                          id="transaction-doc-upload"
+                          type="file"
+                          accept=".pdf,.jpg,.jpeg,.png,.heic,.heif,.xlsx,.xls,.csv"
+                          className="block w-full min-w-0 text-xs text-slate-600"
+                          disabled={uploading}
+                          onChange={(event) => handleTransactionFileChosen(event.target.files?.[0])}
+                        />
+                      </div>
+                      <div className="min-w-0">
+                        <label htmlFor="transaction-doc-category" className="sr-only">Document category</label>
+                        <select
+                          id="transaction-doc-category"
+                          className="input py-1.5"
+                          value={docCategory}
+                          onChange={(event) => setDocCategory(event.target.value)}
+                          disabled={uploading}
+                          data-transaction-doc-category
+                        >
+                          {ATTACHMENT_CATEGORIES.items.map((item) => (
+                            <option key={item.value} value={item.value}>{item.label}</option>
+                          ))}
+                        </select>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn-primary btn-sm w-full sm:w-auto"
+                        disabled={uploading}
+                        onClick={() => void uploadDocument(selectedFile ?? fileRef.current?.files?.[0])}
+                        data-transaction-doc-submit
+                      >
+                        {uploading ? `Uploading… ${uploadProgress}%` : "Upload"}
+                      </button>
+                    </div>
+                    {docSuggestion ? (
+                      <p className="mt-1 text-[11px] text-slate-600" data-transaction-category-suggestion>
+                        Suggested category: <strong>{ATTACHMENT_CATEGORIES.label(docSuggestion)}</strong>. Confirm or change it before upload.
+                      </p>
+                    ) : null}
+                    {docCategory === "original_title" ? (
+                      <div className="mt-2 rounded-lg border border-emerald-200 bg-white p-2.5 text-xs" data-transaction-receipt-confirmation="1">
+                        <label className="flex items-center gap-2 font-semibold text-slate-800">
+                          <input
+                            type="checkbox"
+                            checked={physicalReceiptConfirmed}
+                            onChange={(event) => setPhysicalReceiptConfirmed(event.target.checked)}
+                            disabled={uploading}
+                            data-transaction-physical-receipt-confirmed
+                          />
+                          Physical original paper title is received now
+                        </label>
+                        <p className="mt-1 text-[11px] text-slate-500">
+                          Leave unchecked if this is only a scanned copy. Physical receipt stays pending until confirmed.
+                        </p>
+                        {physicalReceiptConfirmed ? (
+                          <div className="mt-2 max-w-[220px]">
+                            <label htmlFor="transaction-original-title-receipt-date" className="label">Physical receipt date (optional)</label>
+                            <input
+                              id="transaction-original-title-receipt-date"
+                              type="date"
+                              className="input py-1.5"
+                              value={physicalReceiptDate}
+                              onChange={(event) => setPhysicalReceiptDate(event.target.value)}
+                              disabled={uploading}
+                              data-transaction-physical-receipt-date
+                            />
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : null}
+                    {uploading ? (
+                      <div className="mt-2" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={uploadProgress}>
+                        <div className="h-2 overflow-hidden rounded-full bg-slate-200">
+                          <div className="h-full rounded-full bg-brand-600 transition-all" style={{ width: `${uploadProgress}%` }} />
+                        </div>
+                      </div>
+                    ) : null}
+                    <label className="btn-secondary btn-sm mt-2 inline-flex w-full cursor-pointer justify-center sm:w-auto">
+                      Take photo
+                      <input
+                        ref={cameraRef}
+                        type="file"
+                        accept="image/*"
+                        capture="environment"
+                        className="sr-only"
+                        disabled={uploading}
+                        onChange={(event) => handleTransactionFileChosen(event.target.files?.[0])}
+                      />
+                    </label>
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      Stored once using private storage. The file is linked to this transaction and added to the vehicle document library. A scan does not confirm physical receipt or verify the physical title location.
+                    </p>
                   </div>
                 ) : null}
 
@@ -1198,36 +1472,110 @@ export function TransactionWorkspaceList({
                   )}
                 </section>
 
-                <section>
+                <section className="rounded-lg border border-brand-200 bg-brand-50/30 p-3" data-transaction-documents="1">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Uploaded documents</h4>
-                    <span className="text-[11px] text-slate-500">{documents.length} file{documents.length === 1 ? "" : "s"}</span>
+                    <h4 className="text-xs font-semibold uppercase tracking-wide text-brand-900">A. Transaction Documents</h4>
+                    <span className="text-[11px] text-slate-500">{transactionDocuments.length} file{transactionDocuments.length === 1 ? "" : "s"}</span>
                   </div>
-                  {documents.length === 0 ? (
-                    <p className="mt-2 rounded-lg border border-dashed border-slate-200 px-3 py-3 text-xs text-slate-500">
-                      No files are attached to this transaction yet. Vehicle-level shared documents stay in the Documents tab.
+                  <p className="mt-0.5 text-[11px] text-slate-500">Files uploaded to this transaction or explicitly linked from the vehicle library.</p>
+                  {transactionDocuments.length === 0 ? (
+                    <p className="mt-2 rounded-lg border border-dashed border-slate-200 bg-white px-3 py-3 text-xs text-slate-500">
+                      No transaction-specific documents yet. Upload a file or link a relevant vehicle document below.
                     </p>
                   ) : (
-                    <div className="mt-2 space-y-2">
-                      {documentGroups.map(([category, files]) => (
-                        <div key={category}>
-                          <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">{category}</p>
-                          <ul className="mt-1 divide-y divide-slate-100 rounded-lg border border-slate-200 text-xs">
-                            {files.map((file) => (
-                              <li key={file.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3 py-2">
-                                <a href={`/api/attachments/${file.id}/file`} target="_blank" rel="noreferrer" className="min-w-0 break-words font-medium text-brand-700 hover:underline">
-                                  {file.original_filename}
-                                </a>
-                                <span className="text-[11px] text-slate-500">
-                                  {formatDate(file.created_at)} · Uploaded by {file.uploaded_by_name || "—"}
-                                </span>
-                              </li>
-                            ))}
-                          </ul>
-                        </div>
+                    <ul className="mt-2 divide-y divide-slate-100 rounded-lg border border-slate-200 bg-white text-xs">
+                      {transactionDocuments.map((file) => (
+                        <li key={file.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3 py-2" data-transaction-doc-id={file.id}>
+                          <div className="min-w-0">
+                            <a href={`/api/attachments/${file.id}/file`} target="_blank" rel="noreferrer" className="min-w-0 break-words font-medium text-brand-700 hover:underline">
+                              {file.original_filename}
+                            </a>
+                            <p className="text-[11px] text-slate-500">
+                              {categoryLabelOf(file)} · {formatDateTime(file.created_at)} · Uploaded by {file.uploaded_by_name || "—"}
+                              {file.entity_type === "title_transaction" && file.entity_id === current.id ? " · Transaction upload" : " · Linked from vehicle library"}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-1">
+                            <a href={`/api/attachments/${file.id}/file`} target="_blank" rel="noreferrer" className="btn-secondary btn-sm">Preview</a>
+                            <a href={`/api/attachments/${file.id}/file?download=1`} className="btn-secondary btn-sm">Download</a>
+                            {canEdit ? (
+                              <button type="button" className="btn-secondary btn-sm" disabled={linkingDocId === file.id} onClick={() => void unlinkDocument(file)} data-unlink-document={file.id}>
+                                {linkingDocId === file.id ? "Unlinking…" : "Unlink"}
+                              </button>
+                            ) : null}
+                          </div>
+                        </li>
                       ))}
-                    </div>
+                    </ul>
                   )}
+                </section>
+
+                <section className="rounded-lg border border-slate-200 bg-slate-50/50 p-3" data-shared-vehicle-documents="1">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-700">B. Shared Vehicle Documents</h4>
+                    <span className="text-[11px] text-slate-500">{sharedVehicleDocuments.length} relevant file{sharedVehicleDocuments.length === 1 ? "" : "s"}</span>
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-slate-500">Relevant documents from the vehicle library, such as the original title, reassignment forms and inspections. Other vehicle files stay out until you link them.</p>
+                  {sharedVehicleDocuments.length === 0 ? (
+                    <p className="mt-2 rounded-lg border border-dashed border-slate-200 bg-white px-3 py-3 text-xs text-slate-500">
+                      No relevant shared vehicle documents are available yet.
+                    </p>
+                  ) : (
+                    <ul className="mt-2 divide-y divide-slate-100 rounded-lg border border-slate-200 bg-white text-xs">
+                      {sharedVehicleDocuments.map((file) => (
+                        <li key={file.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3 py-2" data-shared-vehicle-doc-id={file.id}>
+                          <div className="min-w-0">
+                            <a href={`/api/attachments/${file.id}/file`} target="_blank" rel="noreferrer" className="min-w-0 break-words font-medium text-brand-700 hover:underline">
+                              {file.original_filename}
+                            </a>
+                            <p className="text-[11px] text-slate-500">
+                              {categoryLabelOf(file)} · {formatDate(file.created_at)} · Uploaded by {file.uploaded_by_name || "—"}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-1">
+                            <a href={`/api/attachments/${file.id}/file`} target="_blank" rel="noreferrer" className="btn-secondary btn-sm">Preview</a>
+                            <a href={`/api/attachments/${file.id}/file?download=1`} className="btn-secondary btn-sm">Download</a>
+                            {canEdit ? (
+                              <button type="button" className="btn-secondary btn-sm" disabled={linkingDocId === file.id} onClick={() => void linkVehicleDocument(file)} data-link-vehicle-doc={file.id}>
+                                {linkingDocId === file.id ? "Linking…" : "Link to this transaction"}
+                              </button>
+                            ) : null}
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {canEdit && linkableVehicleDocuments.length > 0 ? (
+                    <div className="mt-3 flex flex-wrap items-end gap-2 border-t border-slate-200 pt-3">
+                      <div className="min-w-[14rem] flex-1">
+                        <label htmlFor="transaction-link-document" className="label">Link an existing vehicle document</label>
+                        <select
+                          id="transaction-link-document"
+                          className="input py-1.5"
+                          value={linkDocId}
+                          onChange={(event) => setLinkDocId(event.target.value)}
+                          data-link-document-select
+                        >
+                          <option value="">Choose a vehicle document...</option>
+                          {linkableVehicleDocuments.map((doc) => (
+                            <option key={doc.id} value={doc.id}>{doc.original_filename} · {categoryLabelOf(doc)}</option>
+                          ))}
+                        </select>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn-secondary btn-sm"
+                        disabled={!linkDocId || Boolean(linkingDocId)}
+                        onClick={() => {
+                          const doc = linkableVehicleDocuments.find((item) => item.id === linkDocId);
+                          if (doc) void linkVehicleDocument(doc);
+                        }}
+                        data-link-document-submit
+                      >
+                        {linkingDocId ? "Linking…" : "Link selected document"}
+                      </button>
+                    </div>
+                  ) : null}
                 </section>
               </div>
 
@@ -1360,25 +1708,68 @@ export function TransactionWorkspaceList({
               <div id="transaction-tab-location" role="tabpanel" aria-labelledby="transaction-tab-button-location" hidden={tab !== "location"} className="mt-3 space-y-3" data-transaction-location>
                 <dl className="grid grid-cols-1 gap-x-5 gap-y-2.5 sm:grid-cols-2">
                   <Field label="Physical title location">
-                    <span className={current.physicalLocationVerified ? "font-semibold text-slate-900" : "font-semibold text-red-700"}>
-                      {current.physicalLocationVerified
+                    <span className={currentLocationVerified ? "font-semibold text-emerald-800" : "font-semibold text-slate-900"}>
+                      {hasRecordedLocation
                         ? formatCustodyLocation(current.physicalLocation, current.physicalLocationType, current.physicalLocationDetails)
-                        : "Unknown Location"}
+                        : "Not recorded"}
                     </span>
                     {formatCustodyDetails(current.physicalLocationDetails) ? (
                       <span className="block text-[11px] text-slate-500">{formatCustodyDetails(current.physicalLocationDetails)}</span>
                     ) : null}
-                    {!current.physicalLocationVerified ? <span className="block text-[11px] text-red-600">Needs verification · create or resolve a location exception</span> : null}
+                    {isCurrentLocationRecord && currentLocationVerified ? (
+                      <span className="block text-[11px] text-emerald-700" data-location-verified-status>
+                        Verified{current.physicalLocationVerifiedAt ? ` ${formatDateTime(current.physicalLocationVerifiedAt)}` : ""}
+                        {current.physicalLocationVerifiedBy ? ` by ${current.physicalLocationVerifiedBy}` : ""}.
+                        {current.physicalLocationVerificationNotes ? ` ${current.physicalLocationVerificationNotes}` : ""}
+                      </span>
+                    ) : null}
+                    {isCurrentLocationRecord && !currentLocationVerified ? (
+                      <span className="block text-[11px] text-amber-700" data-location-unverified-status>
+                        {hasRecordedLocation
+                          ? "This location is recorded but not verified yet. Confirm the paper title is physically here to verify it."
+                          : "No physical title location is recorded. Select where the paper title is kept and confirm it."}
+                      </span>
+                    ) : null}
+                    {isCurrentLocationRecord && openLocationException ? (
+                      <span className="block text-[11px] text-amber-700" data-open-location-exception>
+                        Open exception: {openLocationException.description} Confirming the physical location resolves this exception.
+                      </span>
+                    ) : null}
+                    {!isCurrentLocationRecord ? (
+                      <span className="block text-[11px] text-slate-500">
+                        This is the location recorded on this historical transaction. Current verification is shown on the latest transaction.
+                      </span>
+                    ) : null}
                   </Field>
                   <Field label="Current custodian">
-                    {current.custodian}
+                    {current.custodian && current.custodian !== "—" ? current.custodian : "Not recorded"}
                     {formatCustodyDetails(current.custodianDetails) ? (
                       <span className="block text-[11px] text-slate-500">{formatCustodyDetails(current.custodianDetails)}</span>
                     ) : null}
                   </Field>
-                  <Field label="Previous location">{current.movements[0]?.previousLocation || "—"}</Field>
-                  <Field label="Previous custodian">{current.movements[0]?.previousCustodian || "—"}</Field>
+                  <Field label="Previous location">{previousPlaceLabel(previousLocationRaw)}</Field>
+                  <Field label="Previous custodian">{previousPersonLabel(previousCustodianRaw)}</Field>
                 </dl>
+                {openLocationException && isCurrentLocationRecord ? (
+                  <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800" data-location-exception-help>
+                    An open Unknown Title Location exception is linked to this vehicle. Resolve the location and confirm it to close the exception.
+                  </p>
+                ) : null}
+                {canEdit && isCurrentLocationRecord ? (
+                  <div className="space-y-1.5">
+                    <TitleLocationResolver
+                      key={`${current.id}-${current.physicalLocation}-${current.custodian}-${currentLocationVerified ? "verified" : "unverified"}`}
+                      vehicleId={vehicleId}
+                      transactionId={current.id}
+                      currentLocation={current.physicalLocation}
+                      currentLocationType={current.physicalLocationType}
+                      currentLocationDetails={current.physicalLocationDetails}
+                      currentCustodian={current.custodian}
+                      currentVerified={currentLocationVerified}
+                      unresolvedException={openLocationException ? { id: openLocationException.id, description: openLocationException.description } : null}
+                    />
+                  </div>
+                ) : null}
                 {canEdit ? (
                   <div className="space-y-1.5">
                     <TitleCustodyTransfer
@@ -1402,7 +1793,7 @@ export function TransactionWorkspaceList({
                   <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Title movement, handoff and receipt history</h4>
                   {current.movements.length === 0 ? (
                     <p className="mt-2 rounded-lg border border-dashed border-slate-200 px-3 py-3 text-xs text-slate-500">
-                      No physical movements are linked to this transaction yet. The current location is {current.physicalLocation}.
+                      No physical movements are linked to this transaction yet. The current physical location is {hasRecordedLocation ? formatCustodyLocation(current.physicalLocation, current.physicalLocationType, current.physicalLocationDetails) : "not recorded"}.
                     </p>
                   ) : (
                     <ol className="mt-2 divide-y divide-slate-100 rounded-lg border border-slate-200 text-xs">

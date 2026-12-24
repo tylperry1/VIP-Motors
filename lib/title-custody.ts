@@ -39,14 +39,28 @@ export type CustodyBmvOfficeOption = {
   phone: string | null;
 };
 
+export type CustodyRegisteredLocationOption = {
+  id: string;
+  name: string;
+  active: boolean;
+};
+
 export type TitleCustodyOptions = {
   dealerships: CustodyDealershipOption[];
   bmvOffices: CustodyBmvOfficeOption[];
+  custodyLocations: CustodyRegisteredLocationOption[];
   people: CustodyPerson[];
   states: string[];
   canAddDealership: boolean;
   canEdit: boolean;
 };
+
+/** True when a stored location is blank or an old placeholder, not a real place. */
+export function isMissingCustodyLocation(name: string | null | undefined): boolean {
+  const value = (name ?? "").trim();
+  if (!value) return true;
+  return /^(unknown|unknown location|unknown\s*\/\s*needs verification|needs verification)$/i.test(value);
+}
 
 /**
  * Display alias for the existing central location rows. Existing records keep
@@ -73,7 +87,7 @@ export function formatCustodyLocation(
   type?: string | null,
   details?: Record<string, unknown> | null,
 ): string {
-  if (!name || /unknown|needs verification/i.test(name)) return "Unknown / Needs Verification";
+  if (isMissingCustodyLocation(name)) return "Unknown / Needs Verification";
   const label = custodyLocationLabel(name);
   const data = (details ?? {}) as Record<string, unknown>;
   if (type === "bmv") {
@@ -90,7 +104,7 @@ export function formatCustodyLocation(
 export function formatCustodyDetails(details?: Record<string, unknown> | null): string {
   const data = (details ?? {}) as Record<string, unknown>;
   const parts: string[] = [];
-  for (const key of ["office", "state", "address", "reference", "phone", "company", "notes"]) {
+  for (const key of ["storage_description", "office", "state", "address", "reference", "phone", "company", "notes"]) {
     const value = typeof data[key] === "string" ? (data[key] as string).trim() : "";
     if (value) parts.push(key === "reference" ? `Ref ${value}` : value);
   }

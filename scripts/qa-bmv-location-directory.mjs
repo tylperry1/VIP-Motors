@@ -1036,8 +1036,8 @@ async function main() {
   );
   const adminDashboard = await getPage(adminCookie, "/dashboard");
   check(
-    "BMV Locations admin nav link is visible for admins",
-    adminDashboard.status === 200 && adminDashboard.html.includes('href="/settings/bmv-locations"'),
+    "BMV Offices admin nav link is visible for admins",
+    adminDashboard.status === 200 && adminDashboard.html.includes('href="/directory/bmv-offices"'),
     `status ${adminDashboard.status}`,
   );
 

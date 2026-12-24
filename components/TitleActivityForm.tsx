@@ -838,6 +838,9 @@ export function TitleActivityForm({
                   />
                   {selectedDealer ? (
                     <div className="mt-2 grid grid-cols-1 gap-x-4 gap-y-1 text-xs text-slate-600 sm:grid-cols-2">
+                      <span>Dealer number: {selectedDealer.dealer_number ?? selectedDealer.license_number ?? "—"}</span>
+                      <span>FI number: {selectedDealer.fi_number || "—"}</span>
+                      <span>Vendor number: {selectedDealer.vendor_number || "—"}</span>
                       <span>Contact: {selectedDealer.contact_name || "—"}</span>
                       <span>Phone: {selectedDealer.phone || "—"}</span>
                       <span>Email: {selectedDealer.email || "—"}</span>

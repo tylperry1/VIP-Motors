@@ -1,6 +1,7 @@
 import { ApiError, apiHandler } from "@/lib/api";
-import { assertAttachmentParentAccess, listAttachments, createAttachment } from "@/lib/attachments";
+import { assertAttachmentParentAccess, createAttachment, linkAttachmentToTransaction, listAttachments } from "@/lib/attachments";
 import { query } from "@/lib/db";
+import { confirmOriginalTitleReceipt, syncOriginalTitleAttachmentAfterUpload } from "@/lib/original-title-receipt";
 import { isAttachmentEntityType } from "@/lib/document-paths";
 import { isUuid } from "@/lib/validation";
 import { accessHas, requireAccess, requireAccessAny } from "@/lib/access";
@@ -77,9 +78,30 @@ export async function POST(request: Request) {
       size: data.length,
       userId: user.id,
       actorRole: user.role,
-      documentType: form.get("documentType"),
+      documentType: form.get("documentType") ?? form.get("category"),
       documentNotes: form.get("documentNotes"),
     });
+    const transactionId = form.get("transactionId");
+    if (attachment && typeof transactionId === "string" && transactionId && entityType !== "title_transaction") {
+      await assertAttachmentParentAccess("title_transaction", transactionId, access, { write: true });
+      await linkAttachmentToTransaction(attachment.id, transactionId, user.id);
+    }
+    if (attachment && attachment.category === "original_title" && attachment.vehicle_id) {
+      const confirmValue = String(form.get("physicalReceiptConfirmed") ?? "").trim().toLowerCase();
+      const confirmed = ["true", "1", "yes", "on"].includes(confirmValue);
+      if (confirmed) {
+        const receiptDate = form.get("physicalReceiptDate");
+        await confirmOriginalTitleReceipt({
+          vehicleId: attachment.vehicle_id,
+          attachmentId: attachment.id,
+          receiptDate: typeof receiptDate === "string" ? receiptDate : null,
+          actor: { id: user.id, name: user.name, email: user.email },
+          source: entityType === "title_transaction" ? "transaction_upload" : entityType === "vehicle" ? "vehicle_upload" : "document_upload",
+        });
+      } else {
+        await syncOriginalTitleAttachmentAfterUpload({ vehicleId: attachment.vehicle_id, attachmentId: attachment.id });
+      }
+    }
     return Response.json({ attachment }, { status: 201 });
   }, { request, module: "documents" });
 }

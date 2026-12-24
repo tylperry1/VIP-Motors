@@ -134,10 +134,10 @@ async function main() {
 
   // 1. Sidebar structure (Master)
   const dash = await req(master.cookie, "/dashboard");
-  const groups = ["HOME", "OPERATIONS", "MY WORK", "BUSINESS MANAGEMENT", "ADMINISTRATION"];
-  check("Dashboard renders the five permission-aware sidebar groups", dash.status === 200 && groups.every((g) => dash.text.includes(g)), `status=${dash.status}`);
+  const groups = ["HOME", "DIRECTORY", "OPERATIONS", "MY WORK", "BUSINESS MANAGEMENT", "ADMINISTRATION"];
+  check("Dashboard renders the permission-aware sidebar groups including DIRECTORY", dash.status === 200 && groups.every((g) => dash.text.includes(g)), `status=${dash.status}`);
   check("Sidebar has no legacy duplicate title or insurance entries", dash.status === 200 && !dash.text.includes('href="/title-records"') && !dash.text.includes('href="/insurance"') && !dash.text.includes("EMPLOYEE CENTER") && !dash.text.includes("Dealer Directory") && !dash.text.includes("All Contacts"));
-  check("Sidebar contains consolidated module links", ["/vehicles", "/customers", "/bmv-documents", "/settings/bmv-locations", "/timesheet", "/weekly-summary", "/earnings", "/expenses?mine=1", "/expenses", "/weekly-summary/reports", "/dealers", "/contacts", "/settings/admin/users", "/settings/admin/email", "/settings/admin/system-health", "/settings/account"].every((href) => dash.text.includes(`href="${href}"`)));
+  check("Sidebar contains consolidated module links", ["/vehicles", "/directory", "/directory/customers", "/directory/contacts", "/directory/dealers", "/directory/bmv-offices", "/directory/locations", "/bmv-documents", "/timesheet", "/weekly-summary", "/earnings", "/expenses?mine=1", "/expenses", "/weekly-summary/reports", "/settings/admin/users", "/settings/admin/email", "/settings/admin/system-health", "/settings/account"].every((href) => dash.text.includes(`href="${href}"`)));
   check("Mobile bottom navigation renders Dashboard, Vehicles & Titles, Customers, Time Clock, More", dash.text.includes('aria-label="Mobile navigation"') && dash.text.includes("Vehicles &") && dash.text.includes("Customers") && dash.text.includes("Time Clock") && dash.text.includes(">More<"));
 
   // 2. Title workspace consolidation + redirect

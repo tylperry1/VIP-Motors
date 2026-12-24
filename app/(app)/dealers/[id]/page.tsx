@@ -7,6 +7,7 @@ import { ContactRoleActions } from "@/components/ContactRoleActions";
 import { requirePageUser } from "@/lib/auth";
 import { TITLE_TRANSACTION_TYPES, VEHICLE_STATUSES, stateLabel } from "@/lib/constants";
 import { getDealerProfile } from "@/lib/contacts";
+import { getDirectoryDealerProfile } from "@/lib/directory";
 import { formatDate, formatDateTime } from "@/lib/format";
 import { isAdminRole } from "@/lib/roles";
 
@@ -32,9 +33,11 @@ function InfoItem({ label, children }: { label: string; children: React.ReactNod
 export default async function DealerProfilePage({ params }: { params: Params }) {
   const user = await requirePageUser();
   const { id } = await params;
-  const profile = await getDealerProfile(id);
+  const profile = await getDirectoryDealerProfile(id);
   if (!profile) notFound();
   const { dealer, contact, roles, handoffs, vehicles, wholesale, documents, activities } = profile;
+  const dealerLocations = profile.locations;
+  const dealerContacts = profile.contacts;
   const cityStateZip = [dealer.city, dealer.state, dealer.zip].filter(Boolean).join(", ");
 
   return (
@@ -60,6 +63,9 @@ export default async function DealerProfilePage({ params }: { params: Params }) 
           </p>
         </div>
         <div className="flex flex-col items-start gap-2 sm:items-end">
+          <Link href={`/directory/dealers/${dealer.id}`} className="btn-secondary">
+            Open Directory Profile
+          </Link>
           {profile.customer_profile_id ? (
             <Link href={`/customers/${profile.customer_profile_id}`} className="btn-secondary">
               Open Customer Profile
@@ -77,13 +83,15 @@ export default async function DealerProfilePage({ params }: { params: Params }) 
       <section className="card mt-5 p-4 sm:p-5">
         <h2 className="text-base font-bold uppercase tracking-wide text-slate-900">Business Information</h2>
         <dl className="mt-4 grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2 lg:grid-cols-3">
-          <InfoItem label="Business name">{dealer.name}</InfoItem>
+          <InfoItem label="Legal dealer name">{dealer.name}</InfoItem>
+          <InfoItem label="Dealer number">{dealer.dealer_number ?? dealer.license_number ?? "—"}</InfoItem>
+          <InfoItem label="FI number">{dealer.fi_number || "—"}</InfoItem>
+          <InfoItem label="Vendor number">{dealer.vendor_number || "—"}</InfoItem>
+          <InfoItem label="Street address">{dealer.address || "—"}</InfoItem>
+          <InfoItem label="City / State / ZIP">{cityStateZip || "—"}</InfoItem>
           <InfoItem label="Primary contact person">{dealer.contact_name || "—"}</InfoItem>
           <InfoItem label="Phone">{dealer.phone || "—"}</InfoItem>
           <InfoItem label="Email">{dealer.email || "—"}</InfoItem>
-          <InfoItem label="Business address">{dealer.address || "—"}</InfoItem>
-          <InfoItem label="City / State / ZIP">{cityStateZip || "—"}</InfoItem>
-          <InfoItem label="Dealer license number">{dealer.license_number || "—"}</InfoItem>
           <InfoItem label="License state">{dealer.license_state ? stateLabel(dealer.license_state) : "—"}</InfoItem>
           <InfoItem label="License expiration">
             {dealer.license_expiration ? formatDate(dealer.license_expiration) : "—"}
@@ -93,6 +101,47 @@ export default async function DealerProfilePage({ params }: { params: Params }) 
           <InfoItem label="Last updated">{formatDateTime(dealer.updated_at)}</InfoItem>
         </dl>
       </section>
+
+      <div className="mt-5 grid grid-cols-1 gap-5 lg:grid-cols-2">
+        <section className="card p-4 sm:p-5">
+          <h2 className="text-base font-bold uppercase tracking-wide text-slate-900">Associated Locations</h2>
+          {dealerLocations.length === 0 ? (
+            <p className="mt-3 text-sm text-slate-500">No locations are linked to this dealer yet.</p>
+          ) : (
+            <ul className="mt-3 space-y-2">
+              {dealerLocations.map((location) => (
+                <li key={location.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm">
+                  <span className="text-slate-800">{location.name}{location.label ? ` (${location.label})` : ""}</span>
+                  {location.is_primary ? <Badge tone="green">Primary</Badge> : null}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+        <section className="card p-4 sm:p-5">
+          <h2 className="text-base font-bold uppercase tracking-wide text-slate-900">Associated Contacts</h2>
+          {dealerContacts.length === 0 ? (
+            <p className="mt-3 text-sm text-slate-500">No contacts are linked to this dealer yet.</p>
+          ) : (
+            <ul className="mt-3 space-y-2">
+              {dealerContacts.map((item) => (
+                <li key={item.contact_id} className="flex flex-wrap items-start justify-between gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm">
+                  <div className="min-w-0">
+                    <Link href={`/directory/contacts/${item.contact_id}`} className="font-semibold text-brand-700 hover:text-brand-600">{item.name}</Link>
+                    <p className="mt-0.5 break-words text-xs text-slate-500">
+                      {[item.contact_number, item.job_title, item.phone, item.email].filter(Boolean).join(" · ") || "No contact details"}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {item.is_primary ? <Badge tone="green">Primary</Badge> : null}
+                    {!item.is_active ? <Badge tone="slate">Inactive</Badge> : null}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      </div>
 
       <section className="card mt-5 overflow-hidden">
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">

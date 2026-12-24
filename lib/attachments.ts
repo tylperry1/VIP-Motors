@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { ApiError } from "./api";
 import { recordAuditEvent } from "./audit";
 import { deleteStoredDocument, putStoredDocument } from "./blob";
@@ -36,8 +36,80 @@ export type Attachment = {
   document_type?: string | null;
   version?: number | null;
   document_notes?: string | null;
+  vehicle_id?: string | null;
+  parent_attachment_id?: string | null;
+  superseded_at?: string | null;
+  superseded_by_attachment_id?: string | null;
+  replaced_at?: string | null;
+  replaced_by?: string | null;
+  content_sha256?: string | null;
   created_at: string;
 };
+
+export type AttachmentTransactionLink = {
+  id: string;
+  title_transaction_id: string;
+  transaction_type: string | null;
+  transaction_date: string | null;
+  linked_at: string;
+  unlinked_at: string | null;
+};
+
+export type VehicleDocument = Attachment & {
+  linked_transactions: AttachmentTransactionLink[];
+  status: "current" | "replaced";
+  is_current_original_title: boolean;
+};
+
+export type AttachmentHistoryEntry = {
+  id: string;
+  attachment_id: string;
+  action: string;
+  actor_id: string | null;
+  actor_name: string | null;
+  details: Record<string, unknown>;
+  created_at: string;
+};
+
+export type VehicleDocumentLibrary = {
+  documents: VehicleDocument[];
+  current_original_title: VehicleDocument | null;
+  original_title_history: VehicleDocument[];
+  latest_document: VehicleDocument | null;
+  total_current: number;
+  attention: string[];
+};
+
+function sha256Hex(data: Buffer): string {
+  return createHash("sha256").update(data).digest("hex");
+}
+
+const DOCUMENT_TYPE_VALUES = [
+  "insurance_total_loss_determination",
+  "settlement_letter",
+  "claim_documentation",
+  "title_assignment",
+  "supporting_correspondence",
+  ...ATTACHMENT_CATEGORIES.values,
+];
+
+export async function recordAttachmentHistory(
+  attachmentId: string,
+  action: string,
+  actorId: string | null,
+  details: Record<string, unknown> = {},
+): Promise<void> {
+  const actorRows = actorId
+    ? await query<{ name: string | null }>("SELECT name FROM users WHERE id = $1 LIMIT 1", [actorId]).catch(() => [])
+    : [];
+  await query(
+    `INSERT INTO public.attachment_history (attachment_id, action, actor_id, actor_name, details)
+     VALUES ($1, $2, $3, $4, $5::jsonb)`,
+    [attachmentId, action, actorId, actorRows[0]?.name ?? null, JSON.stringify(details)],
+  ).catch((error: unknown) => {
+    console.error("[attachments] history write failed", attachmentId, action, error);
+  });
+}
 
 export async function listAttachments(
   entityType: AttachmentEntityType,
@@ -64,7 +136,8 @@ export async function listAttachmentsForVehicle(vehicleId: string): Promise<Atta
        FROM attachments a
        LEFT JOIN users u ON u.id = a.uploaded_by
       WHERE a.deleted_at IS NULL
-        AND ((a.entity_type = 'vehicle' AND a.entity_id = $1)
+        AND (a.vehicle_id = $1
+         OR (a.entity_type = 'vehicle' AND a.entity_id = $1)
          OR (a.entity_type = 'title_record' AND a.entity_id IN (
               SELECT id FROM title_records WHERE vehicle_id = $1 AND deleted_at IS NULL
             ))
@@ -79,6 +152,88 @@ export async function listAttachmentsForVehicle(vehicleId: string): Promise<Atta
       ORDER BY a.created_at DESC`,
     [vehicleId],
   );
+}
+
+/** One central library for a vehicle: direct files, title-transaction files, linked files and original-title history. */
+export async function listVehicleDocumentLibrary(vehicleId: string): Promise<VehicleDocumentLibrary> {
+  if (!isUuid(vehicleId)) {
+    return { documents: [], current_original_title: null, original_title_history: [], latest_document: null, total_current: 0, attention: [] };
+  }
+  const rows = await query<Attachment>(
+    `SELECT a.*, u.name AS uploaded_by_name
+       FROM attachments a
+       LEFT JOIN users u ON u.id = a.uploaded_by
+      WHERE a.deleted_at IS NULL
+        AND (a.vehicle_id = $1
+         OR (a.entity_type = 'vehicle' AND a.entity_id = $1)
+         OR (a.entity_type = 'title_record' AND a.entity_id IN (
+              SELECT id FROM title_records WHERE vehicle_id = $1
+            ))
+         OR (a.entity_type = 'title_transaction' AND a.entity_id IN (
+              SELECT id FROM title_transactions WHERE vehicle_id = $1
+            )))
+      ORDER BY a.created_at DESC`,
+    [vehicleId],
+  );
+  const ids = rows.map((row) => row.id);
+  const linkRows = ids.length > 0
+    ? await query<{
+        id: string;
+        attachment_id: string;
+        title_transaction_id: string;
+        transaction_type: string | null;
+        transaction_date: string | null;
+        linked_at: string;
+        unlinked_at: string | null;
+      }>(
+        `SELECT l.id, l.attachment_id, l.title_transaction_id,
+                t.transaction_type, t.transaction_date::text AS transaction_date,
+                l.linked_at, l.unlinked_at
+           FROM attachment_transaction_links l
+           LEFT JOIN title_transactions t ON t.id = l.title_transaction_id
+          WHERE l.attachment_id = ANY($1::uuid[])
+          ORDER BY l.linked_at DESC`,
+        [ids],
+      ).catch(() => [])
+    : [];
+  const linksByAttachment = new Map<string, AttachmentTransactionLink[]>();
+  for (const link of linkRows) {
+    if (link.unlinked_at) continue;
+    const list = linksByAttachment.get(link.attachment_id) ?? [];
+    list.push({
+      id: link.id,
+      title_transaction_id: link.title_transaction_id,
+      transaction_type: link.transaction_type,
+      transaction_date: link.transaction_date,
+      linked_at: link.linked_at,
+      unlinked_at: link.unlinked_at,
+    });
+    linksByAttachment.set(link.attachment_id, list);
+  }
+  const docs: VehicleDocument[] = rows.map((row) => {
+    const original = row.category === "original_title" || row.document_type === "original_title" || row.category === "title" || row.category === "title_document";
+    return {
+      ...row,
+      linked_transactions: linksByAttachment.get(row.id) ?? [],
+      status: row.superseded_at ? "replaced" : "current",
+      is_current_original_title: original && !row.superseded_at,
+    };
+  });
+  const originalTitleHistory = docs
+    .filter((doc) => doc.category === "original_title" || doc.document_type === "original_title" || doc.category === "title" || doc.category === "title_document")
+    .sort((a, b) => Number(b.version ?? 1) - Number(a.version ?? 1) || Date.parse(b.created_at) - Date.parse(a.created_at));
+  const currentOriginal = originalTitleHistory.find((doc) => !doc.superseded_at) ?? null;
+  const activeDocs = docs.filter((doc) => !doc.superseded_at);
+  const attention: string[] = [];
+  if (!currentOriginal) attention.push("Original title document has not been uploaded.");
+  return {
+    documents: docs,
+    current_original_title: currentOriginal,
+    original_title_history: originalTitleHistory,
+    latest_document: activeDocs[0] ?? null,
+    total_current: activeDocs.length,
+    attention,
+  };
 }
 
 /** Documents directly on the customer plus files on their linked vehicles, titles, transfers and expenses. */
@@ -177,6 +332,9 @@ const ATTACHMENT_PARENT_SQL: Record<string, string> = {
   customer:
     "SELECT dealership_location_id AS location_id FROM customers WHERE id = $1 LIMIT 1",
   dealer: "SELECT dealership_location_id AS location_id FROM dealers WHERE id = $1 LIMIT 1",
+  contact: "SELECT dealership_location_id AS location_id FROM contacts WHERE id = $1 AND merged_into_contact_id IS NULL LIMIT 1",
+  bmv_office: "SELECT NULL::uuid AS location_id FROM bmv_locations WHERE id = $1 LIMIT 1",
+  location: "SELECT id AS location_id FROM locations WHERE id = $1 LIMIT 1",
   deal: "SELECT COALESCE(d.location_id, v.dealership_location_id) AS location_id FROM deals d LEFT JOIN vehicles v ON v.id = d.vehicle_id AND v.deleted_at IS NULL WHERE d.id = $1 LIMIT 1",
 };
 
@@ -327,11 +485,39 @@ async function entityExists(entityType: AttachmentEntityType, entityId: string):
     customer: "customers",
     dealer: "dealers",
     deal: "deals",
+    contact: "contacts",
+    bmv_office: "bmv_locations",
+    location: "locations",
     bmv_requirement: "bmv_workflow_requirements",
     bmv_library_form: "bmv_library_forms",
   };
   const rows = await query<{ id: string }>(`SELECT id FROM ${table[entityType]} WHERE id = $1 LIMIT 1`, [entityId]);
   return Boolean(rows[0]);
+}
+
+async function resolveAttachmentVehicleId(entityType: AttachmentEntityType, entityId: string): Promise<string | null> {
+  if (entityType === "vehicle") return entityId;
+  if (entityType === "title_record") {
+    const rows = await query<{ vehicle_id: string | null }>("SELECT vehicle_id FROM title_records WHERE id = $1 LIMIT 1", [entityId]);
+    return rows[0]?.vehicle_id ?? null;
+  }
+  if (entityType === "title_transaction") {
+    const rows = await query<{ vehicle_id: string | null }>("SELECT vehicle_id FROM title_transactions WHERE id = $1 LIMIT 1", [entityId]);
+    return rows[0]?.vehicle_id ?? null;
+  }
+  if (entityType === "customer_transfer") {
+    const rows = await query<{ vehicle_id: string | null }>("SELECT vehicle_id FROM customer_transfers WHERE id = $1 LIMIT 1", [entityId]);
+    return rows[0]?.vehicle_id ?? null;
+  }
+  if (entityType === "deal") {
+    const rows = await query<{ vehicle_id: string | null }>("SELECT vehicle_id FROM deals WHERE id = $1 LIMIT 1", [entityId]);
+    return rows[0]?.vehicle_id ?? null;
+  }
+  return null;
+}
+
+export function isOriginalTitleAttachment(attachment: { category?: string | null; document_type?: string | null }): boolean {
+  return attachment.category === "original_title" || attachment.document_type === "original_title" || attachment.category === "title" || attachment.category === "title_document";
 }
 
 export type NewAttachmentInput = {
@@ -372,11 +558,43 @@ export async function createAttachment(input: NewAttachmentInput): Promise<Attac
   if (input.size <= 0) throw new ApiError(400, "The file is empty.");
   if (input.size > MAX_DOCUMENT_BYTES) throw new ApiError(400, "File exceeds the 25 MB limit.");
 
-  const category = typeof input.category === "string" && ATTACHMENT_CATEGORIES.values.includes(input.category)
+  const requestedCategory = typeof input.category === "string" && ATTACHMENT_CATEGORIES.values.includes(input.category)
     ? input.category
     : "other";
+  const category = requestedCategory;
+  const rawDocumentType = typeof input.documentType === "string" ? input.documentType.trim() : "";
+  const isOriginalTitle =
+    category === "original_title" ||
+    category === "title" ||
+    category === "title_document" ||
+    rawDocumentType === "original_title" ||
+    rawDocumentType === "title" ||
+    rawDocumentType === "title_document";
+  const finalCategory = isOriginalTitle ? "original_title" : category;
 
   const originalFilename = displayFilename(input.filename || "document");
+  const digest = sha256Hex(input.data);
+  const vehicleId = await resolveAttachmentVehicleId(entityType, entityId);
+
+  // The same original title file is reused instead of creating a duplicate version.
+  if (isOriginalTitle && vehicleId) {
+    const existingRows = await query<Attachment>(
+      `SELECT * FROM attachments
+        WHERE vehicle_id = $1 AND deleted_at IS NULL AND superseded_at IS NULL
+          AND content_sha256 = $2
+          AND (category = 'original_title' OR document_type = 'original_title' OR category IN ('title','title_document'))
+        ORDER BY created_at DESC LIMIT 1`,
+      [vehicleId, digest],
+    );
+    const existing = existingRows[0];
+    if (existing) {
+      if (entityType === "title_transaction" && !(existing.entity_type === "title_transaction" && existing.entity_id === entityId)) {
+        await linkAttachmentToTransaction(existing.id, entityId, input.userId);
+      }
+      return existing;
+    }
+  }
+
   const pathname = `${attachmentPrefix(entityType, entityId)}${randomUUID().slice(0, 8)}-${sanitizeFilename(originalFilename)}`;
 
   let stored: { pathname: string };
@@ -391,18 +609,49 @@ export async function createAttachment(input: NewAttachmentInput): Promise<Attac
     throw new ApiError(502, "The file could not be uploaded to storage. Try again.");
   }
 
-  const allowedDocTypes = [
-    "insurance_total_loss_determination", "settlement_letter", "claim_documentation", "original_title",
-    "power_of_attorney", "title_assignment", "odometer_disclosure", "bmv_application",
-    "supporting_correspondence", "other",
-  ];
-  const rawDocType = typeof input.documentType === "string" ? input.documentType.trim() : "";
-  const documentType = allowedDocTypes.includes(rawDocType) ? rawDocType : null;
+  const documentType = isOriginalTitle
+    ? "original_title"
+    : DOCUMENT_TYPE_VALUES.includes(rawDocumentType)
+      ? rawDocumentType
+      : null;
   const documentNotes = typeof input.documentNotes === "string" ? input.documentNotes.trim().slice(0, 1000) || null : null;
 
-  // Version increments per document type on the same title transaction.
+  // Original titles get a vehicle-level version chain. Older versions stay intact.
   let version = 1;
-  if (documentType) {
+  let parentAttachmentId: string | null = null;
+  let parentVersion: number | null = null;
+  let supersedeId: string | null = null;
+  if (isOriginalTitle && vehicleId) {
+    const currentRows = await query<{ id: string; version: number | null }>(
+      `SELECT id, version FROM attachments
+        WHERE vehicle_id = $1 AND deleted_at IS NULL
+          AND (category = 'original_title' OR document_type = 'original_title' OR category IN ('title','title_document'))
+        ORDER BY (superseded_at IS NULL) DESC, COALESCE(version, 1) DESC, created_at DESC
+        LIMIT 1`,
+      [vehicleId],
+    );
+    if (currentRows[0]) {
+      parentAttachmentId = currentRows[0].id;
+      parentVersion = Number(currentRows[0].version ?? 1);
+      const maxRows = await query<{ max_version: number }>(
+        `SELECT COALESCE(MAX(version), 0) AS max_version FROM attachments
+          WHERE vehicle_id = $1 AND deleted_at IS NULL
+            AND (category = 'original_title' OR document_type = 'original_title' OR category IN ('title','title_document'))`,
+        [vehicleId],
+      );
+      version = Number(maxRows[0]?.max_version ?? 0) + 1;
+      if (!currentRows[0] || currentRows[0].version === null) version = Math.max(version, 2);
+      const activeCurrent = await query<{ id: string }>(
+        `SELECT id FROM attachments
+          WHERE vehicle_id = $1 AND deleted_at IS NULL AND superseded_at IS NULL
+            AND (category = 'original_title' OR document_type = 'original_title' OR category IN ('title','title_document'))
+          ORDER BY created_at DESC LIMIT 1`,
+        [vehicleId],
+      );
+      supersedeId = activeCurrent[0]?.id ?? null;
+    }
+  } else if (documentType) {
+    // Version increments per document type on the same record.
     const versionRows = await query<{ next_version: number }>(
       `SELECT COALESCE(MAX(version), 0) + 1 AS next_version FROM attachments
         WHERE entity_type = $1 AND entity_id = $2 AND document_type = $3 AND deleted_at IS NULL`,
@@ -414,12 +663,42 @@ export async function createAttachment(input: NewAttachmentInput): Promise<Attac
   const inserted = await query<Attachment>(
     `INSERT INTO attachments
        (entity_type, entity_id, original_filename, storage_path, category, mime_type, file_size, uploaded_by,
-        document_type, version, document_notes)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+        document_type, version, document_notes, vehicle_id, parent_attachment_id, content_sha256)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
      RETURNING *`,
-    [entityType, entityId, originalFilename, stored.pathname, category, mimeType, input.size, input.userId,
-      documentType, version, documentNotes],
+    [entityType, entityId, originalFilename, stored.pathname, finalCategory, mimeType, input.size, input.userId,
+      documentType, version, documentNotes, vehicleId, parentAttachmentId, digest],
   );
+
+  if (isOriginalTitle && supersedeId && supersedeId !== inserted[0].id) {
+    await query(
+      `UPDATE attachments
+          SET superseded_at = now(), superseded_by_attachment_id = $2, replaced_at = now(), replaced_by = $3
+        WHERE id = $1 AND deleted_at IS NULL AND superseded_at IS NULL`,
+      [supersedeId, inserted[0].id, input.userId],
+    );
+    await recordAttachmentHistory(supersedeId, "replaced", input.userId, {
+      replacementAttachmentId: inserted[0].id,
+      previousVersion: parentVersion ?? Math.max(1, Number(inserted[0].version ?? 2) - 1),
+      replacementVersion: inserted[0].version,
+    });
+  } else if (isOriginalTitle && parentAttachmentId) {
+    await query(
+      `UPDATE attachments
+          SET superseded_at = now(), superseded_by_attachment_id = $2, replaced_at = now(), replaced_by = $3
+        WHERE id = $1 AND deleted_at IS NULL AND superseded_at IS NULL`,
+      [parentAttachmentId, inserted[0].id, input.userId],
+    );
+  }
+
+  await recordAttachmentHistory(inserted[0].id, supersedeId ? "replacement_uploaded" : "uploaded", input.userId, {
+    filename: originalFilename,
+    category: finalCategory,
+    documentType,
+    version,
+    vehicleId,
+    ...(supersedeId ? { replacedAttachmentId: supersedeId } : {}),
+  });
 
   if (entityType === "title_transaction" && documentType) {
     const insuranceRows = await query<{ id: string; vehicle_id: string }>(
@@ -481,6 +760,19 @@ export async function updateAttachment(id: string, input: UpdateAttachmentInput)
   const rows = await query<Attachment>("SELECT * FROM attachments WHERE id = $1 AND deleted_at IS NULL LIMIT 1", [id]);
   const current = rows[0];
   if (!current) throw new ApiError(404, "Attachment not found.");
+
+  // Replacing an original title must preserve the previous version and its file.
+  if (input.data && input.size && input.size > 0 && isOriginalTitleAttachment(current)) {
+    return replaceAttachmentVersion(id, {
+      data: input.data,
+      size: input.size,
+      filename: input.filename || current.original_filename,
+      mimeType: input.mimeType || current.mime_type,
+      category: input.category,
+      documentNotes: input.documentNotes,
+      userId: input.userId,
+    });
+  }
 
   const category =
     typeof input.category === "string" && ATTACHMENT_CATEGORIES.values.includes(input.category)
@@ -547,6 +839,15 @@ export async function updateAttachment(id: string, input: UpdateAttachmentInput)
   if (replaced && current.storage_path !== storedPath) {
     await deleteStoredDocument(current.storage_path).catch(() => undefined);
   }
+  if (category === "original_title" && updated[0].document_type !== "original_title") {
+    await query("UPDATE attachments SET document_type = 'original_title' WHERE id = $1", [id]).catch(() => undefined);
+  }
+  const metadataChanges: Record<string, unknown> = {};
+  if (category !== current.category) metadataChanges.category = { from: current.category, to: category };
+  if (documentNotes !== (current.document_notes ?? null)) metadataChanges.notes = { from: current.document_notes ?? null, to: documentNotes };
+  if (originalFilename !== current.original_filename) metadataChanges.filename = { from: current.original_filename, to: originalFilename };
+  if (replaced) metadataChanges.replaced = true;
+  await recordAttachmentHistory(id, replaced ? "replaced" : "updated", input.userId, metadataChanges);
   await recordAuditEvent({
     event_type: replaced ? "attachment.replaced" : "attachment.updated",
     actorId: input.userId,
@@ -577,6 +878,235 @@ export async function updateAttachment(id: string, input: UpdateAttachmentInput)
     }
   }
   return updated[0];
+}
+
+/**
+ * Creates a new versioned document row and supersedes the old row. The previous
+ * stored file and row are never deleted, so original-title history stays intact.
+ */
+export async function replaceAttachmentVersion(
+  id: string,
+  input: {
+    data: Buffer;
+    size: number;
+    filename: string;
+    mimeType: string;
+    category?: unknown;
+    documentNotes?: unknown;
+    userId: string;
+  },
+): Promise<Attachment> {
+  if (!isUuid(id)) throw new ApiError(404, "Attachment not found.");
+  const rows = await query<Attachment>("SELECT * FROM attachments WHERE id = $1 AND deleted_at IS NULL LIMIT 1", [id]);
+  const current = rows[0];
+  if (!current) throw new ApiError(404, "Attachment not found.");
+  if (isOriginalTitleAttachment(current) && current.superseded_at) {
+    throw new ApiError(409, "This is a previous version. Replace the current original title instead.");
+  }
+  const vehicleId = current.vehicle_id ?? (await resolveAttachmentVehicleId(current.entity_type, current.entity_id));
+  if (!vehicleId) throw new ApiError(400, "Link this document to a vehicle before replacing it.");
+  if (input.size > MAX_DOCUMENT_BYTES) throw new ApiError(400, "File exceeds the 25 MB limit.");
+  const originalFilename = displayFilename(input.filename || current.original_filename);
+  const mimeType = resolveUploadMime(originalFilename, input.mimeType || "");
+  if (!(ALLOWED_DOCUMENT_TYPES as readonly string[]).includes(mimeType)) {
+    throw new ApiError(400, "Unsupported file type. Use PDF, JPG, PNG, HEIC, XLSX, XLS or CSV.");
+  }
+  const isOriginal = isOriginalTitleAttachment(current);
+  const category = isOriginal
+    ? "original_title"
+    : typeof input.category === "string" && ATTACHMENT_CATEGORIES.values.includes(input.category)
+      ? input.category
+      : current.category;
+  const documentType = isOriginal ? "original_title" : current.document_type ?? null;
+  const maxRows = await query<{ max_version: number }>(
+    `SELECT COALESCE(MAX(version), 0) AS max_version FROM attachments
+      WHERE vehicle_id = $1 AND deleted_at IS NULL
+        AND (category = 'original_title' OR document_type = 'original_title' OR id = $2)`,
+    [vehicleId, id],
+  );
+  const version = Math.max(Number(maxRows[0]?.max_version ?? current.version ?? 1)) + 1;
+  const pathname = `${attachmentPrefix(current.entity_type, current.entity_id)}${randomUUID().slice(0, 8)}-${sanitizeFilename(originalFilename)}`;
+  let stored: { pathname: string };
+  try {
+    stored = await putStoredDocument(pathname, input.data, mimeType);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "";
+    if (message.includes("BLOB_READ_WRITE_TOKEN")) throw new ApiError(503, "File storage is not configured on this deployment.");
+    console.error("[attachments] storage upload failed", error);
+    throw new ApiError(502, "The file could not be uploaded to storage. Try again.");
+  }
+  const documentNotes =
+    input.documentNotes === undefined
+      ? current.document_notes ?? null
+      : typeof input.documentNotes === "string"
+        ? input.documentNotes.trim().slice(0, 1000) || null
+        : null;
+  const inserted = await query<Attachment>(
+    `INSERT INTO attachments
+       (entity_type, entity_id, original_filename, storage_path, category, mime_type, file_size, uploaded_by,
+        document_type, version, document_notes, vehicle_id, parent_attachment_id, content_sha256)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+     RETURNING *`,
+    [current.entity_type, current.entity_id, originalFilename, stored.pathname, category, mimeType, input.size,
+      input.userId, documentType, version, documentNotes, vehicleId, id, sha256Hex(input.data)],
+  );
+  await query(
+    `UPDATE attachments
+        SET superseded_at = now(), superseded_by_attachment_id = $2, replaced_at = now(), replaced_by = $3
+      WHERE id = $1 AND deleted_at IS NULL AND superseded_at IS NULL`,
+    [id, inserted[0].id, input.userId],
+  );
+  // Carry explicit transaction links to the new current version without copying the file.
+  const links = await query<{ title_transaction_id: string }>(
+    "SELECT title_transaction_id FROM attachment_transaction_links WHERE attachment_id = $1 AND unlinked_at IS NULL",
+    [id],
+  ).catch(() => []);
+  for (const link of links) {
+    await query(
+      `INSERT INTO attachment_transaction_links (attachment_id, title_transaction_id, linked_by)
+       VALUES ($1, $2, $3)
+       ON CONFLICT (attachment_id, title_transaction_id)
+       DO UPDATE SET unlinked_at = NULL, unlinked_by = NULL, linked_at = now(), linked_by = EXCLUDED.linked_by`,
+      [inserted[0].id, link.title_transaction_id, input.userId],
+    ).catch(() => undefined);
+  }
+  await recordAttachmentHistory(id, "replaced", input.userId, {
+    replacementAttachmentId: inserted[0].id,
+    previousVersion: Number(current.version ?? 1),
+    replacementVersion: version,
+  });
+  await recordAttachmentHistory(inserted[0].id, "replacement_uploaded", input.userId, {
+    filename: originalFilename,
+    category,
+    documentType,
+    version,
+    replacedAttachmentId: id,
+    vehicleId,
+  });
+  await recordAuditEvent({
+    event_type: "attachment.replaced",
+    actorId: input.userId,
+    details: { attachmentId: id, replacementAttachmentId: inserted[0].id, entityType: current.entity_type, entityId: current.entity_id, version },
+  });
+  return inserted[0];
+}
+
+export async function linkAttachmentToTransaction(
+  attachmentId: string,
+  titleTransactionId: string,
+  userId: string,
+): Promise<{ linked: boolean; alreadyDirect: boolean }> {
+  if (!isUuid(attachmentId) || !isUuid(titleTransactionId)) throw new ApiError(404, "Document or transaction not found.");
+  const attachmentRows = await query<Attachment>("SELECT * FROM attachments WHERE id = $1 AND deleted_at IS NULL LIMIT 1", [attachmentId]);
+  const attachment = attachmentRows[0];
+  if (!attachment) throw new ApiError(404, "Document not found.");
+  const txRows = await query<{ id: string; vehicle_id: string; transaction_type: string | null }>(
+    "SELECT id, vehicle_id, transaction_type FROM title_transactions WHERE id = $1 AND deleted_at IS NULL LIMIT 1",
+    [titleTransactionId],
+  );
+  const tx = txRows[0];
+  if (!tx) throw new ApiError(404, "Title transaction not found.");
+  if (attachment.entity_type === "title_transaction" && attachment.entity_id === titleTransactionId) {
+    return { linked: true, alreadyDirect: true };
+  }
+  if (attachment.vehicle_id && tx.vehicle_id && attachment.vehicle_id !== tx.vehicle_id) {
+    throw new ApiError(409, "This document belongs to a different vehicle.");
+  }
+  await query(
+    `INSERT INTO attachment_transaction_links (attachment_id, title_transaction_id, linked_by)
+     VALUES ($1, $2, $3)
+     ON CONFLICT (attachment_id, title_transaction_id)
+     DO UPDATE SET unlinked_at = NULL, unlinked_by = NULL, linked_at = now(), linked_by = EXCLUDED.linked_by`,
+    [attachmentId, titleTransactionId, userId],
+  );
+  await recordAttachmentHistory(attachmentId, "transaction_linked", userId, {
+    titleTransactionId,
+    transactionType: tx.transaction_type,
+  });
+  return { linked: true, alreadyDirect: false };
+}
+
+export async function unlinkAttachmentFromTransaction(
+  attachmentId: string,
+  titleTransactionId: string,
+  userId: string,
+): Promise<{ unlinked: boolean; keptInVehicleLibrary: boolean }> {
+  if (!isUuid(attachmentId) || !isUuid(titleTransactionId)) throw new ApiError(404, "Document or transaction not found.");
+  const rows = await query<Attachment>("SELECT * FROM attachments WHERE id = $1 AND deleted_at IS NULL LIMIT 1", [attachmentId]);
+  const attachment = rows[0];
+  if (!attachment) throw new ApiError(404, "Document not found.");
+  if (attachment.entity_type === "title_transaction" && attachment.entity_id === titleTransactionId) {
+    if (!attachment.vehicle_id) throw new ApiError(409, "This document has no vehicle library association to keep.");
+    await query(
+      "UPDATE attachments SET entity_type = 'vehicle', entity_id = $2 WHERE id = $1",
+      [attachmentId, attachment.vehicle_id],
+    );
+    await recordAttachmentHistory(attachmentId, "transaction_unlinked", userId, {
+      titleTransactionId,
+      keptInVehicleLibrary: true,
+      movedTo: `vehicle:${attachment.vehicle_id}`,
+    });
+    return { unlinked: true, keptInVehicleLibrary: true };
+  }
+  const linkRows = await query<{ id: string }>(
+    "SELECT id FROM attachment_transaction_links WHERE attachment_id = $1 AND title_transaction_id = $2 AND unlinked_at IS NULL LIMIT 1",
+    [attachmentId, titleTransactionId],
+  );
+  if (!linkRows[0]) throw new ApiError(404, "This document is not linked to that transaction.");
+  await query(
+    "UPDATE attachment_transaction_links SET unlinked_at = now(), unlinked_by = $3 WHERE attachment_id = $1 AND title_transaction_id = $2 AND unlinked_at IS NULL",
+    [attachmentId, titleTransactionId, userId],
+  );
+  await recordAttachmentHistory(attachmentId, "transaction_unlinked", userId, {
+    titleTransactionId,
+    keptInVehicleLibrary: Boolean(attachment.vehicle_id),
+  });
+  return { unlinked: true, keptInVehicleLibrary: Boolean(attachment.vehicle_id) };
+}
+
+export async function getAttachmentDetails(id: string): Promise<{
+  attachment: Attachment;
+  history: AttachmentHistoryEntry[];
+  linked_transactions: AttachmentTransactionLink[];
+  is_current_original_title: boolean;
+  has_replacement_versions: boolean;
+  has_previous_versions: boolean;
+} | null> {
+  if (!isUuid(id)) return null;
+  const rows = await query<Attachment>(
+    `SELECT a.*, u.name AS uploaded_by_name FROM attachments a
+       LEFT JOIN users u ON u.id = a.uploaded_by
+      WHERE a.id = $1 AND a.deleted_at IS NULL LIMIT 1`,
+    [id],
+  );
+  const attachment = rows[0];
+  if (!attachment) return null;
+  const [history, links, replacementRows, previousRows] = await Promise.all([
+    query<AttachmentHistoryEntry>(
+      "SELECT * FROM attachment_history WHERE attachment_id = $1 ORDER BY created_at DESC",
+      [id],
+    ).catch(() => []),
+    query<AttachmentTransactionLink>(
+      `SELECT l.id, l.title_transaction_id, t.transaction_type, t.transaction_date::text AS transaction_date,
+              l.linked_at, l.unlinked_at
+         FROM attachment_transaction_links l
+         LEFT JOIN title_transactions t ON t.id = l.title_transaction_id
+        WHERE l.attachment_id = $1 AND l.unlinked_at IS NULL
+        ORDER BY l.linked_at DESC`,
+      [id],
+    ).catch(() => []),
+    query<{ count: number }>("SELECT COUNT(*)::int AS count FROM attachments WHERE parent_attachment_id = $1 AND deleted_at IS NULL", [id]).catch(() => [{ count: 0 }]),
+    query<{ count: number }>("SELECT COUNT(*)::int AS count FROM attachments WHERE superseded_by_attachment_id = $1 AND deleted_at IS NULL", [id]).catch(() => [{ count: 0 }]),
+  ]);
+  const isOriginal = isOriginalTitleAttachment(attachment);
+  return {
+    attachment,
+    history,
+    linked_transactions: links,
+    is_current_original_title: isOriginal && !attachment.superseded_at,
+    has_replacement_versions: Number(replacementRows[0]?.count ?? 0) > 0,
+    has_previous_versions: Number(previousRows[0]?.count ?? 0) > 0 || Boolean(attachment.parent_attachment_id),
+  };
 }
 
 export async function deleteAttachment(id: string, actorId: string): Promise<void> {
@@ -616,6 +1146,12 @@ export async function deleteAttachment(id: string, actorId: string): Promise<voi
     id,
     actorId,
   ]);
+  await recordAttachmentHistory(id, "archived", actorId, {
+    filename: attachment.original_filename,
+    entityType: attachment.entity_type,
+    entityId: attachment.entity_id,
+    recoverable: true,
+  });
   await recordAuditEvent({
     event_type: "attachment.deleted",
     actorId,

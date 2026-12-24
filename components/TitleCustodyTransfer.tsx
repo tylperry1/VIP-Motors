@@ -343,7 +343,7 @@ export function TitleCustodyTransfer({
     : [];
 
   return (
-    <div className="min-w-0" data-title-custody-transfer>
+    <div id="title-custody-transfer" className="min-w-0 scroll-mt-24" data-title-custody-transfer>
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" className="btn-primary btn-sm" onClick={() => void toggleOpen()} aria-expanded={open} data-open-custody-transfer>
           {open ? "Close transfer form" : "Transfer Title Custody"}

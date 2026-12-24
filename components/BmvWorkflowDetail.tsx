@@ -5,6 +5,7 @@ import Link from "next/link";
 import { AlertIcon, CheckCircleIcon, DownloadIcon, EyeIcon, FileIcon, TrashIcon, UploadIcon } from "./Icons";
 import { Badge } from "./Badge";
 import { BmvLocationSelect } from "./BmvLocationSelect";
+import { SmartFormGenerator } from "./SmartFormGenerator";
 import { BmvProgress } from "./BmvProgress";
 import { BMV_DOCUMENT_INPUT_ACCEPT, BMV_WORKFLOW_STATUSES, MAX_DOCUMENT_BYTES } from "@/lib/constants";
 import { bmvLocationAddressLine, bmvLocationLabel, bmvSnapshotToLocation } from "@/lib/bmv-location-format";
@@ -23,9 +24,11 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 export function BmvWorkflowDetail({
   initialDetail,
   canArchive,
+  canGenerate = false,
 }: {
   initialDetail: BmvWorkflowDetailData;
   canArchive: boolean;
+  canGenerate?: boolean;
 }) {
   const workflowId = initialDetail.workflow.id;
   const [detail, setDetail] = useState(initialDetail);
@@ -33,6 +36,8 @@ export function BmvWorkflowDetail({
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [uploadingReq, setUploadingReq] = useState<string | null>(null);
+  const [originalTitlePhysicalReceipt, setOriginalTitlePhysicalReceipt] = useState(false);
+  const [originalTitleReceiptDate, setOriginalTitleReceiptDate] = useState("");
   const [docBusy, setDocBusy] = useState<string | null>(null);
   const [noteBusy, setNoteBusy] = useState<string | null>(null);
   const [naBusy, setNaBusy] = useState<string | null>(null);
@@ -235,7 +240,7 @@ export function BmvWorkflowDetail({
     }
   }
 
-  async function uploadDocument(requirementId: string, file: File | undefined) {
+  async function uploadDocument(requirementId: string, file: File | undefined, isOriginalTitleRequirement = false) {
     if (!file) return;
     if (file.size > MAX_DOCUMENT_BYTES) {
       setError("File exceeds the 25 MB limit.");
@@ -246,6 +251,10 @@ export function BmvWorkflowDetail({
     setNotice(null);
     try {
       const form = new FormData();
+      if (isOriginalTitleRequirement) {
+        form.set("physicalReceiptConfirmed", originalTitlePhysicalReceipt ? "1" : "0");
+        if (originalTitlePhysicalReceipt && originalTitleReceiptDate) form.set("physicalReceiptDate", originalTitleReceiptDate);
+      }
       form.set("file", file);
       const response = await fetch(`/api/bmv/workflows/${workflowId}/requirements/${requirementId}/documents`, {
         method: "POST",
@@ -354,11 +363,23 @@ export function BmvWorkflowDetail({
         >
           ← Back to Active Workflows
         </Link>
-        {canArchive ? (
-          <button type="button" className="btn-secondary w-full sm:w-auto" onClick={() => void toggleArchive()} disabled={busy === "archive"}>
-            {busy === "archive" ? "Saving…" : archived ? "Restore Workflow" : "Archive Workflow"}
-          </button>
-        ) : null}
+        <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap sm:justify-end">
+          {!archived && workflow.vehicle_id ? (
+            <SmartFormGenerator
+              vehicleId={workflow.vehicle_id}
+              workflowId={workflowId}
+              initialState={workflow.state_code}
+              triggerLabel="Generate Form"
+              triggerClassName="btn-secondary w-full sm:w-auto"
+              canGenerate={canGenerate}
+            />
+          ) : null}
+          {canArchive ? (
+            <button type="button" className="btn-secondary w-full sm:w-auto" onClick={() => void toggleArchive()} disabled={busy === "archive"}>
+              {busy === "archive" ? "Saving…" : archived ? "Restore Workflow" : "Archive Workflow"}
+            </button>
+          ) : null}
+        </div>
       </div>
 
       {archived ? (
@@ -792,6 +813,36 @@ export function BmvWorkflowDetail({
                     <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
                       {requirement.documents.length > 0 ? "Upload additional file" : "Upload file"}
                     </h4>
+                    {/original\s+title/i.test(requirement.name) ? (
+                      <div className="mb-2 rounded-lg border border-emerald-200 bg-emerald-50/40 p-2.5 text-xs" data-bmv-original-title-receipt="1">
+                        <label className="flex items-center gap-2 font-semibold text-slate-800">
+                          <input
+                            type="checkbox"
+                            checked={originalTitlePhysicalReceipt}
+                            onChange={(event) => setOriginalTitlePhysicalReceipt(event.target.checked)}
+                            disabled={isUploading}
+                            data-bmv-physical-receipt-confirmed
+                          />
+                          Physical original paper title is received now
+                        </label>
+                        <p className="mt-1 text-[11px] text-slate-500">
+                          Leave unchecked if this is only a scanned copy. The receipt stays pending until confirmed on the vehicle.
+                        </p>
+                        {originalTitlePhysicalReceipt ? (
+                          <div className="mt-2 max-w-[220px]">
+                            <label htmlFor={`bmv-receipt-date-${requirement.id}`} className="label">Physical receipt date (optional)</label>
+                            <input
+                              id={`bmv-receipt-date-${requirement.id}`}
+                              type="date"
+                              className="input py-1.5"
+                              value={originalTitleReceiptDate}
+                              onChange={(event) => setOriginalTitleReceiptDate(event.target.value)}
+                              disabled={isUploading}
+                            />
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : null}
                     <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">
                       <label
                         className={`btn-primary w-full cursor-pointer ${
@@ -808,7 +859,7 @@ export function BmvWorkflowDetail({
                           onChange={(event) => {
                             const file = event.target.files?.[0];
                             event.target.value = "";
-                            if (file) void uploadDocument(requirement.id, file);
+                            if (file) void uploadDocument(requirement.id, file, /original\s+title/i.test(requirement.name));
                           }}
                         />
                       </label>
@@ -827,7 +878,7 @@ export function BmvWorkflowDetail({
                           onChange={(event) => {
                             const file = event.target.files?.[0];
                             event.target.value = "";
-                            if (file) void uploadDocument(requirement.id, file);
+                            if (file) void uploadDocument(requirement.id, file, /original\s+title/i.test(requirement.name));
                           }}
                         />
                       </label>
@@ -845,7 +896,7 @@ export function BmvWorkflowDetail({
                           onChange={(event) => {
                             const file = event.target.files?.[0];
                             event.target.value = "";
-                            if (file) void uploadDocument(requirement.id, file);
+                            if (file) void uploadDocument(requirement.id, file, /original\s+title/i.test(requirement.name));
                           }}
                         />
                       </label>

@@ -9,6 +9,7 @@ import {
   validateVehicleInput,
 } from "@/lib/vehicles";
 import { requireAccess } from "@/lib/access";
+import { STATE_CODES } from "@/lib/constants";
 import { canCreateDuplicateVinException } from "@/lib/vehicle-permissions";
 
 export const dynamic = "force-dynamic";
@@ -82,6 +83,34 @@ export async function POST(request: Request) {
       duplicateExceptionReason = reason;
     }
     const id = await createVehicle(result.values, user.id, { duplicateExceptionReason });
+
+    const initialTitle = body.initial_title && typeof body.initial_title === "object"
+      ? (body.initial_title as Record<string, unknown>)
+      : null;
+    if (initialTitle) {
+      const clean = (value: unknown, max: number) =>
+        typeof value === "string" && value.trim() ? value.trim().slice(0, max) : null;
+      const titleNumber = clean(initialTitle.title_number, 60);
+      const stateRaw = clean(initialTitle.title_state, 2)?.toUpperCase() ?? null;
+      const titleState = stateRaw && STATE_CODES.includes(stateRaw) ? stateRaw : null;
+      const ownerName = clean(initialTitle.owner_name, 160);
+      const dealerName = clean(initialTitle.dealer_name, 160);
+      const issueDate = clean(initialTitle.issue_date, 20);
+      const suggestionNotes = [
+        ownerName ? `Owner: ${ownerName}` : null,
+        dealerName ? `Dealer: ${dealerName}` : null,
+        issueDate ? `Issue date: ${issueDate}` : null,
+      ].filter(Boolean).join(" · ");
+      await query(
+        `UPDATE title_records
+            SET title_number = COALESCE($2, title_number),
+                title_state = COALESCE($3, title_state),
+                notes = CASE WHEN $4 <> '' THEN concat_ws(E'\\n', NULLIF(notes, ''), $4) ELSE notes END,
+                updated_at = now()
+          WHERE vehicle_id = $1 AND deleted_at IS NULL`,
+        [id, titleNumber, titleState, suggestionNotes ? `Scanned title suggestions (unverified legal data): ${suggestionNotes}` : ""],
+      );
+    }
     return Response.json({ vehicle: { id } }, { status: 201 });
   });
 }

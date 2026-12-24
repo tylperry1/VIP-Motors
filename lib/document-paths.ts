@@ -13,7 +13,10 @@ export type AttachmentEntityType =
   | "bmv_library_form"
   | "payment"
   | "dealer"
-  | "deal";
+  | "deal"
+  | "contact"
+  | "bmv_office"
+  | "location";
 
 const ENTITY_TYPES: AttachmentEntityType[] = [
   "vehicle",
@@ -28,6 +31,9 @@ const ENTITY_TYPES: AttachmentEntityType[] = [
   "payment",
   "dealer",
   "deal",
+  "contact",
+  "bmv_office",
+  "location",
 ];
 
 export function isAttachmentEntityType(value: unknown): value is AttachmentEntityType {

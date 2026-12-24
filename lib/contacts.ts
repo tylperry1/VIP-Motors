@@ -7,7 +7,8 @@ import { query, withTransaction } from "./db";
 import { locationScopeClause, type LocationScope } from "./location-filter";
 import { isEmail, isUuid, optionalText, text } from "./validation";
 
-export type ContactRole = "customer" | "dealer";
+export type ContactRole = "customer" | "dealer" | "contact" | "dealer_rep" | "bmv_clerk" | "employee" | "other";
+export const CONTACT_ROLE_VALUES: ContactRole[] = ["customer", "dealer", "contact", "dealer_rep", "bmv_clerk", "employee", "other"];
 
 export type Contact = {
   id: string;
@@ -23,6 +24,12 @@ export type Contact = {
   state: string | null;
   zip: string | null;
   notes: string | null;
+  job_title: string | null;
+  preferred_contact_method: string | null;
+  mailing_address_line1: string | null;
+  mailing_city: string | null;
+  mailing_state: string | null;
+  mailing_zip: string | null;
   is_active: boolean;
   dealership_location_id: string | null;
   dealership_location: string | null;
@@ -59,6 +66,12 @@ export type ContactValues = {
   notes: string | null;
   dealership_location: string | null;
   is_active: boolean;
+  job_title?: string | null;
+  preferred_contact_method?: string | null;
+  mailing_address_line1?: string | null;
+  mailing_city?: string | null;
+  mailing_state?: string | null;
+  mailing_zip?: string | null;
 };
 
 const CONTACT_SELECT = `
@@ -77,7 +90,7 @@ const CONTACT_SELECT = `
 
 function normalizeContact(row: Contact & { dealership_location_resolved?: string | null }): Contact {
   const roles = (Array.isArray(row.roles) ? row.roles : []).filter(
-    (role): role is ContactRole => role === "customer" || role === "dealer",
+    (role): role is ContactRole => (CONTACT_ROLE_VALUES as string[]).includes(role),
   );
   return {
     ...row,
@@ -229,6 +242,25 @@ export function validateContactInput(body: Record<string, unknown>): {
   }
   const is_active = body.is_active === undefined ? true : body.is_active === true || body.is_active === "true";
 
+  const job_title = optionalText(body.job_title ?? body.jobTitle);
+  if (job_title && job_title.length > 120) errors.job_title = "Job title must be 120 characters or fewer.";
+  const rawPreferred = optionalText(body.preferred_contact_method ?? body.preferredContactMethod);
+  const preferredMethods = ["phone", "email", "mail", "text", "any"];
+  if (rawPreferred && !preferredMethods.includes(rawPreferred)) {
+    errors.preferred_contact_method = "Select a valid preferred contact method.";
+  }
+  const mailing_address_line1 = optionalText(body.mailing_address_line1 ?? body.mailingAddress);
+  if (mailing_address_line1 && mailing_address_line1.length > 200) errors.mailing_address_line1 = "Mailing address must be 200 characters or fewer.";
+  const mailing_city = optionalText(body.mailing_city);
+  if (mailing_city && mailing_city.length > 100) errors.mailing_city = "Mailing city must be 100 characters or fewer.";
+  let mailing_state = optionalText(body.mailing_state);
+  if (mailing_state) {
+    mailing_state = mailing_state.toUpperCase();
+    if (!STATE_CODES.includes(mailing_state)) errors.mailing_state = "Select a valid US state.";
+  }
+  const mailing_zip = optionalText(body.mailing_zip);
+  if (mailing_zip && mailing_zip.length > 20) errors.mailing_zip = "Mailing ZIP code must be 20 characters or fewer.";
+
   return {
     ok: Object.keys(errors).length === 0,
     errors,
@@ -245,6 +277,12 @@ export function validateContactInput(body: Record<string, unknown>): {
       notes,
       dealership_location,
       is_active,
+      job_title,
+      preferred_contact_method: rawPreferred || null,
+      mailing_address_line1,
+      mailing_city,
+      mailing_state,
+      mailing_zip,
     },
   };
 }
@@ -285,8 +323,9 @@ export async function createContactForRole(
   const inserted = await client.query<{ id: string }>(
     `INSERT INTO public.contacts
        (first_name, last_name, business_name, phone, email, address_line1, city, state, zip, notes,
-        is_active, dealership_location_id, dealership_location, created_by)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+        is_active, dealership_location_id, dealership_location, created_by,
+        job_title, preferred_contact_method, mailing_address_line1, mailing_city, mailing_state, mailing_zip)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
      RETURNING id`,
     [
       values.first_name,
@@ -303,6 +342,12 @@ export async function createContactForRole(
       location.id,
       location.name,
       userId,
+      values.job_title ?? null,
+      values.preferred_contact_method ?? null,
+      values.mailing_address_line1 ?? null,
+      values.mailing_city ?? null,
+      values.mailing_state ?? null,
+      values.mailing_zip ?? null,
     ],
   );
   const contactId = inserted.rows[0].id;
@@ -321,6 +366,20 @@ export async function createContactForRole(
     client,
   );
   return { contactId, locationId: location.id, locationName: location.name };
+}
+
+export async function createDirectoryContact(
+  values: ContactValues,
+  userId: string | null,
+  role: ContactRole = "contact",
+): Promise<Contact> {
+  const contactId = await withTransaction(async (client) => {
+    const created = await createContactForRole(client, role, values, userId);
+    return created.contactId;
+  });
+  const contact = await getContact(contactId);
+  if (!contact) throw new ApiError(500, "Unable to load the new contact.");
+  return contact;
 }
 
 export async function updateContact(
@@ -342,7 +401,9 @@ export async function updateContact(
       `UPDATE public.contacts
           SET first_name = $2, last_name = $3, business_name = $4, phone = $5, email = $6,
               address_line1 = $7, city = $8, state = $9, zip = $10, notes = $11,
-              is_active = $12, dealership_location_id = $13, dealership_location = $14
+              is_active = $12, dealership_location_id = $13, dealership_location = $14,
+              job_title = $15, preferred_contact_method = $16,
+              mailing_address_line1 = $17, mailing_city = $18, mailing_state = $19, mailing_zip = $20
         WHERE id = $1`,
       [
         id,
@@ -359,6 +420,12 @@ export async function updateContact(
         values.is_active,
         location.id,
         location.name,
+        values.job_title ?? null,
+        values.preferred_contact_method ?? null,
+        values.mailing_address_line1 ?? null,
+        values.mailing_city ?? null,
+        values.mailing_state ?? null,
+        values.mailing_zip ?? null,
       ],
     );
 
@@ -393,7 +460,7 @@ export async function updateContact(
                 contact_name = COALESCE(NULLIF($4, ''), contact_name),
                 phone = $5, email = $6, address = $7, city = $8, state = $9, zip = $10, notes = $11,
                 dealership_location_id = $12, dealership_location = $13
-          WHERE contact_id = $1`,
+          WHERE contact_id = $1 AND $2::text IS NOT NULL`,
         [
           id,
           null,
@@ -981,11 +1048,36 @@ export async function mergeContacts(
         source.dealership_location_id,
       ],
     );
+    // Move organization affiliations to the surviving contact without duplicating them.
+    await client.query(
+      `INSERT INTO public.contact_affiliations
+         (contact_id, organization_type, organization_id, organization_name, job_title, role_label, is_primary, notes, created_by, updated_by)
+       SELECT $2, organization_type, organization_id, organization_name, job_title, role_label, is_primary, notes, created_by, updated_by
+         FROM public.contact_affiliations WHERE contact_id = $1
+       ON CONFLICT DO NOTHING`,
+      [sourceContactId, targetContactId],
+    );
+    await client.query("DELETE FROM public.contact_affiliations WHERE contact_id = $1", [sourceContactId]);
+
     await client.query(
       `UPDATE public.contacts
           SET merged_into_contact_id = $2, is_active = false
         WHERE id = $1`,
       [sourceContactId, targetContactId],
+    );
+
+    await client.query(
+      `INSERT INTO public.directory_merge_log
+         (record_type, source_id, target_id, reason, details, actor_id, actor_name)
+       VALUES ('contact', $1, $2, $3, $4::jsonb, $5, $6)`,
+      [
+        sourceContactId,
+        targetContactId,
+        reason ?? null,
+        JSON.stringify({ source_contact_number: source.contact_number, target_contact_number: target.contact_number }),
+        actor.id,
+        actor.name,
+      ],
     );
     await client.query(
       `INSERT INTO public.contact_activities (contact_id, activity_type, description, actor_id, metadata)
@@ -1079,6 +1171,7 @@ export type DealerProfile = {
   dealer: {
     id: string;
     name: string;
+    dba_name: string | null;
     contact_name: string | null;
     phone: string | null;
     email: string | null;
@@ -1088,6 +1181,13 @@ export type DealerProfile = {
     zip: string | null;
     notes: string | null;
     license_number: string | null;
+    dealer_number?: string | null;
+    fi_number: string | null;
+    vendor_number: string | null;
+    mailing_address_line1: string | null;
+    mailing_city: string | null;
+    mailing_state: string | null;
+    mailing_zip: string | null;
     license_state: string | null;
     license_expiration: string | null;
     dealership_location_id: string | null;
@@ -1134,10 +1234,12 @@ export type DealerProfile = {
 export async function getDealerProfile(dealerId: string): Promise<DealerProfile | null> {
   if (!isUuid(dealerId)) return null;
   const dealers = await query<DealerProfile["dealer"]>(
-    `SELECT d.id, d.name, d.contact_name, d.phone, d.email, d.address, d.city, d.state, d.zip, d.notes,
-            d.license_number, d.license_state, d.license_expiration::text AS license_expiration,
+    `SELECT d.id, d.name, d.dba_name, d.contact_name, d.phone, d.email, d.address, d.city, d.state, d.zip, d.notes,
+            d.license_number, d.license_number AS dealer_number, d.fi_number, d.vendor_number,
+            d.license_state, d.license_expiration::text AS license_expiration,
             d.dealership_location_id, COALESCE(l.name, d.dealership_location) AS dealership_location,
-            d.contact_id, d.created_at, d.updated_at
+            d.contact_id, d.mailing_address_line1, d.mailing_city, d.mailing_state, d.mailing_zip,
+            d.created_at, d.updated_at
        FROM public.dealers d
        LEFT JOIN public.locations l ON l.id = d.dealership_location_id
       WHERE d.id = $1 AND d.deleted_at IS NULL

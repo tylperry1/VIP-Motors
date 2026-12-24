@@ -1,7 +1,7 @@
 import { ApiError, apiHandler, readJson } from "@/lib/api";
 import { requireUser } from "@/lib/auth";
 import { addContactRole, checkContactDuplicates } from "@/lib/contacts";
-import { createDealer, getDealer, listDealers, validateDealerInput } from "@/lib/dealers";
+import { createDealer, dealerFormFields, getDealer, listDealers, validateDealerInput } from "@/lib/dealers";
 import { requireAccess } from "@/lib/access";
 
 export const dynamic = "force-dynamic";
@@ -12,7 +12,9 @@ export async function GET(request: Request) {
     await requireUser();
     const url = new URL(request.url);
     const dealers = await listDealers(url.searchParams.get("search") ?? "");
-    return Response.json({ dealers });
+    return Response.json({
+      dealers: dealers.map((dealer) => ({ ...dealer, form_fields: dealerFormFields(dealer) })),
+    });
   });
 }
 

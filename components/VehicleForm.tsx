@@ -7,7 +7,7 @@ import { AlertIcon, CheckCircleIcon } from "./Icons";
 import { CustomerPicker } from "./CustomerPicker";
 import { VehicleDealSelector, type DealOption } from "./VehicleDealSelector";
 import { LocationSelect, type LocationOption } from "./LocationSelect";
-import { TITLE_STATUSES, VEHICLE_STATUSES } from "@/lib/constants";
+import { STATE_CODES, TITLE_STATUSES, US_STATES, VEHICLE_STATUSES } from "@/lib/constants";
 import { normalizeVin, validateVin } from "@/lib/validation";
 import type { ExistingVehicleMatch, Vehicle } from "@/lib/vehicles";
 
@@ -33,6 +33,7 @@ export function VehicleForm({
   locations,
   defaultLocation,
   presetCustomer,
+  prefill,
   canOverrideDuplicate = false,
 }: {
   mode: "create" | "edit";
@@ -40,6 +41,17 @@ export function VehicleForm({
   locations: LocationOption[];
   defaultLocation?: string;
   presetCustomer?: { id: string; name: string; dealership_location?: string | null } | null;
+  prefill?: {
+    vin?: string;
+    year?: string;
+    make?: string;
+    model?: string;
+    title_number?: string;
+    title_state?: string;
+    owner_name?: string;
+    dealer_name?: string;
+    issue_date?: string;
+  } | null;
   canOverrideDuplicate?: boolean;
 }) {
   const router = useRouter();
@@ -49,11 +61,16 @@ export function VehicleForm({
       : (locations.find((location) => location.active !== false && location.is_dealership)?.name ??
         locations.find((location) => location.active !== false)?.name ??
         "");
-  const [vin, setVin] = useState(vehicle?.vin ?? "");
+  const [vin, setVin] = useState(vehicle?.vin ?? prefill?.vin ?? "");
   const [nonstandardVin, setNonstandardVin] = useState(false);
-  const [year, setYear] = useState(vehicle ? String(vehicle.year) : "");
-  const [make, setMake] = useState(vehicle?.make ?? "");
-  const [model, setModel] = useState(vehicle?.model ?? "");
+  const [year, setYear] = useState(vehicle ? String(vehicle.year) : prefill?.year ?? "");
+  const [make, setMake] = useState(vehicle?.make ?? prefill?.make ?? "");
+  const [model, setModel] = useState(vehicle?.model ?? prefill?.model ?? "");
+  const [initialTitleNumber, setInitialTitleNumber] = useState(prefill?.title_number ?? "");
+  const [initialTitleState, setInitialTitleState] = useState(prefill?.title_state ?? "");
+  const [initialOwnerName, setInitialOwnerName] = useState(prefill?.owner_name ?? "");
+  const [initialDealerName, setInitialDealerName] = useState(prefill?.dealer_name ?? "");
+  const [initialIssueDate, setInitialIssueDate] = useState(prefill?.issue_date ?? "");
   const [trim, setTrim] = useState(vehicle?.trim ?? "");
   const [bodyStyle, setBodyStyle] = useState(vehicle?.body_style ?? "");
   const [exteriorColor, setExteriorColor] = useState(vehicle?.exterior_color ?? "");
@@ -380,6 +397,17 @@ export function VehicleForm({
       notes,
       ...(mode === "create" && duplicateException
         ? { duplicate_exception: true, duplicate_exception_reason: duplicateExceptionReason }
+        : {}),
+      ...(mode === "create" && prefill
+        ? {
+            initial_title: {
+              title_number: initialTitleNumber.trim() || null,
+              title_state: initialTitleState.trim() || null,
+              owner_name: initialOwnerName.trim() || null,
+              dealer_name: initialDealerName.trim() || null,
+              issue_date: initialIssueDate.trim() || null,
+            },
+          }
         : {}),
     };
 
@@ -792,6 +820,44 @@ export function VehicleForm({
           />
         </div>
       </div>
+
+      {mode === "create" && prefill ? (
+        <section className="rounded-xl border border-sky-200 bg-sky-50/60 p-3 sm:p-4" data-scan-prefill-title-fields>
+          <h2 className="text-sm font-bold text-slate-900">Title information from scan (suggested)</h2>
+          <p className="mt-0.5 text-xs text-slate-600">
+            Review these OCR suggestions before saving. They are stored as unverified title information and do not set legal ownership or change processing status.
+          </p>
+          <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <div>
+              <label htmlFor="initial_title_number" className="label">Title number</label>
+              <input id="initial_title_number" className="input" value={initialTitleNumber} onChange={(event) => setInitialTitleNumber(event.target.value)} maxLength={60} />
+            </div>
+            <div>
+              <label htmlFor="initial_title_state" className="label">Issuing state</label>
+              <select id="initial_title_state" className="input" value={initialTitleState} onChange={(event) => setInitialTitleState(event.target.value)}>
+                <option value="">Not provided</option>
+                {US_STATES.map((state) => <option key={state.code} value={state.code}>{state.code} — {state.name}</option>)}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="initial_issue_date" className="label">Issue date (suggested)</label>
+              <input id="initial_issue_date" className="input" value={initialIssueDate} onChange={(event) => setInitialIssueDate(event.target.value)} placeholder="YYYY-MM-DD" maxLength={20} />
+            </div>
+            <div>
+              <label htmlFor="initial_owner_name" className="label">Owner name (suggested)</label>
+              <input id="initial_owner_name" className="input" value={initialOwnerName} onChange={(event) => setInitialOwnerName(event.target.value)} maxLength={160} />
+            </div>
+            <div>
+              <label htmlFor="initial_dealer_name" className="label">Dealer information (suggested)</label>
+              <input id="initial_dealer_name" className="input" value={initialDealerName} onChange={(event) => setInitialDealerName(event.target.value)} maxLength={160} />
+            </div>
+          </div>
+          <p className="mt-2 text-[11px] text-slate-500">
+            After saving, open the new vehicle title record and attach the original scan images. Existing duplicate-VIN checks still apply on save.
+          </p>
+          {!STATE_CODES.includes(initialTitleState) && initialTitleState ? <p className="field-error">Select a valid issuing state.</p> : null}
+        </section>
+      ) : null}
 
       <div>
         <label htmlFor="notes" className="label">Notes</label>

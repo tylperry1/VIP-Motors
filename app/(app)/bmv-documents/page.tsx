@@ -5,8 +5,10 @@ import { BmvAddStateButton } from "@/components/BmvAddStateButton";
 import { BmvLocationFilter } from "@/components/BmvLocationFilter";
 import { BmvWorkflowSummaryList } from "@/components/BmvWorkflowSummaryList";
 import { PlusIcon } from "@/components/Icons";
+import { accessHasAny, loadAccessContext } from "@/lib/access";
 import { requirePageUser } from "@/lib/auth";
 import { getBmvDashboardData } from "@/lib/bmv-documents";
+import { listSmartFormHistory } from "@/lib/smart-forms";
 import { listBmvLocations } from "@/lib/bmv-locations";
 import { BMV_WORKFLOW_STATUSES } from "@/lib/constants";
 import { formatDateTime } from "@/lib/format";
@@ -29,6 +31,9 @@ export default async function BmvDocumentsOverviewPage({ searchParams }: { searc
   const bmvLocationId = params.bmvLocationId && isUuid(params.bmvLocationId) ? params.bmvLocationId : "";
   const selectedBmvOffice = bmvLocations.find((office) => office.id === bmvLocationId) ?? null;
   const data = await getBmvDashboardData(location.scope, params.state, bmvLocationId);
+  const access = await loadAccessContext(user);
+  const canSmartForms = accessHasAny(access, ["documents:view", "vehicles:view"]);
+  const generatedForms = canSmartForms ? await listSmartFormHistory({ limit: 12 }, access) : [];
   const isAdmin = isAdminRole(user.role);
   const selectedState = data.states.find((state) => state.code === data.selected_state) ?? null;
   const bmvQuery = bmvLocationId ? `&bmvLocationId=${encodeURIComponent(bmvLocationId)}` : "";
@@ -85,6 +90,15 @@ export default async function BmvDocumentsOverviewPage({ searchParams }: { searc
           </p>
         </div>
         <div className="action-group w-full lg:w-auto lg:shrink-0 lg:justify-end">
+          {canSmartForms ? (
+            <Link
+              href="/forms"
+              className="btn-secondary w-full min-[420px]:w-auto"
+              data-bmv-generate-form
+            >
+              Generate Form
+            </Link>
+          ) : null}
           <Link
             href="/bmv-documents/library"
             className="btn-secondary w-full min-[420px]:w-auto"
@@ -278,6 +292,54 @@ export default async function BmvDocumentsOverviewPage({ searchParams }: { searc
             />
           </section>
         </div>
+      ) : null}
+
+      {canSmartForms ? (
+        <section className="card mt-5 p-4 sm:p-5" data-bmv-generated-forms>
+          <div className="flex flex-wrap items-end justify-between gap-2">
+            <div>
+              <h2 className="text-base font-bold uppercase tracking-wide text-slate-900">Generated State Forms</h2>
+              <p className="mt-1 text-xs text-slate-500">
+                Saved official state forms associated with vehicles and BMV workflows. Each PDF is stored once in the vehicle document library.
+              </p>
+            </div>
+            <Link href="/forms" className="inline-flex min-h-[44px] items-center text-xs font-semibold text-brand-700 hover:text-brand-600">
+              Open Form Center
+            </Link>
+          </div>
+          {generatedForms.length === 0 ? (
+            <p className="mt-3 text-sm text-slate-500">No state forms have been generated yet.</p>
+          ) : (
+            <ul className="mt-3 space-y-2">
+              {generatedForms.map((item) => (
+                <li key={item.id} className="rounded-lg border border-slate-200 bg-slate-50 p-3" data-bmv-generated-form={item.id}>
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="break-words text-sm font-semibold text-slate-900">
+                        {item.state_code} Form {item.form_number} · {item.form_name}
+                      </p>
+                      <p className="mt-0.5 text-xs text-slate-500">
+                        {item.vehicle_id ? (
+                          <Link href={`/vehicles/${item.vehicle_id}`} className="font-semibold text-brand-700 hover:underline">
+                            {item.vehicle_label || "Vehicle"}{item.vin ? ` · ${item.vin}` : ""}
+                          </Link>
+                        ) : "Vehicle unavailable"}
+                        {item.bmv_workflow_id ? " · BMV workflow" : ""}
+                        {item.title_transaction_id ? " · Title transaction" : ""}
+                        {" "}· Generated {formatDateTime(item.generated_at)}{item.generated_by_name ? ` by ${item.generated_by_name}` : ""}
+                      </p>
+                    </div>
+                    {item.attachment_id ? (
+                      <a href={`/api/attachments/${item.attachment_id}/file`} target="_blank" rel="noopener noreferrer" className="btn-secondary btn-sm shrink-0">
+                        Open PDF
+                      </a>
+                    ) : null}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
       ) : null}
 
       <section className="card mt-5 p-4 sm:p-5">

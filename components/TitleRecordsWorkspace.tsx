@@ -4,6 +4,8 @@ import { BmvLocationFilter } from "@/components/BmvLocationFilter";
 import { BulkActionBar, BulkSelectCell, BulkSelectCheckbox, BulkSelectHeader, BulkSelectionProvider } from "@/components/BulkSelection";
 import { SearchIcon } from "@/components/Icons";
 import { RecordLocationFilter } from "@/components/RecordLocationFilter";
+import { QuickLocationUpdate } from "@/components/QuickLocationUpdate";
+import { accessHas, loadAccessContext } from "@/lib/access";
 import { requirePageUser } from "@/lib/auth";
 import { listBmvLocations } from "@/lib/bmv-locations";
 import { canBulkArchive, canBulkPermanentDelete } from "@/lib/bulk-action-types";
@@ -25,6 +27,8 @@ export type TitleRecordsSearchParams = {
  */
 export async function TitleRecordsWorkspace({ searchParams }: { searchParams: TitleRecordsSearchParams }) {
   const user = await requirePageUser();
+  const access = await loadAccessContext(user);
+  const canEditTitles = accessHas(access, "titles:edit");
   const params = searchParams;
   const [location, bmvLocations] = await Promise.all([
     resolveLocationFilter(params.locations),
@@ -185,11 +189,21 @@ export async function TitleRecordsWorkspace({ searchParams }: { searchParams: Ti
                     <dd className="mt-0.5 break-words text-slate-700">{record.activity_count}</dd>
                   </div>
                 </dl>
-                <div className="mt-3 flex items-center justify-between gap-2">
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs text-slate-500">Updated {formatDate(record.updated_at)}</span>
-                  <Link href={`/vehicles/${record.vehicle_id}#title-management`} className="btn-secondary btn-sm">
-                    Open vehicle
-                  </Link>
+                  <div className="flex flex-wrap gap-2">
+                    {canEditTitles ? (
+                      <QuickLocationUpdate
+                        vehicleId={record.vehicle_id}
+                        titleRecordId={record.id}
+                        currentLocation={record.physical_location || record.title_location}
+                        currentCustodian={record.physical_custodian}
+                      />
+                    ) : null}
+                    <Link href={`/vehicles/${record.vehicle_id}#title-management`} className="btn-secondary btn-sm">
+                      Open vehicle
+                    </Link>
+                  </div>
                 </div>
               </article>
             ))
@@ -237,7 +251,20 @@ export async function TitleRecordsWorkspace({ searchParams }: { searchParams: Ti
                       <td className="px-4 py-3 text-slate-600">{record.customer_name || "—"}</td>
                       <td className="px-4 py-3 text-slate-600">{record.title_number || "—"}</td>
                       <td className="px-4 py-3 text-slate-600">{record.title_holder || "—"}</td>
-                      <td className="px-4 py-3 text-slate-600">{record.title_location || "—"}</td>
+                      <td className="px-4 py-3 text-slate-600">
+                        <span className="block">{record.title_location || "—"}</span>
+                        <span className="mt-0.5 block text-xs text-slate-500">{record.physical_location || "Unknown physical location"}</span>
+                        {canEditTitles ? (
+                          <div className="mt-1.5">
+                            <QuickLocationUpdate
+                              vehicleId={record.vehicle_id}
+                              titleRecordId={record.id}
+                              currentLocation={record.physical_location || record.title_location}
+                              currentCustodian={record.physical_custodian}
+                            />
+                          </div>
+                        ) : null}
+                      </td>
                       <td className="px-4 py-3 text-slate-600">{record.deal_number || "—"}</td>
                       <td className="px-4 py-3">
                         <Badge tone={TITLE_STATUSES.tone(record.title_status)}>

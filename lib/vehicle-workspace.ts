@@ -11,6 +11,7 @@ import {
 import type { InsuranceDetail } from "./insurance";
 import type { TitleTransaction } from "./titles";
 import type { TitleOperationsBundle } from "./title-operations";
+import { isMissingCustodyLocation } from "./title-custody";
 import { recommendNextAction } from "./next-action-engine";
 
 export type WorkspaceEarningRow = {
@@ -136,6 +137,11 @@ export type VehicleWorkspaceTransaction = {
   physicalLocationType: string | null;
   physicalLocationDetails: Record<string, unknown> | null;
   physicalLocationVerified: boolean;
+  physicalLocationVerifiedAt: string | null;
+  physicalLocationVerifiedBy: string | null;
+  physicalLocationVerificationNotes: string | null;
+  previousPhysicalLocation: string | null;
+  previousPhysicalCustodian: string | null;
   custodian: string;
   custodianType: string | null;
   custodianDetails: Record<string, unknown> | null;
@@ -436,7 +442,7 @@ export function buildVehicleWorkspaceTransactions(input: {
                 ? "awaiting_return"
                 : "completed";
     const txPhysicalLocation = tx.physical_location || tx.new_location;
-    const physicalLocation = insurance?.physicalTitleLocation || txPhysicalLocation || (isLatest ? bundle.vehicle.physical_location : null) || "Unknown Location";
+    const physicalLocation = insurance?.physicalTitleLocation || txPhysicalLocation || (isLatest ? bundle.vehicle.physical_location : null) || "";
     const physicalLocationType = insurance
       ? null
       : tx.physical_location_type || (isLatest && !txPhysicalLocation ? bundle.vehicle.physical_location_type ?? null : null);
@@ -452,11 +458,16 @@ export function buildVehicleWorkspaceTransactions(input: {
     const custodianDetails = insurance
       ? null
       : tx.physical_custodian_details || (isLatest && !tx.physical_custodian ? bundle.vehicle.physical_custodian_details ?? null : null);
-    const locationVerified = insurance
-      ? Boolean(insurance.physicalTitleLocation && !/unknown|needs verification/i.test(insurance.physicalTitleLocation))
-      : isLatest
-        ? Boolean(bundle.vehicle.physical_location_verified && !/unknown|needs verification/i.test(physicalLocation))
-        : Boolean(tx.new_location && !/unknown|needs verification/i.test(tx.new_location));
+    const isCurrentLocationRecord = isLatest || Boolean(insurance);
+    const currentRecordLocation = (bundle.vehicle.physical_location ?? "").trim().toLowerCase();
+    const matchesCurrentRecord =
+      !isMissingCustodyLocation(physicalLocation) &&
+      currentRecordLocation === physicalLocation.trim().toLowerCase();
+    const locationVerified = Boolean(
+      isCurrentLocationRecord &&
+      bundle.vehicle.physical_location_verified &&
+      matchesCurrentRecord,
+    );
     const assignedEmployeeId =
       insurance?.assignedEmployeeId ??
       tx.assigned_employee_id ??
@@ -639,6 +650,11 @@ export function buildVehicleWorkspaceTransactions(input: {
       physicalLocationType,
       physicalLocationDetails,
       physicalLocationVerified: locationVerified,
+      physicalLocationVerifiedAt: locationVerified && isCurrentLocationRecord ? bundle.vehicle.physical_location_verified_at ?? null : null,
+      physicalLocationVerifiedBy: locationVerified && isCurrentLocationRecord ? bundle.vehicle.physical_location_verified_by_name ?? null : null,
+      physicalLocationVerificationNotes: locationVerified && isCurrentLocationRecord ? bundle.vehicle.physical_location_verification_notes ?? null : null,
+      previousPhysicalLocation: bundle.vehicle.previous_physical_location ?? null,
+      previousPhysicalCustodian: bundle.vehicle.previous_physical_custodian ?? null,
       custodian,
       custodianType,
       custodianDetails,

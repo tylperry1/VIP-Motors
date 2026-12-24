@@ -7,6 +7,7 @@ import { RecordLocationFilter } from "@/components/RecordLocationFilter";
 import { requirePageUser } from "@/lib/auth";
 import { accessHas, canViewTitleCompensation, loadAccessContext } from "@/lib/access";
 import { TitleRecordsWorkspace } from "@/components/TitleRecordsWorkspace";
+import { TitleScannerButton } from "@/components/TitleScannerButton";
 import { TitleWorkspaceNav } from "@/components/TitleWorkspaceNav";
 import { canBulkArchive, canBulkPermanentDelete } from "@/lib/bulk-action-types";
 import { canMergeVehicleRecords, canRestoreVehicleRecord } from "@/lib/vehicle-permissions";
@@ -235,6 +236,9 @@ export default async function VehiclesPage({ searchParams }: { searchParams: Sea
             <Link href="/vehicles/merge" className="btn-secondary w-full min-[420px]:w-auto" data-merge-vehicles-link>
               Merge Duplicates
             </Link>
+          ) : null}
+          {canEditTitles ? (
+            <TitleScannerButton className="btn-primary w-full min-[420px]:w-auto" />
           ) : null}
           <Link href="/vehicles/new" className="btn-primary w-full min-[420px]:w-auto">
             <PlusIcon /> Add Vehicle

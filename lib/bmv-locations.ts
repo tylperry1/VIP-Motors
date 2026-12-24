@@ -13,6 +13,18 @@ export type BmvLocation = {
   phone: string | null;
   notes: string | null;
   active: boolean;
+  branch_identifier: string | null;
+  email: string | null;
+  website: string | null;
+  mailing_address_line1: string | null;
+  mailing_city: string | null;
+  mailing_state: string | null;
+  mailing_zip: string | null;
+  office_hours: string | null;
+  submission_methods: string | null;
+  mailing_instructions: string | null;
+  appointment_info: string | null;
+  internal_processing_notes: string | null;
   created_at: string;
   updated_at: string;
   usage_count?: number;
@@ -29,6 +41,18 @@ export type BmvLocationInput = {
   phone: string | null;
   notes: string | null;
   active: boolean;
+  branch_identifier?: string | null;
+  email?: string | null;
+  website?: string | null;
+  mailing_address_line1?: string | null;
+  mailing_city?: string | null;
+  mailing_state?: string | null;
+  mailing_zip?: string | null;
+  office_hours?: string | null;
+  submission_methods?: string | null;
+  mailing_instructions?: string | null;
+  appointment_info?: string | null;
+  internal_processing_notes?: string | null;
 };
 
 export type BmvLocationUsage = {
@@ -202,6 +226,23 @@ export function validateBmvLocationInput(body: Record<string, unknown>): {
   const zip = limit(body.zip, "zip", "ZIP code", 20);
   const phone = limit(body.phone, "phone", "Phone number", 50);
   const notes = limit(body.notes, "notes", "Notes", 5000);
+  const branch_identifier = limit(body.branch_identifier ?? body.branchIdentifier, "branch_identifier", "Branch identifier", 120);
+  const rawEmail = limit(body.email, "email", "Email", 200);
+  if (rawEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail)) errors.email = "Enter a valid email address.";
+  const website = limit(body.website, "website", "Website", 300);
+  const mailing_address_line1 = limit(body.mailing_address_line1, "mailing_address_line1", "Mailing address", 200);
+  const mailing_city = limit(body.mailing_city, "mailing_city", "Mailing city", 100);
+  let mailing_state = limit(body.mailing_state, "mailing_state", "Mailing state", 2);
+  if (mailing_state) {
+    mailing_state = mailing_state.toUpperCase();
+    if (!STATE_CODES.includes(mailing_state)) errors.mailing_state = "Select a valid US state.";
+  }
+  const mailing_zip = limit(body.mailing_zip, "mailing_zip", "Mailing ZIP", 20);
+  const office_hours = limit(body.office_hours, "office_hours", "Office hours", 2000);
+  const submission_methods = limit(body.submission_methods, "submission_methods", "Submission methods", 2000);
+  const mailing_instructions = limit(body.mailing_instructions, "mailing_instructions", "Mailing instructions", 5000);
+  const appointment_info = limit(body.appointment_info, "appointment_info", "Appointment information", 2000);
+  const internal_processing_notes = limit(body.internal_processing_notes, "internal_processing_notes", "Internal processing notes", 5000);
 
   let active = true;
   if (body.active !== undefined) {
@@ -212,7 +253,12 @@ export function validateBmvLocationInput(body: Record<string, unknown>): {
   return {
     ok: Object.keys(errors).length === 0,
     errors,
-    values: { name, state, street_address, city, zip, phone, notes, active },
+    values: {
+      name, state, street_address, city, zip, phone, notes, active,
+      branch_identifier, email: rawEmail, website,
+      mailing_address_line1, mailing_city, mailing_state, mailing_zip,
+      office_hours, submission_methods, mailing_instructions, appointment_info, internal_processing_notes,
+    },
   };
 }
 
@@ -262,8 +308,11 @@ export async function createBmvLocation(
 
       const inserted = await client.query<BmvLocation>(
         `INSERT INTO bmv_locations
-           (name, state, street_address, city, zip, phone, notes, active, created_by)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+           (name, state, street_address, city, zip, phone, notes, active, created_by,
+            branch_identifier, email, website, mailing_address_line1, mailing_city, mailing_state,
+            mailing_zip, office_hours, submission_methods, mailing_instructions, appointment_info,
+            internal_processing_notes)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)
          RETURNING *`,
         [
           values.name,
@@ -275,6 +324,18 @@ export async function createBmvLocation(
           values.notes,
           values.active,
           userId,
+          values.branch_identifier ?? null,
+          values.email ?? null,
+          values.website ?? null,
+          values.mailing_address_line1 ?? null,
+          values.mailing_city ?? null,
+          values.mailing_state ?? null,
+          values.mailing_zip ?? null,
+          values.office_hours ?? null,
+          values.submission_methods ?? null,
+          values.mailing_instructions ?? null,
+          values.appointment_info ?? null,
+          values.internal_processing_notes ?? null,
         ],
       );
       return { location: inserted.rows[0], created: true };
@@ -328,7 +389,12 @@ export async function updateBmvLocation(id: string, values: BmvLocationInput): P
       const rows = await client.query<BmvLocation>(
         `UPDATE bmv_locations
             SET name = $2, state = $3, street_address = $4, city = $5, zip = $6,
-                phone = $7, notes = $8, active = $9
+                phone = $7, notes = $8, active = $9,
+                branch_identifier = $10, email = $11, website = $12,
+                mailing_address_line1 = $13, mailing_city = $14, mailing_state = $15,
+                mailing_zip = $16, office_hours = $17, submission_methods = $18,
+                mailing_instructions = $19, appointment_info = $20,
+                internal_processing_notes = COALESCE($21, internal_processing_notes)
           WHERE id = $1
           RETURNING *`,
         [
@@ -341,6 +407,18 @@ export async function updateBmvLocation(id: string, values: BmvLocationInput): P
           values.phone,
           values.notes,
           values.active,
+          values.branch_identifier ?? null,
+          values.email ?? null,
+          values.website ?? null,
+          values.mailing_address_line1 ?? null,
+          values.mailing_city ?? null,
+          values.mailing_state ?? null,
+          values.mailing_zip ?? null,
+          values.office_hours ?? null,
+          values.submission_methods ?? null,
+          values.mailing_instructions ?? null,
+          values.appointment_info ?? null,
+          values.internal_processing_notes ?? null,
         ],
       );
       if (!rows.rows[0]) throw new ApiError(404, "BMV location not found.");

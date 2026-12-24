@@ -25,7 +25,7 @@ export type NavItem = {
 };
 
 export type NavGroup = {
-  key: "home" | "operations" | "my-work" | "business-management" | "administration";
+  key: "home" | "directory" | "operations" | "my-work" | "business-management" | "administration";
   label: string;
   items: NavItem[];
 };
@@ -83,6 +83,28 @@ export function buildNavigation(permissions: string[]): NavGroup[] {
       : []),
   ];
 
+  const canSeeDirectory = canAny(perms, [
+    "customers:view",
+    "dealers:view",
+    "bmv:view",
+    "administration:view",
+    "administration:manage",
+  ]);
+  const directoryItems: NavItem[] = [
+    ...(canSeeDirectory ? [{ href: "/directory", label: "All Records", icon: "users" as const, exact: true }] : []),
+    ...(can(perms, "customers:view")
+      ? [
+          { href: "/directory/customers", label: "Customers", icon: "users" as const },
+          { href: "/directory/contacts", label: "Contacts", icon: "users" as const },
+        ]
+      : []),
+    ...(can(perms, "dealers:view") ? [{ href: "/directory/dealers", label: "Dealers", icon: "users" as const }] : []),
+    ...(can(perms, "bmv:view") ? [{ href: "/directory/bmv-offices", label: "BMV Offices", icon: "pin" as const }] : []),
+    ...(can(perms, "administration:view") || can(perms, "administration:manage")
+      ? [{ href: "/directory/locations", label: "Locations", icon: "pin" as const }]
+      : []),
+  ];
+
   const groups: NavGroup[] = [
     {
       key: "home",
@@ -91,6 +113,9 @@ export function buildNavigation(permissions: string[]): NavGroup[] {
         ? [{ href: "/dashboard", label: "Dashboard", icon: "dashboard", exact: true }]
         : [{ href: "/dashboard", label: "Dashboard", icon: "dashboard", exact: true }],
     },
+    ...(directoryItems.length > 0
+      ? [{ key: "directory" as const, label: "DIRECTORY", items: directoryItems }]
+      : []),
     {
       key: "operations",
       label: "OPERATIONS",
@@ -98,10 +123,9 @@ export function buildNavigation(permissions: string[]): NavGroup[] {
         ...(canSeeTitleWorkspace
           ? [{ href: "/vehicles", label: "Vehicles & Titles", icon: "car" as const }]
           : []),
-        ...(can(perms, "customers:view") ? [{ href: "/customers", label: "Customers", icon: "users" as const }] : []),
         ...(can(perms, "bmv:view") ? [{ href: "/bmv-documents", label: "BMV Documents", icon: "file" as const }] : []),
-        ...(isAdmin
-          ? [{ href: "/settings/bmv-locations", label: "BMV Locations", icon: "pin" as const }]
+        ...(canAny(perms, ["documents:view", "vehicles:view"])
+          ? [{ href: "/forms", label: "Form Center", icon: "file" as const }]
           : []),
       ],
     },
@@ -130,10 +154,6 @@ export function buildNavigation(permissions: string[]): NavGroup[] {
           : []),
         ...(can(perms, "reports:view") || can(perms, "weekly_summary:approve") || can(perms, "earnings:manage")
           ? [{ href: "/weekly-summary/reports", label: "Reports", icon: "calendar" as const }]
-          : []),
-        ...(can(perms, "dealers:view") ? [{ href: "/dealers", label: "Dealers", icon: "users" as const }] : []),
-        ...(can(perms, "customers:view") || can(perms, "dealers:view")
-          ? [{ href: "/contacts", label: "Contacts", icon: "users" as const }]
           : []),
       ],
     },
