@@ -316,6 +316,11 @@ export const EXPENSE_REIMBURSEMENT_METHODS = optionList([
 /* ---------------------------------------------------------------- attachments */
 
 export const ATTACHMENT_CATEGORIES = optionList([
+  { value: "customer_identification", label: "Customer Identification" },
+  { value: "customer_agreement", label: "Customer Agreement" },
+  { value: "deal_document", label: "Deal Document" },
+  { value: "vehicle_document", label: "Vehicle Document" },
+  { value: "title_document", label: "Title Document" },
   { value: "title", label: "Title" },
   { value: "bmv_receipt", label: "BMV Receipt" },
   { value: "bill_of_sale", label: "Bill of Sale" },

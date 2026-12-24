@@ -361,7 +361,7 @@ async function main() {
     ["Staff cannot read another user's timesheet", staffCookie, "GET", `/api/timesheet?userId=${admin.id}`, undefined, 403],
     ["Staff cannot read another user's earnings dashboard", staffCookie, "GET", `/api/earnings?userId=${admin.id}`, undefined, 403],
     ["Staff cannot read another user's payment history", staffCookie, "GET", `/api/earnings/payments?userId=${admin.id}`, undefined, 403],
-    ["Staff cannot read compensation rate history", staffCookie, "GET", `/api/earnings/rates?userId=${staff.id}`, undefined, 403],
+    ["Staff cannot read another employee's compensation rate history", staffCookie, "GET", `/api/earnings/rates?userId=${admin.id}`, undefined, 403],
     ["Staff cannot set compensation rates", staffCookie, "POST", "/api/earnings/rates", { userId: staff.id }, 403],
     ["Staff cannot record employee payments", staffCookie, "POST", "/api/earnings/payments", { userId: staff.id }, 403],
     ["Staff cannot correct employee payments", staffCookie, "PATCH", `/api/earnings/payments/${fakeId}`, { reason: "QA" }, 403],

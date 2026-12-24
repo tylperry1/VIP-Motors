@@ -5,6 +5,7 @@ import { requirePageUser } from "@/lib/auth";
 import { getCustomer } from "@/lib/customers";
 import { defaultRecordLocationName, resolveLocationFilter } from "@/lib/location-filter";
 import { listLocations } from "@/lib/locations";
+import { canCreateDuplicateVinException } from "@/lib/vehicle-permissions";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Add Vehicle" };
@@ -12,7 +13,7 @@ export const metadata: Metadata = { title: "Add Vehicle" };
 type SearchParams = Promise<{ customerId?: string }>;
 
 export default async function NewVehiclePage({ searchParams }: { searchParams: SearchParams }) {
-  await requirePageUser();
+  const user = await requirePageUser();
   const params = await searchParams;
   const [locations, customer, location] = await Promise.all([
     listLocations(),
@@ -35,6 +36,7 @@ export default async function NewVehiclePage({ searchParams }: { searchParams: S
           mode="create"
           locations={locations}
           defaultLocation={defaultLocation}
+          canOverrideDuplicate={canCreateDuplicateVinException(user.role)}
           presetCustomer={
             customer
               ? {

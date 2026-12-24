@@ -138,11 +138,12 @@ async function main() {
   const leftovers = await pool.query("SELECT id FROM vehicles WHERE upper(btrim(vin)) = ANY($1::text[])", [VINS]);
   must("Test VINs are not already present", leftovers.rows.length === 0, JSON.stringify(leftovers.rows));
   const indexes = await pool.query(
-    "SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' AND tablename = 'vehicles' AND indexname = 'vehicles_vin_unique'",
+    "SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' AND tablename = 'vehicles' AND indexname IN ('vehicles_vin_unique', 'vehicles_vin_active_unique')",
   );
   check(
     "Database has a case-insensitive unique VIN index",
-    indexes.rows.length === 1 && /unique/i.test(indexes.rows[0].indexdef) && /upper\(vin\)/i.test(indexes.rows[0].indexdef),
+    indexes.rows.length >= 1 &&
+      indexes.rows.some((row) => /unique/i.test(row.indexdef) && /upper\(vin\)/i.test(row.indexdef)),
     JSON.stringify(indexes.rows),
   );
 

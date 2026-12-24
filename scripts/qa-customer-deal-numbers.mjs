@@ -64,6 +64,7 @@ async function cleanup() {
     await client.query("BEGIN");
     await client.query("SET LOCAL session_replication_role = replica");
     if (seeded.customerIds.length) {
+      await client.query("DELETE FROM deals WHERE customer_id = ANY($1::uuid[])", [seeded.customerIds]);
       await client.query("DELETE FROM customer_deal_numbers WHERE customer_id = ANY($1::uuid[])", [seeded.customerIds]);
       await client.query("DELETE FROM customer_activities WHERE customer_id = ANY($1::uuid[])", [seeded.customerIds]);
       await client.query("DELETE FROM customers WHERE id = ANY($1::uuid[])", [seeded.customerIds]);
@@ -125,12 +126,18 @@ async function main() {
   });
   check("Duplicate deal number for the same customer and dealership is rejected", duplicate.status === 409, `${duplicate.status} ${JSON.stringify(duplicate.data)}`);
 
-  // Different dealership can have the same deal number.
-  const second = await req(admin.cookie, `/api/customers/${customerId}/deal-numbers`, "POST", {
+  // The authoritative deals table keeps one row per normalized deal number across dealerships.
+  const duplicateOtherLocation = await req(admin.cookie, `/api/customers/${customerId}/deal-numbers`, "POST", {
     deal_number: `QA-100-${suffix}`, dealership_location_id: locB.id,
   });
+  check("Duplicate deal number is rejected across dealerships", duplicateOtherLocation.status === 409, `${duplicateOtherLocation.status} ${JSON.stringify(duplicateOtherLocation.data)}`);
+
+  // A different deal number at another dealership is allowed.
+  const second = await req(admin.cookie, `/api/customers/${customerId}/deal-numbers`, "POST", {
+    deal_number: `QA-100B-${suffix}`, dealership_location_id: locB.id,
+  });
   const secondDeal = second.data?.dealNumber;
-  check("Same deal number at a different dealership is allowed", second.status === 201 && Boolean(secondDeal?.id) && secondDeal?.dealership_location === locB.name, `${second.status} ${JSON.stringify(second.data)}`);
+  check("Different deal number at a different dealership is allowed", second.status === 201 && Boolean(secondDeal?.id) && secondDeal?.dealership_location === locB.name, `${second.status} ${JSON.stringify(second.data)}`);
 
   // 3. Multiple deal numbers, optional location/date omitted.
   const third = await req(admin.cookie, `/api/customers/${customerId}/deal-numbers`, "POST", {
@@ -152,7 +159,7 @@ async function main() {
   check("Edit cannot create a duplicate for the same customer and dealership", editDuplicate.status === 409, `${editDuplicate.status} ${JSON.stringify(editDuplicate.data)}`);
 
   // Profile page displays table fields and actions.
-  const withDeals = await req(admin.cookie, `/customers/${customerId}`);
+  const withDeals = await req(admin.cookie, `/customers/${customerId}?tab=deals`);
   check("Customer profile renders Deal Number, Dealership Location, Date and Actions", withDeals.status === 200 && withDeals.text.includes("Deal Numbers") && withDeals.text.includes("Deal Number") && withDeals.text.includes("Dealership Location") && withDeals.text.includes("Actions") && withDeals.text.includes(`QA-200-${suffix}`), `status=${withDeals.status}`);
   check("Profile page includes edit and remove controls for authorized users", withDeals.text.includes("Edit") && withDeals.text.includes("Remove") && withDeals.text.includes(`data-edit-deal-number=\"${secondDeal.id}\"`), "actions");
 

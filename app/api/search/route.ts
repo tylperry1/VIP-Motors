@@ -53,14 +53,16 @@ export async function GET(request: Request) {
       }>(
         `SELECT v.id, v.vin, concat_ws(' ', v.year, v.make, v.model) AS label,
                 NULLIF(trim(concat_ws(' ', c.first_name, c.last_name)), '') AS customer_name,
-                COALESCE(l.name, v.dealership_location) AS location_name, v.deal_number
+                COALESCE(l.name, v.dealership_location) AS location_name,
+                COALESCE(dl.deal_number, v.deal_number) AS deal_number
            FROM vehicles v
            LEFT JOIN customers c ON c.id = v.customer_id
+           LEFT JOIN deals dl ON dl.id = v.deal_id
            LEFT JOIN locations l ON l.id = v.dealership_location_id
           WHERE v.deleted_at IS NULL
             AND (v.vin ILIKE $1
               OR concat_ws(' ', v.year, v.make, v.model) ILIKE $1
-              OR COALESCE(v.deal_number, '') ILIKE $1
+              OR COALESCE(dl.deal_number, v.deal_number, '') ILIKE $1
               OR COALESCE(c.first_name || ' ' || c.last_name, '') ILIKE $1)
             AND ${scopeClause.sql}
           ORDER BY v.updated_at DESC
@@ -143,11 +145,10 @@ export async function GET(request: Request) {
            FROM customers c
            LEFT JOIN locations l ON l.id = c.dealership_location_id
           WHERE c.archived_at IS NULL
-            AND (concat_ws(' ', c.first_name, c.last_name) ILIKE $1
+            AND ((COALESCE(c.first_name, '') || ' ' || COALESCE(c.last_name, '')) ILIKE $1
               OR COALESCE(c.phone, '') ILIKE $1
               OR COALESCE(c.email, '') ILIKE $1
               OR COALESCE(c.customer_number, '') ILIKE $1
-              OR EXISTS (SELECT 1 FROM customer_deal_numbers cdn WHERE cdn.customer_id = c.id AND cdn.deal_number ILIKE $1)
               OR EXISTS (SELECT 1 FROM deals d WHERE d.customer_id = c.id AND d.deal_number ILIKE $1)
               OR EXISTS (
                 SELECT 1 FROM vehicles dv

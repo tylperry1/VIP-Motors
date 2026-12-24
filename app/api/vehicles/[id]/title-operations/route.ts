@@ -15,6 +15,7 @@ import {
   resolveTitleException,
   updateSubmissionProof,
   updateTitleOperations,
+  verifyTitleLocation,
 } from "@/lib/title-operations";
 
 export const dynamic = "force-dynamic";
@@ -86,6 +87,10 @@ export async function POST(request: Request, { params }: Params) {
     if (action === "acknowledge_movement") {
       const movement = await acknowledgeTitleMovement(id, text(body.movement_id), user, body, scope);
       return Response.json({ ok: true, movement, bundle: await loadBundle() });
+    }
+    if (action === "verify_location") {
+      await verifyTitleLocation(id, user, body, scope);
+      return Response.json({ ok: true, bundle: await loadBundle() });
     }
     if (action === "exception") {
       const exception = await createTitleException(id, user, body, scope);

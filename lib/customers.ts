@@ -64,6 +64,11 @@ export type CustomerFilters = {
   search?: string;
   status?: string;
   location?: string;
+  role?: string;
+  createdFrom?: string;
+  createdTo?: string;
+  hasActiveTransfers?: boolean;
+  hasOutstanding?: boolean;
   locationScope?: LocationScope;
   sort?: string;
   order?: string;
@@ -91,6 +96,9 @@ export async function listCustomers(filters: CustomerFilters | string = {}): Pro
 
   const phonePattern = /^[\d\s()+\-.]{3,}$/.test(term) ? `%${term.replace(/\D/g, "")}%` : "";
   const vinPattern = /^[A-Za-z0-9\s-]{4,}$/.test(term) ? `%${term.replace(/[\s-]/g, "")}%` : "";
+  const role = options.role === "customer" || options.role === "dealer" ? options.role : "";
+  const createdFrom = /^\d{4}-\d{2}-\d{2}$/.test(options.createdFrom ?? "") ? options.createdFrom : "";
+  const createdTo = /^\d{4}-\d{2}-\d{2}$/.test(options.createdTo ?? "") ? options.createdTo : "";
   const params: unknown[] = [
     term ? `%${term}%` : "",
     status,
@@ -98,6 +106,11 @@ export async function listCustomers(filters: CustomerFilters | string = {}): Pro
     limit,
     phonePattern,
     vinPattern,
+    role,
+    createdFrom,
+    createdTo,
+    options.hasActiveTransfers === true,
+    options.hasOutstanding === true,
   ];
   let scopeClause = "";
   if (options.locationScope) {
@@ -161,6 +174,32 @@ export async function listCustomers(filters: CustomerFilters | string = {}): Pro
         OR EXISTS (SELECT 1 FROM customer_deal_numbers cdn WHERE cdn.customer_id = c.id AND cdn.deal_number ILIKE $1))
         AND ($2 = 'all' OR ($2 = 'archived' AND c.archived_at IS NOT NULL) OR ($2 = 'active' AND c.archived_at IS NULL))
         AND ($3 = '' OR COALESCE(l.name, c.dealership_location, '') ILIKE $3)
+        AND ($7 = '' OR ($7 = 'customer' AND c.id IS NOT NULL) OR ($7 = 'dealer' AND c.contact_id IS NOT NULL
+             AND EXISTS (SELECT 1 FROM contact_roles cr WHERE cr.contact_id = c.contact_id AND cr.role = 'dealer')))
+        AND ($8 = '' OR c.created_at >= NULLIF($8, '')::date)
+        AND ($9 = '' OR c.created_at < (NULLIF($9, '')::date + interval '1 day'))
+        AND ($10 = false OR EXISTS (
+              SELECT 1 FROM customer_transfers ct
+               WHERE ct.deleted_at IS NULL AND ct.status <> 'completed'
+                 AND (ct.customer_id = c.id OR ct.vehicle_id IN (
+                   SELECT v.id FROM vehicles v WHERE v.deleted_at IS NULL AND v.customer_id = c.id
+                   UNION SELECT cv.vehicle_id FROM customer_vehicles cv WHERE cv.customer_id = c.id
+                 ))
+            ))
+        AND ($11 = false OR EXISTS (
+              SELECT 1 FROM title_records t JOIN vehicles v ON v.id = t.vehicle_id
+               WHERE t.deleted_at IS NULL AND v.deleted_at IS NULL AND t.title_status <> 'completed'
+                 AND (v.customer_id = c.id OR EXISTS (
+                   SELECT 1 FROM customer_vehicles cv WHERE cv.customer_id = c.id AND cv.vehicle_id = v.id
+                 ))
+            ) OR EXISTS (
+              SELECT 1 FROM customer_transfers ct
+               WHERE ct.deleted_at IS NULL AND ct.status <> 'completed'
+                 AND (ct.customer_id = c.id OR ct.vehicle_id IN (
+                   SELECT v.id FROM vehicles v WHERE v.deleted_at IS NULL AND v.customer_id = c.id
+                   UNION SELECT cv.vehicle_id FROM customer_vehicles cv WHERE cv.customer_id = c.id
+                 ))
+            ))
         ${scopeClause}
       ORDER BY ${orderBy}
       LIMIT $4`,
@@ -571,6 +610,7 @@ export type CustomerProfileVehicle = {
   is_current_customer: boolean;
   title_status: string | null;
   title_location: string | null;
+  updated_at: string;
 };
 
 export type CustomerProfileDeal = {
@@ -590,6 +630,14 @@ export type CustomerDealNumber = {
   dealership_location_id: string | null;
   dealership_location: string | null;
   deal_date: string | null;
+  vehicle_id: string | null;
+  vehicle_label: string | null;
+  vin: string | null;
+  title_transaction_id: string | null;
+  title_transaction_type: string | null;
+  title_transaction_date: string | null;
+  title_processing_status: string | null;
+  notes: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -598,6 +646,9 @@ export type CustomerDealNumberValues = {
   deal_number: string;
   dealership_location_id: string | null;
   deal_date: string | null;
+  vehicle_id: string | null;
+  title_transaction_id: string | null;
+  notes: string | null;
 };
 
 export function validateCustomerDealNumberInput(body: Record<string, unknown>): {
@@ -622,6 +673,17 @@ export function validateCustomerDealNumberInput(body: Record<string, unknown>): 
     }
   }
 
+  const vehicleId = optionalText(body.vehicle_id);
+  if (vehicleId && !isUuid(vehicleId)) {
+    errors.vehicle_id = "Select a valid vehicle.";
+  }
+  const titleTransactionId = optionalText(body.title_transaction_id);
+  if (titleTransactionId && !isUuid(titleTransactionId)) {
+    errors.title_transaction_id = "Select a valid title transaction.";
+  }
+  const notes = optionalText(body.notes);
+  if (notes && notes.length > 2000) errors.notes = "Notes must be 2000 characters or fewer.";
+
   return {
     ok: Object.keys(errors).length === 0,
     errors,
@@ -629,17 +691,76 @@ export function validateCustomerDealNumberInput(body: Record<string, unknown>): 
       deal_number: dealNumber,
       dealership_location_id: locationId || null,
       deal_date: dealDate || null,
+      vehicle_id: vehicleId || null,
+      title_transaction_id: titleTransactionId || null,
+      notes,
     },
   };
 }
 
 const CUSTOMER_DEAL_SELECT = `
-  SELECT cdn.id, cdn.customer_id, cdn.deal_number, cdn.dealership_location_id,
-         COALESCE(l.name, cdn.dealership_location) AS dealership_location,
-         cdn.deal_date::text AS deal_date, cdn.created_at, cdn.updated_at
-    FROM customer_deal_numbers cdn
-    LEFT JOIN locations l ON l.id = cdn.dealership_location_id
+  SELECT d.id, d.customer_id, d.deal_number, d.location_id AS dealership_location_id,
+         COALESCE(l.name, d.dealership_location) AS dealership_location,
+         d.deal_date::text AS deal_date,
+         d.vehicle_id,
+         CASE WHEN v.id IS NULL THEN NULL ELSE concat_ws(' ', v.year, v.make, v.model) END AS vehicle_label,
+         v.vin,
+         d.title_transaction_id,
+         tt.transaction_type AS title_transaction_type,
+         tt.transaction_date::text AS title_transaction_date,
+         tt.processing_status AS title_processing_status,
+         d.notes, d.created_at, d.updated_at
+    FROM deals d
+    LEFT JOIN locations l ON l.id = d.location_id
+    LEFT JOIN vehicles v ON v.id = d.vehicle_id AND v.deleted_at IS NULL
+    LEFT JOIN title_transactions tt ON tt.id = d.title_transaction_id AND tt.deleted_at IS NULL
 `;
+
+async function validateDealAssociations(
+  client: PoolClient,
+  customerId: string,
+  values: CustomerDealNumberValues,
+): Promise<{ vehicleId: string | null; vehicleLabel: string | null; vin: string | null }> {
+  let vehicleId = values.vehicle_id;
+  if (values.title_transaction_id) {
+    const tx = await client.query<{ id: string; vehicle_id: string }>(
+      `SELECT tt.id, tt.vehicle_id
+         FROM title_transactions tt
+         JOIN vehicles v ON v.id = tt.vehicle_id AND v.deleted_at IS NULL
+        WHERE tt.id = $1 AND tt.deleted_at IS NULL
+          AND (tt.customer_id = $2 OR v.customer_id = $2
+            OR EXISTS (SELECT 1 FROM customer_vehicles cv WHERE cv.customer_id = $2 AND cv.vehicle_id = v.id))
+        LIMIT 1`,
+      [values.title_transaction_id, customerId],
+    );
+    if (!tx.rows[0]) {
+      throw new ApiError(400, "Select a title transaction linked to this customer.", {
+        title_transaction_id: "Select a valid title transaction for this customer.",
+      });
+    }
+    if (!vehicleId) vehicleId = tx.rows[0].vehicle_id;
+  }
+  let vehicleLabel: string | null = null;
+  let vin: string | null = null;
+  if (vehicleId) {
+    const vehicle = await client.query<{ id: string; label: string; vin: string }>(
+      `SELECT v.id, concat_ws(' ', v.year, v.make, v.model) AS label, v.vin
+         FROM vehicles v
+        WHERE v.id = $1 AND v.deleted_at IS NULL
+          AND (v.customer_id = $2 OR EXISTS (SELECT 1 FROM customer_vehicles cv WHERE cv.customer_id = $2 AND cv.vehicle_id = v.id))
+        LIMIT 1`,
+      [vehicleId, customerId],
+    );
+    if (!vehicle.rows[0]) {
+      throw new ApiError(400, "Select a vehicle associated with this customer.", {
+        vehicle_id: "Select a vehicle linked to this customer.",
+      });
+    }
+    vehicleLabel = vehicle.rows[0].label;
+    vin = vehicle.rows[0].vin;
+  }
+  return { vehicleId, vehicleLabel, vin };
+}
 
 async function resolveDealNumberLocation(
   client: PoolClient,
@@ -664,13 +785,17 @@ async function resolveDealNumberLocation(
   return { id: location.id, name: location.name };
 }
 
-export async function listCustomerDealNumbers(customerId: string): Promise<CustomerDealNumber[]> {
+export async function listCustomerDealNumbers(
+  customerId: string,
+  locationScope: LocationScope = { mode: "all" },
+): Promise<CustomerDealNumber[]> {
   if (!isUuid(customerId)) return [];
+  const scope = locationScopeClause("COALESCE(d.location_id, v.dealership_location_id)", locationScope, 2);
   return query<CustomerDealNumber>(
     `${CUSTOMER_DEAL_SELECT}
-      WHERE cdn.customer_id = $1
-      ORDER BY cdn.deal_date DESC NULLS LAST, cdn.created_at DESC, cdn.id DESC`,
-    [customerId],
+      WHERE d.customer_id = $1 AND ${scope.sql}
+      ORDER BY d.deal_date DESC NULLS LAST, d.created_at DESC, d.id DESC`,
+    [customerId, ...scope.params],
   );
 }
 
@@ -687,46 +812,68 @@ export async function createCustomerDealNumber(
       if (!customer.rows[0]) throw new ApiError(404, "Customer not found.");
       const location = await resolveDealNumberLocation(client, values.dealership_location_id);
       const duplicate = await client.query<{ id: string }>(
-        `SELECT id FROM customer_deal_numbers
-          WHERE customer_id = $1
-            AND lower(btrim(deal_number)) = lower($2)
-            AND (($3::uuid IS NULL AND dealership_location_id IS NULL) OR dealership_location_id = $3::uuid)
+        `SELECT id FROM deals
+          WHERE lower(btrim(deal_number)) = lower($1)
           LIMIT 1`,
-        [customerId, values.deal_number, location?.id ?? null],
+        [values.deal_number],
       );
       if (duplicate.rows[0]) {
-        throw new ApiError(409, "This deal number already exists for this customer at this dealership.", {
-          deal_number: "This deal number already exists for this customer and dealership.",
+        throw new ApiError(409, "This deal number already exists. Open the existing deal instead of creating a duplicate.", {
+          deal_number: "This deal number already exists.",
         });
       }
+      const associations = await validateDealAssociations(client, customerId, values);
       const inserted = await client.query<{ id: string }>(
-        `INSERT INTO customer_deal_numbers
-           (customer_id, deal_number, dealership_location_id, dealership_location, deal_date, created_by, updated_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$6)
+        `INSERT INTO deals
+           (deal_number, customer_id, vehicle_id, location_id, dealership_location,
+            deal_date, title_transaction_id, notes, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
          RETURNING id`,
-        [customerId, values.deal_number, location?.id ?? null, location?.name ?? null, values.deal_date, actor.id],
+        [values.deal_number, customerId, associations.vehicleId, location?.id ?? null, location?.name ?? null,
+          values.deal_date, values.title_transaction_id, values.notes, actor.id],
       );
+      const newDealId = inserted.rows[0].id;
+      if (associations.vehicleId) {
+        await client.query(
+          `UPDATE vehicles SET deal_id = $2, deal_number = $3
+            WHERE id = $1 AND deal_id IS NULL
+              AND (customer_id IS NULL OR customer_id = $4)`,
+          [associations.vehicleId, newDealId, values.deal_number, customerId],
+        );
+        await client.query(
+          `UPDATE title_records tr SET deal_number = $2
+             FROM vehicles v
+            WHERE tr.vehicle_id = v.id AND v.id = $1 AND v.deal_id = $3`,
+          [associations.vehicleId, values.deal_number, newDealId],
+        );
+      }
       await logCustomerActivity(
         {
           customerId,
           actorId: actor.id,
           activityType: "customer.deal_number_added",
-          description: `Deal number ${values.deal_number} added${location ? ` (${location.name})` : ""}.`,
-          metadata: { deal_number: values.deal_number, dealership_location: location?.name ?? null, deal_date: values.deal_date },
+          description: `Deal number ${values.deal_number} added${location ? ` (${location.name})` : ""}${associations.vin ? ` · ${associations.vin}` : ""}.`,
+          metadata: {
+            deal_number: values.deal_number,
+            dealership_location: location?.name ?? null,
+            deal_date: values.deal_date,
+            vehicle_id: associations.vehicleId,
+            title_transaction_id: values.title_transaction_id,
+          },
         },
         client,
       );
-      return inserted.rows[0].id;
+      return newDealId;
     });
   } catch (error) {
     if ((error as { code?: string }).code === "23505") {
-      throw new ApiError(409, "This deal number already exists for this customer at this dealership.", {
-        deal_number: "This deal number already exists for this customer and dealership.",
+      throw new ApiError(409, "This deal number already exists. Open the existing deal instead of creating a duplicate.", {
+        deal_number: "This deal number already exists.",
       });
     }
     throw error;
   }
-  const rows = await query<CustomerDealNumber>(`${CUSTOMER_DEAL_SELECT} WHERE cdn.id = $1 AND cdn.customer_id = $2 LIMIT 1`, [dealId, customerId]);
+  const rows = await query<CustomerDealNumber>(`${CUSTOMER_DEAL_SELECT} WHERE d.id = $1 AND d.customer_id = $2 LIMIT 1`, [dealId, customerId]);
   if (!rows[0]) throw new ApiError(500, "Unable to load the saved deal number.");
   return rows[0];
 }
@@ -741,39 +888,73 @@ export async function updateCustomerDealNumber(
   try {
     await withTransaction(async (client) => {
       const currentRows = await client.query<CustomerDealNumber>(
-        `${CUSTOMER_DEAL_SELECT} WHERE cdn.id = $1 AND cdn.customer_id = $2 FOR UPDATE OF cdn`,
+        `${CUSTOMER_DEAL_SELECT} WHERE d.id = $1 AND d.customer_id = $2 FOR UPDATE OF d`,
         [dealId, customerId],
       );
       const current = currentRows.rows[0];
       if (!current) throw new ApiError(404, "Deal number not found.");
       const location = await resolveDealNumberLocation(client, values.dealership_location_id);
       const duplicate = await client.query<{ id: string }>(
-        `SELECT id FROM customer_deal_numbers
-          WHERE customer_id = $1
-            AND id <> $2
-            AND lower(btrim(deal_number)) = lower($3)
-            AND (($4::uuid IS NULL AND dealership_location_id IS NULL) OR dealership_location_id = $4::uuid)
+        `SELECT id FROM deals
+          WHERE id <> $1
+            AND lower(btrim(deal_number)) = lower($2)
           LIMIT 1`,
-        [customerId, dealId, values.deal_number, location?.id ?? null],
+        [dealId, values.deal_number],
       );
       if (duplicate.rows[0]) {
-        throw new ApiError(409, "This deal number already exists for this customer at this dealership.", {
-          deal_number: "This deal number already exists for this customer and dealership.",
+        throw new ApiError(409, "This deal number already exists. Open the existing deal instead of creating a duplicate.", {
+          deal_number: "This deal number already exists.",
         });
       }
+      const associations = await validateDealAssociations(client, customerId, values);
       await client.query(
-        `UPDATE customer_deal_numbers
-            SET deal_number = $3, dealership_location_id = $4, dealership_location = $5,
-                deal_date = $6, updated_by = $7, updated_at = now()
+        `UPDATE deals
+            SET deal_number = $3, location_id = $4, dealership_location = $5,
+                deal_date = $6, vehicle_id = $7, title_transaction_id = $8, notes = $9,
+                updated_at = now()
           WHERE id = $1 AND customer_id = $2`,
-        [dealId, customerId, values.deal_number, location?.id ?? null, location?.name ?? null, values.deal_date, actor.id],
+        [dealId, customerId, values.deal_number, location?.id ?? null, location?.name ?? null, values.deal_date,
+          associations.vehicleId, values.title_transaction_id, values.notes],
       );
+      // Keep the current vehicle/title deal number aligned when this deal is authoritative for that vehicle.
+      if (current.vehicle_id && current.vehicle_id !== associations.vehicleId) {
+        await client.query(
+          `UPDATE vehicles SET deal_id = NULL, deal_number = NULL
+            WHERE id = $1 AND deal_id = $2`,
+          [current.vehicle_id, dealId],
+        );
+        await client.query(
+          `UPDATE title_records tr SET deal_number = NULL
+             FROM vehicles v
+            WHERE tr.vehicle_id = v.id AND v.id = $1 AND v.deal_id IS NULL`,
+          [current.vehicle_id],
+        );
+      }
+      if (associations.vehicleId) {
+        await client.query(
+          `UPDATE vehicles SET deal_id = $2, deal_number = $3
+            WHERE id = $1 AND deal_id IS NULL
+              AND (customer_id IS NULL OR customer_id = $4)`,
+          [associations.vehicleId, dealId, values.deal_number, customerId],
+        );
+        await client.query(
+          `UPDATE vehicles v SET deal_number = $2
+            WHERE v.id = $1 AND v.deal_id = $3`,
+          [associations.vehicleId, values.deal_number, dealId],
+        );
+        await client.query(
+          `UPDATE title_records tr SET deal_number = $2
+             FROM vehicles v
+            WHERE tr.vehicle_id = v.id AND v.id = $1 AND v.deal_id = $3`,
+          [values.deal_number, associations.vehicleId, dealId],
+        );
+      }
       await logCustomerActivity(
         {
           customerId,
           actorId: actor.id,
           activityType: "customer.deal_number_updated",
-          description: `Deal number ${current.deal_number} updated to ${values.deal_number}${location ? ` (${location.name})` : ""}.`,
+          description: `Deal number ${current.deal_number} updated to ${values.deal_number}${location ? ` (${location.name})` : ""}${associations.vin ? ` · ${associations.vin}` : ""}.`,
           metadata: {
             previous: {
               deal_number: current.deal_number,
@@ -783,6 +964,8 @@ export async function updateCustomerDealNumber(
             deal_number: values.deal_number,
             dealership_location: location?.name ?? null,
             deal_date: values.deal_date,
+            vehicle_id: associations.vehicleId,
+            title_transaction_id: values.title_transaction_id,
           },
         },
         client,
@@ -790,13 +973,13 @@ export async function updateCustomerDealNumber(
     });
   } catch (error) {
     if ((error as { code?: string }).code === "23505") {
-      throw new ApiError(409, "This deal number already exists for this customer at this dealership.", {
-        deal_number: "This deal number already exists for this customer and dealership.",
+      throw new ApiError(409, "This deal number already exists. Open the existing deal instead of creating a duplicate.", {
+        deal_number: "This deal number already exists.",
       });
     }
     throw error;
   }
-  const rows = await query<CustomerDealNumber>(`${CUSTOMER_DEAL_SELECT} WHERE cdn.id = $1 AND cdn.customer_id = $2 LIMIT 1`, [dealId, customerId]);
+  const rows = await query<CustomerDealNumber>(`${CUSTOMER_DEAL_SELECT} WHERE d.id = $1 AND d.customer_id = $2 LIMIT 1`, [dealId, customerId]);
   if (!rows[0]) throw new ApiError(404, "Deal number not found.");
   return rows[0];
 }
@@ -809,12 +992,19 @@ export async function deleteCustomerDealNumber(
   if (!isUuid(customerId) || !isUuid(dealId)) throw new ApiError(404, "Deal number not found.");
   await withTransaction(async (client) => {
     const currentRows = await client.query<CustomerDealNumber>(
-      `${CUSTOMER_DEAL_SELECT} WHERE cdn.id = $1 AND cdn.customer_id = $2 FOR UPDATE OF cdn`,
+      `${CUSTOMER_DEAL_SELECT} WHERE d.id = $1 AND d.customer_id = $2 FOR UPDATE OF d`,
       [dealId, customerId],
     );
     const current = currentRows.rows[0];
     if (!current) throw new ApiError(404, "Deal number not found.");
-    await client.query("DELETE FROM customer_deal_numbers WHERE id = $1 AND customer_id = $2", [dealId, customerId]);
+    const linked = await client.query<{ id: string }>(
+      "SELECT id FROM vehicles WHERE deal_id = $1 LIMIT 1",
+      [dealId],
+    );
+    if (linked.rows[0]) {
+      throw new ApiError(409, "This deal number is the current deal for a vehicle. Change or clear the deal on that vehicle first.");
+    }
+    await client.query("DELETE FROM deals WHERE id = $1 AND customer_id = $2", [dealId, customerId]);
     await logCustomerActivity(
       {
         customerId,
@@ -866,6 +1056,22 @@ export type CustomerProfileTransfer = {
   vin: string;
   vehicle_label: string;
   linked_customer_name: string | null;
+  purchase_state: string | null;
+  purchase_date: string | null;
+  delivery_date: string | null;
+  customer_documents_missing: string | null;
+  assigned_employee_id: string | null;
+  assigned_employee_name: string | null;
+  dealership_location: string | null;
+  tag_type_label: string | null;
+  tag_expiration_date: string | null;
+  target_completion_date: string | null;
+  payment_status: string | null;
+  amount_due: string | number | null;
+  amount_received: string | number | null;
+  missing_tag_expiration: boolean | null;
+  payment_window_conflict: boolean | null;
+  created_at: string;
 };
 
 export type CustomerProfileExpense = {
@@ -882,6 +1088,10 @@ export type CustomerProfileExpense = {
   vehicle_vin: string | null;
   vehicle_label: string | null;
   receipt_count: number;
+  receipt_id: string | null;
+  dealership_location: string | null;
+  employee_name: string | null;
+  deal_number: string | null;
   created_at: string;
 };
 
@@ -917,6 +1127,11 @@ export async function getCustomerProfile(
     locationScope,
     2,
   );
+  const dealNumberScope = locationScopeClause(
+    "COALESCE(d.location_id, v.dealership_location_id)",
+    locationScope,
+    2,
+  );
 
   const associatedVehicleIds = `
     SELECT v.id FROM vehicles v WHERE v.customer_id = $1 AND v.deleted_at IS NULL
@@ -928,11 +1143,13 @@ export async function getCustomerProfile(
 
   const [vehicles, deals, dealNumbers, titleRecords, transfers, expenses, documents, activities] = await Promise.all([
     query<CustomerProfileVehicle>(
-      `SELECT v.id, v.vin, v.year, v.make, v.model, v.deal_number,
+      `SELECT v.id, v.vin, v.year, v.make, v.model,
+              COALESCE(d.deal_number, v.deal_number) AS deal_number,
               v.dealership_location, v.status, v.customer_id,
               (v.customer_id = $1) AS is_current_customer,
-              t.title_status, t.title_location
+              t.title_status, t.title_location, v.updated_at
          FROM vehicles v
+         LEFT JOIN deals d ON d.id = v.deal_id
          LEFT JOIN title_records t ON t.vehicle_id = v.id AND t.deleted_at IS NULL
         WHERE v.id IN (${associatedVehicleIds})
           AND v.deleted_at IS NULL
@@ -955,9 +1172,9 @@ export async function getCustomerProfile(
     ),
     query<CustomerDealNumber>(
       `${CUSTOMER_DEAL_SELECT}
-        WHERE cdn.customer_id = $1
-        ORDER BY cdn.deal_date DESC NULLS LAST, cdn.created_at DESC, cdn.id DESC`,
-      [id],
+        WHERE d.customer_id = $1 AND ${dealNumberScope.sql}
+        ORDER BY d.deal_date DESC NULLS LAST, d.created_at DESC, d.id DESC`,
+      [id, ...dealNumberScope.params],
     ),
     query<CustomerProfileTitleRecord>(
       `SELECT t.id, t.vehicle_id, t.title_status, t.title_state, t.title_number,
@@ -981,10 +1198,18 @@ export async function getCustomerProfile(
               ct.date_requested, ct.date_submitted, ct.bmv_receipt, ct.date_completed,
               ct.status, ct.notes, v.vin,
               concat_ws(' ', v.year, v.make, v.model) AS vehicle_label,
-              NULLIF(trim(concat_ws(' ', c.first_name, c.last_name)), '') AS linked_customer_name
+              NULLIF(trim(concat_ws(' ', c.first_name, c.last_name)), '') AS linked_customer_name,
+              ct.purchase_state, ct.purchase_date::text, ct.delivery_date::text,
+              ct.customer_documents_missing, ct.assigned_employee_id, u.name AS assigned_employee_name,
+              COALESCE(l.name, ct.dealership_location_name_snapshot, v.dealership_location) AS dealership_location,
+              ct.tag_type_label, ct.tag_expiration_date::text, ct.target_completion_date::text,
+              ct.payment_status, ct.amount_due, ct.amount_received,
+              ct.missing_tag_expiration, ct.payment_window_conflict, ct.created_at
          FROM customer_transfers ct
          JOIN vehicles v ON v.id = ct.vehicle_id
          LEFT JOIN customers c ON c.id = ct.customer_id
+         LEFT JOIN users u ON u.id = ct.assigned_employee_id
+         LEFT JOIN locations l ON l.id = COALESCE(ct.dealership_location_id, v.dealership_location_id)
         WHERE ct.deleted_at IS NULL AND v.deleted_at IS NULL
           AND (ct.customer_id = $1 OR ct.vehicle_id IN (${associatedVehicleIds}))
           AND ${transferScope.sql}
@@ -992,18 +1217,28 @@ export async function getCustomerProfile(
       [id, ...transferScope.params],
     ),
     query<CustomerProfileExpense>(
-      `SELECT e.id, e.expense_date, e.description, e.category, e.amount, e.payment_method,
+      `SELECT e.id, e.expense_date::text, e.description, e.category, e.amount, e.payment_method,
               e.vehicle_id, e.vin_text, e.notes,
               v.vin AS vehicle_vin,
               CASE WHEN v.id IS NULL THEN NULL ELSE concat_ws(' ', v.year, v.make, v.model) END AS vehicle_label,
               d.name AS dealer_name,
               (SELECT COUNT(*)::int FROM attachments a
                 WHERE a.entity_type = 'expense' AND a.entity_id = e.id AND a.deleted_at IS NULL) AS receipt_count,
+              (SELECT a.id FROM attachments a
+                WHERE a.entity_type = 'expense' AND a.entity_id = e.id AND a.deleted_at IS NULL
+                ORDER BY a.created_at DESC LIMIT 1) AS receipt_id,
+              COALESCE(l.name, v.dealership_location, c.dealership_location) AS dealership_location,
+              COALESCE(eu.name, cu.name) AS employee_name,
+              COALESCE(v.deal_number, dl.deal_number) AS deal_number,
               e.created_at
          FROM expenses e
          LEFT JOIN vehicles v ON v.id = e.vehicle_id
          LEFT JOIN customers c ON c.id = COALESCE(e.customer_id, v.customer_id)
          LEFT JOIN dealers d ON d.id = e.dealer_id
+         LEFT JOIN locations l ON l.id = COALESCE(e.dealership_location_id, v.dealership_location_id, c.dealership_location_id)
+         LEFT JOIN users eu ON eu.id = e.employee_id
+         LEFT JOIN users cu ON cu.id = e.created_by
+         LEFT JOIN deals dl ON dl.id = v.deal_id
         WHERE e.deleted_at IS NULL
           AND (e.customer_id = $1 OR e.vehicle_id IN (${associatedVehicleIds}))
           AND ${expenseScope.sql}
@@ -1115,4 +1350,35 @@ export async function findOrCreateCustomer(
     [first_name, last_name, phone, email, contact.contactId],
   );
   return inserted.rows[0].id;
+}
+
+export type CustomerTitleTransactionOption = {
+  id: string;
+  vehicle_id: string;
+  transaction_type: string;
+  transaction_date: string;
+  processing_status: string | null;
+  label: string;
+};
+
+export async function listCustomerTitleTransactionOptions(
+  customerId: string,
+  locationScope: LocationScope = { mode: "all" },
+): Promise<CustomerTitleTransactionOption[]> {
+  if (!isUuid(customerId)) return [];
+  const scope = locationScopeClause("COALESCE(tt.dealership_location_id, v.dealership_location_id)", locationScope, 2);
+  return query<CustomerTitleTransactionOption>(
+    `SELECT tt.id, tt.vehicle_id, tt.transaction_type, tt.transaction_date::text,
+            tt.processing_status,
+            concat_ws(' · ', concat_ws(' ', v.year, v.make, v.model), v.vin, tt.transaction_date::text) AS label
+       FROM title_transactions tt
+       JOIN vehicles v ON v.id = tt.vehicle_id AND v.deleted_at IS NULL
+      WHERE tt.deleted_at IS NULL
+        AND (tt.customer_id = $1 OR v.customer_id = $1
+          OR EXISTS (SELECT 1 FROM customer_vehicles cv WHERE cv.customer_id = $1 AND cv.vehicle_id = v.id))
+        AND ${scope.sql}
+      ORDER BY tt.transaction_date DESC, tt.created_at DESC
+      LIMIT 300`,
+    [customerId, ...scope.params],
+  );
 }

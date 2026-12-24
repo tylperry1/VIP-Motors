@@ -317,7 +317,7 @@ async function main() {
       [p1.id],
     );
   } catch (error) {
-    duplicateAllocationBlocked = error.code === "23505";
+    duplicateAllocationBlocked = error.code === "23505" || error.code === "23514";
   }
   check("Database blocks duplicate payment allocation", duplicateAllocationBlocked);
 

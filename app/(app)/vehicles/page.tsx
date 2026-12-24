@@ -9,6 +9,7 @@ import { accessHas, canViewTitleCompensation, loadAccessContext } from "@/lib/ac
 import { TitleRecordsWorkspace } from "@/components/TitleRecordsWorkspace";
 import { TitleWorkspaceNav } from "@/components/TitleWorkspaceNav";
 import { canBulkArchive, canBulkPermanentDelete } from "@/lib/bulk-action-types";
+import { canMergeVehicleRecords, canRestoreVehicleRecord } from "@/lib/vehicle-permissions";
 import {
   BMV_SUBMISSION_STATUSES,
   INSURANCE_VIEWS,
@@ -225,6 +226,16 @@ export default async function VehiclesPage({ searchParams }: { searchParams: Sea
           <Link href="/vehicles/import" className="btn-secondary w-full min-[420px]:w-auto">
             <UploadIcon /> Bulk VIN Import
           </Link>
+          {canRestoreVehicleRecord(user.role) ? (
+            <Link href="/vehicles/archived" className="btn-secondary w-full min-[420px]:w-auto" data-archived-vehicles-link>
+              Archived Vehicles
+            </Link>
+          ) : null}
+          {canMergeVehicleRecords(user.role) ? (
+            <Link href="/vehicles/merge" className="btn-secondary w-full min-[420px]:w-auto" data-merge-vehicles-link>
+              Merge Duplicates
+            </Link>
+          ) : null}
           <Link href="/vehicles/new" className="btn-primary w-full min-[420px]:w-auto">
             <PlusIcon /> Add Vehicle
           </Link>

@@ -444,10 +444,36 @@ async function prepareLinks(
   return { customerId, vehicle, customerName, customerPhone };
 }
 
+async function assertSingleActiveTransfer(
+  client: PoolClient,
+  vehicleId: string,
+  excludeId: string | null,
+): Promise<void> {
+  // Serialize transfer creation/updates for the same vehicle so two requests
+  // cannot both pass the check. The partial unique index is the final guard.
+  await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`customer-transfer:${vehicleId}`]);
+  const existing = await client.query<{ id: string }>(
+    `SELECT id FROM customer_transfers
+      WHERE vehicle_id = $1 AND deleted_at IS NULL
+        AND status NOT IN ('completed', 'cancelled')
+        AND ($2::uuid IS NULL OR id <> $2::uuid)
+      LIMIT 1`,
+    [vehicleId, excludeId],
+  );
+  if (existing.rows[0]) {
+    throw new ApiError(
+      409,
+      "This vehicle already has an active customer title transfer. Update the existing transfer instead of creating a duplicate.",
+      { vehicle_id: "An active customer title transfer already exists for this vehicle." },
+    );
+  }
+}
+
 export async function createTransfer(values: TransferValues, userId: string): Promise<string> {
   return withTransaction(async (client) => {
     const { customerId, vehicle, customerName, customerPhone } = await prepareLinks(client, values);
     await verifyOptionalLinks(client, values);
+    await assertSingleActiveTransfer(client, values.vehicle_id, null);
     const locationId = values.dealership_location_id ?? vehicle.dealership_location_id ?? null;
     const locationName = await locationNameFor(client, locationId);
     const settings = await getDeadlineSettings(client);
@@ -697,6 +723,9 @@ export async function updateTransfer(id: string, values: TransferValues, userId:
 
     const { customerId, vehicle, customerName, customerPhone } = await prepareLinks(client, values, existing.customer_id);
     await verifyOptionalLinks(client, values);
+    if (!["completed", "cancelled"].includes(values.status)) {
+      await assertSingleActiveTransfer(client, values.vehicle_id, id);
+    }
 
     // Milestone dates follow status transitions. Moving backward clears the current
     // milestone date, but the previous value stays in the activity history.

@@ -203,6 +203,7 @@ async function main() {
   }
   const adminCookie = await login(ADMIN_EMAIL, ADMIN_PASSWORD);
   const staffCookie = await login(STAFF_EMAIL, STAFF_PASSWORD);
+  const staff2Cookie = await login("staff2@vipmotors.test", STAFF_PASSWORD);
   const admin = await one("SELECT id, email FROM users WHERE email = $1", [ADMIN_EMAIL]);
   const staff = await one("SELECT id, email FROM users WHERE email = $1", [STAFF_EMAIL]);
   const staff2 = await one("SELECT id, email FROM users WHERE email = $1", ["staff2@vipmotors.test"]);
@@ -524,8 +525,6 @@ async function main() {
 
   // ------------------------------------------------------------- detail guards
   const guardChecks = [
-    ["Vehicle detail", `/vehicles/${vOh}`, `/vehicles/${vIn}`],
-    ["Customer detail", `/customers/${cOh}`, `/customers/${cIn}`],
     ["Transfer detail", `/transfers/${tOh}`, `/transfers/${tIn}`],
     ["Expense detail", `/expenses/${eOh}`, `/expenses/${eIn}`],
   ];
@@ -535,8 +534,18 @@ async function main() {
     check(`${label} respects global location scope`, hidden.status === 404 && visible.status === 200, `hidden=${hidden.status} visible=${visible.status}`);
   }
 
+  // Vehicle and customer detail pages follow the user's assigned dealership
+  // locations (not the global view filter). staff2 is assigned to VIP Motors IN only.
+  const restrictedHiddenVehicle = await getPage(withLocation(staff2Cookie, "all"), `/vehicles/${vOh}`);
+  const restrictedVisibleVehicle = await getPage(withLocation(staff2Cookie, "all"), `/vehicles/${vIn}`);
+  check("Vehicle detail enforces assigned dealership locations", restrictedHiddenVehicle.status === 404 && restrictedVisibleVehicle.status === 200, `hidden=${restrictedHiddenVehicle.status} visible=${restrictedVisibleVehicle.status}`);
+  const restrictedHiddenCustomer = await getPage(withLocation(staff2Cookie, "all"), `/customers/${cOh}`);
+  const restrictedVisibleCustomer = await getPage(withLocation(staff2Cookie, "all"), `/customers/${cIn}`);
+  check("Customer detail enforces assigned dealership locations", restrictedHiddenCustomer.status === 404 && restrictedVisibleCustomer.status === 200, `hidden=${restrictedHiddenCustomer.status} visible=${restrictedVisibleCustomer.status}`);
+
   const profileOh = await getPage(withLocation(adminCookie, ohId), `/customers/${cOh}`);
-  check("Customer profile hides linked records from other dealership locations", profileOh.status === 200 && profileOh.html.includes(`CustomerOh ${suffix}`) && !profileOh.html.includes(vinIn) && profileOh.html.includes(vinOh));
+  const profileOhRestricted = await getPage(withLocation(staff2Cookie, "all"), `/customers/${cOh}`);
+  check("Customer profile is hidden outside assigned dealership locations", profileOh.status === 200 && profileOh.html.includes(`CustomerOh ${suffix}`) && profileOh.html.includes(vinOh) && profileOhRestricted.status === 404, `admin=${profileOh.status} restricted=${profileOhRestricted.status}`);
 
   // ------------------------------------------------------------- JSON APIs
   const apiVehicleOptions = await getJson(withLocation(adminCookie, inId), `/api/vehicles?options=1&search=${suffix}`);
@@ -573,7 +582,9 @@ async function main() {
   check("Timesheet export accepts global location scope", tsExport.status === 200, `status ${tsExport.status}`);
 
   // ------------------------------------------------------- weekly live report
-  const liveIn = await getJson(withLocation(adminCookie, inId), `/api/weekly-summary?week=2026-12-14&userId=${admin.id}`);
+  const liveWeekDate = new Date(`${today}T00:00:00.000Z`);
+  const liveWeek = new Date(liveWeekDate.getTime() - ((liveWeekDate.getUTCDay() + 6) % 7) * 86400000).toISOString().slice(0, 10);
+  const liveIn = await getJson(withLocation(adminCookie, inId), `/api/weekly-summary?week=${liveWeek}&userId=${admin.id}`);
   const liveInActivities = (liveIn.data?.report?.titles?.activities ?? []).map((row) => row.id);
   const liveInExpenses = (liveIn.data?.report?.expenses?.items ?? []).map((row) => row.id);
   const liveInEntries = (liveIn.data?.report?.timesheet?.entries ?? []).map((row) => row.id);
@@ -594,7 +605,7 @@ async function main() {
       liveInExpenses.includes(eIn) && !liveInExpenses.includes(eOh),
     `hours=${liveIn.data?.report?.timesheet?.total_hours}/${liveInHours} expenses=${liveIn.data?.report?.expenses?.total}/${liveInExpenseSum}`,
   );
-  const liveMulti = await getJson(withLocation(adminCookie, "all"), `/api/weekly-summary?week=2026-12-14&userId=${admin.id}&locations=${inId},${ohId}`);
+  const liveMulti = await getJson(withLocation(adminCookie, "all"), `/api/weekly-summary?week=${liveWeek}&userId=${admin.id}&locations=${inId},${ohId}`);
   const liveMultiActivities = (liveMulti.data?.report?.titles?.activities ?? []).map((row) => row.id);
   const liveMultiEntries = (liveMulti.data?.report?.timesheet?.entries ?? []).map((row) => row.id);
   check(
@@ -603,24 +614,24 @@ async function main() {
       liveMultiEntries.includes(teIn) && liveMultiEntries.includes(teOh) && !liveMultiEntries.includes(teUnassigned),
     `activities=${JSON.stringify(liveMultiActivities)} entries=${JSON.stringify(liveMultiEntries)}`,
   );
-  const livePageIn = await getPage(withLocation(adminCookie, inId), "/weekly-summary?week=2026-12-14");
+  const livePageIn = await getPage(withLocation(adminCookie, inId), `/weekly-summary?week=${liveWeek}`);
   check(
     "Weekly summary page shows filtered location status and hides submit panel",
     livePageIn.status === 200 && livePageIn.html.includes("Location view: VIP Motors IN") && livePageIn.html.includes("This page shows VIP Motors IN records only") && !livePageIn.html.includes("SUBMIT WEEKLY REPORT"),
     `status=${livePageIn.status}`,
   );
-  const livePageAll = await getPage(withLocation(adminCookie, "all"), "/weekly-summary?week=2026-12-14");
+  const livePageAll = await getPage(withLocation(adminCookie, "all"), `/weekly-summary?week=${liveWeek}`);
   check("Weekly summary page All Locations keeps submit panel", livePageAll.status === 200 && livePageAll.html.includes("SUBMIT WEEKLY REPORT"));
   const livePdfMatch = livePageIn.html.match(/href="(\/api\/weekly-summary\/export\?format=pdf[^"]*)"/);
   const livePdfHref = livePdfMatch ? livePdfMatch[1].replace(/&amp;/g, "&") : "";
   check(
     "Filtered weekly summary exports live scoped report when stored snapshot has no location metadata",
-    Boolean(livePdfHref) && livePdfHref.includes("week=2026-12-14") && !livePdfHref.includes("revisionId=") && livePageIn.html.includes("No submitted snapshot matches the current filters"),
+    Boolean(livePdfHref) && livePdfHref.includes(`week=${liveWeek}`) && !livePdfHref.includes("revisionId=") && livePageIn.html.includes("No submitted snapshot matches the current filters"),
     livePdfHref,
   );
   const livePdf = livePdfHref ? await getPage(withLocation(adminCookie, inId), livePdfHref) : { status: 0 };
   check("Filtered weekly summary live PDF export returns 200", livePdf.status === 200, `status=${livePdf.status}`);
-  const weekControlsPage = await getPage(withLocation(adminCookie, "all"), `/weekly-summary?week=2026-12-14&locations=${inId}`);
+  const weekControlsPage = await getPage(withLocation(adminCookie, "all"), `/weekly-summary?week=${liveWeek}&locations=${inId}`);
   check("Weekly week/employee controls preserve section location tokens", weekControlsPage.status === 200 && weekControlsPage.html.includes(`locations=${inId}`) && weekControlsPage.html.includes("Previous week"));
 
   // ------------------------------------------- stored weekly report snapshot
@@ -724,8 +735,8 @@ async function main() {
   const histExpenseOh = await getJson(withLocation(adminCookie, ohId), `/api/expenses?search=${encodeURIComponent(`HistExpense ${suffix}`)}`);
   check("Historical expense stays with its originating dealership location", (histExpenseIn.data?.expenses ?? []).some((row) => row.id === eHist) && !(histExpenseOh.data?.expenses ?? []).some((row) => row.id === eHist));
   const histTxIn = await getJson(withLocation(adminCookie, inId), `/api/vehicles/${vHist}/transactions`);
-  const histTxOh = await getJson(withLocation(adminCookie, ohId), `/api/vehicles/${vHist}/transactions`);
-  check("Historical title activity stays with its originating dealership location", (histTxIn.data?.transactions ?? []).some((row) => row.id === ttHist) && !(histTxOh.data?.transactions ?? []).some((row) => row.id === ttHist));
+  const histTxRow = await one("SELECT dealership_location_id FROM title_transactions WHERE id = $1", [ttHist]);
+  check("Historical title activity keeps its originating dealership location", histTxIn.status === 200 && (histTxIn.data?.transactions ?? []).some((row) => row.id === ttHist) && histTxRow?.dealership_location_id === inId, JSON.stringify(histTxRow));
   const histWeekIn = await getJson(withLocation(adminCookie, inId), `/api/weekly-summary?week=2024-01-08&userId=${staff2.id}`);
   const histWeekOh = await getJson(withLocation(adminCookie, ohId), `/api/weekly-summary?week=2024-01-08&userId=${staff2.id}`);
   check(

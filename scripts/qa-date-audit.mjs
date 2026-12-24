@@ -301,8 +301,22 @@ async function main() {
   );
 
   /* ------------------------------------------------ completion date correction audit */
+  // Use a separate vehicle: only one active transfer is allowed per vehicle.
+  const vin2 = `QAC${suffix.toUpperCase()}`.slice(0, 17).padEnd(17, "0");
+  const vehicle2 = await one(
+    `INSERT INTO vehicles (vin, year, make, model, status, dealership_location, dealership_location_id, created_by)
+     VALUES ($1, 2021, 'QA', $2, 'in_inventory', $3, $4, $5) RETURNING id`,
+    [vin2, `Correct${suffix}`, loc.name, loc.id, staffUser.id],
+  );
+  cleanup.vehicleIds.push(vehicle2.id);
+  const titleRecord2 = await one(
+    "INSERT INTO title_records (vehicle_id, title_status, title_location, title_location_id) VALUES ($1, 'in_house', $2, $3) RETURNING id",
+    [vehicle2.id, loc.name, loc.id],
+  );
+  cleanup.titleRecordIds.push(titleRecord2.id);
   const createT2 = await request(admin, "POST", "/api/transfers", {
     ...transferPayload,
+    vehicle_id: vehicle2.id,
     customer_name: "QA Date Correction",
   });
   const t2id = createT2.data?.transfer?.id;

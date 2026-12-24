@@ -20,6 +20,11 @@ type SearchParams = Promise<{
   status?: string;
   location?: string;
   locations?: string | string[];
+  role?: string;
+  createdFrom?: string;
+  createdTo?: string;
+  hasActiveTransfers?: string;
+  hasOutstanding?: string;
   sort?: string;
   order?: string;
   new?: string;
@@ -42,6 +47,11 @@ export default async function CustomersPage({ searchParams }: { searchParams: Se
     search: params.search ?? "",
     status: params.status === "archived" || params.status === "all" ? params.status : "active",
     location: params.location ?? "",
+    role: params.role === "dealer" || params.role === "customer" ? params.role : "",
+    createdFrom: /^\d{4}-\d{2}-\d{2}$/.test(params.createdFrom ?? "") ? params.createdFrom! : "",
+    createdTo: /^\d{4}-\d{2}-\d{2}$/.test(params.createdTo ?? "") ? params.createdTo! : "",
+    hasActiveTransfers: params.hasActiveTransfers === "1",
+    hasOutstanding: params.hasOutstanding === "1",
     sort: SORTS.some((entry) => entry.value === params.sort) ? (params.sort as string) : "name",
     order: params.order === "desc" ? "desc" : "asc",
   };
@@ -65,6 +75,11 @@ export default async function CustomersPage({ searchParams }: { searchParams: Se
     if (filters.search) query.set("search", filters.search);
     if (filters.status !== "active") query.set("status", filters.status);
     if (filters.location) query.set("location", filters.location);
+    if (filters.role) query.set("role", filters.role);
+    if (filters.createdFrom) query.set("createdFrom", filters.createdFrom);
+    if (filters.createdTo) query.set("createdTo", filters.createdTo);
+    if (filters.hasActiveTransfers) query.set("hasActiveTransfers", "1");
+    if (filters.hasOutstanding) query.set("hasOutstanding", "1");
     for (const token of location.pageTokens) query.append("locations", token);
     query.set("sort", key);
     query.set("order", filters.sort === key && filters.order === "asc" ? "desc" : "asc");
@@ -160,6 +175,32 @@ export default async function CustomersPage({ searchParams }: { searchParams: Se
               <option value="desc">Z–A ↓</option>
             </select>
           </div>
+        </div>
+        <div>
+          <label htmlFor="customer-role" className="label">Customer role</label>
+          <select id="customer-role" name="role" defaultValue={filters.role} className="input">
+            <option value="">Any role</option>
+            <option value="customer">Customer role</option>
+            <option value="dealer">Also a dealer contact</option>
+          </select>
+        </div>
+        <div>
+          <label htmlFor="customer-created-from" className="label">Created from</label>
+          <input id="customer-created-from" name="createdFrom" type="date" defaultValue={filters.createdFrom} className="input" />
+        </div>
+        <div>
+          <label htmlFor="customer-created-to" className="label">Created to</label>
+          <input id="customer-created-to" name="createdTo" type="date" defaultValue={filters.createdTo} className="input" />
+        </div>
+        <div className="flex flex-wrap items-end gap-x-4 gap-y-2 sm:col-span-2 lg:col-span-3">
+          <label className="inline-flex min-h-[44px] items-center gap-2 text-sm text-slate-700">
+            <input type="checkbox" name="hasActiveTransfers" value="1" defaultChecked={filters.hasActiveTransfers} className="h-4 w-4 rounded border-slate-300" />
+            Active title transfers
+          </label>
+          <label className="inline-flex min-h-[44px] items-center gap-2 text-sm text-slate-700">
+            <input type="checkbox" name="hasOutstanding" value="1" defaultChecked={filters.hasOutstanding} className="h-4 w-4 rounded border-slate-300" />
+            Outstanding title actions
+          </label>
         </div>
         <div className="flex flex-col gap-2 sm:col-span-2 lg:col-span-5 lg:flex-row lg:items-end">
           <div className="grid grid-cols-1 gap-2 min-[420px]:grid-cols-2 lg:flex">

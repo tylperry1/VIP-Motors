@@ -5,6 +5,7 @@ import {
   listCustomerDealNumbers,
   validateCustomerDealNumberInput,
 } from "@/lib/customers";
+import { accessLocationScope } from "@/lib/location-filter";
 import { assertLocationAllowed, assertRecordLocation } from "@/lib/record-scope";
 import { isUuid } from "@/lib/validation";
 
@@ -14,11 +15,11 @@ type Params = { params: Promise<{ id: string }> };
 
 export async function GET(_request: Request, { params }: Params) {
   return apiHandler(async () => {
-    await requireAccess("customers:view", "You do not have permission to view customers.");
+    const { access } = await requireAccess("customers:view", "You do not have permission to view customers.");
     const { id } = await params;
     if (!isUuid(id)) throw new ApiError(404, "Customer not found.");
     await assertRecordLocation(id, "customer");
-    const dealNumbers = await listCustomerDealNumbers(id);
+    const dealNumbers = await listCustomerDealNumbers(id, accessLocationScope(access));
     return Response.json({ dealNumbers });
   });
 }

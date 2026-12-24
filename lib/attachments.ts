@@ -1,6 +1,7 @@
+import { randomUUID } from "node:crypto";
 import { ApiError } from "./api";
 import { recordAuditEvent } from "./audit";
-import { putStoredDocument } from "./blob";
+import { deleteStoredDocument, putStoredDocument } from "./blob";
 import {
   ALLOWED_DOCUMENT_TYPES,
   ATTACHMENT_CATEGORIES,
@@ -32,6 +33,9 @@ export type Attachment = {
   file_size: number;
   uploaded_by: string | null;
   uploaded_by_name?: string | null;
+  document_type?: string | null;
+  version?: number | null;
+  document_notes?: string | null;
   created_at: string;
 };
 
@@ -109,6 +113,11 @@ export async function listAttachmentsForCustomer(customerId: string): Promise<At
               SELECT e.id FROM expenses e
                WHERE e.deleted_at IS NULL
                  AND (e.customer_id = $1 OR e.vehicle_id IN (${associatedVehicles}))
+            ))
+         OR (a.entity_type = 'deal' AND a.entity_id IN (
+              SELECT d.id FROM deals d
+               WHERE d.customer_id = $1
+                  OR d.vehicle_id IN (${associatedVehicles})
             )))
       ORDER BY a.created_at DESC`,
     [customerId],
@@ -168,6 +177,7 @@ const ATTACHMENT_PARENT_SQL: Record<string, string> = {
   customer:
     "SELECT dealership_location_id AS location_id FROM customers WHERE id = $1 LIMIT 1",
   dealer: "SELECT dealership_location_id AS location_id FROM dealers WHERE id = $1 LIMIT 1",
+  deal: "SELECT COALESCE(d.location_id, v.dealership_location_id) AS location_id FROM deals d LEFT JOIN vehicles v ON v.id = d.vehicle_id AND v.deleted_at IS NULL WHERE d.id = $1 LIMIT 1",
 };
 
 export async function attachmentParentLocation(
@@ -316,6 +326,7 @@ async function entityExists(entityType: AttachmentEntityType, entityId: string):
     customer_transfer: "customer_transfers",
     customer: "customers",
     dealer: "dealers",
+    deal: "deals",
     bmv_requirement: "bmv_workflow_requirements",
     bmv_library_form: "bmv_library_forms",
   };
@@ -366,7 +377,7 @@ export async function createAttachment(input: NewAttachmentInput): Promise<Attac
     : "other";
 
   const originalFilename = displayFilename(input.filename || "document");
-  const pathname = `${attachmentPrefix(entityType, entityId)}${sanitizeFilename(originalFilename)}`;
+  const pathname = `${attachmentPrefix(entityType, entityId)}${randomUUID().slice(0, 8)}-${sanitizeFilename(originalFilename)}`;
 
   let stored: { pathname: string };
   try {
@@ -452,6 +463,120 @@ export async function createAttachment(input: NewAttachmentInput): Promise<Attac
   }
 
   return inserted[0];
+}
+
+export type UpdateAttachmentInput = {
+  category?: unknown;
+  documentNotes?: unknown;
+  filename?: string;
+  mimeType?: string;
+  data?: Buffer;
+  size?: number;
+  userId: string;
+};
+
+/** Updates attachment metadata and optionally replaces the stored file in place. */
+export async function updateAttachment(id: string, input: UpdateAttachmentInput): Promise<Attachment> {
+  if (!isUuid(id)) throw new ApiError(404, "Attachment not found.");
+  const rows = await query<Attachment>("SELECT * FROM attachments WHERE id = $1 AND deleted_at IS NULL LIMIT 1", [id]);
+  const current = rows[0];
+  if (!current) throw new ApiError(404, "Attachment not found.");
+
+  const category =
+    typeof input.category === "string" && ATTACHMENT_CATEGORIES.values.includes(input.category)
+      ? input.category
+      : current.category;
+  const documentNotes =
+    input.documentNotes === undefined
+      ? current.document_notes ?? null
+      : typeof input.documentNotes === "string"
+        ? input.documentNotes.trim().slice(0, 1000) || null
+        : null;
+
+  let storedPath = current.storage_path;
+  let originalFilename = current.original_filename;
+  let mimeType = current.mime_type;
+  let fileSize = Number(current.file_size);
+  let version = Number(current.version ?? 1);
+  let replaced = false;
+
+  if (input.data && input.size && input.size > 0) {
+    if (input.size > MAX_DOCUMENT_BYTES) throw new ApiError(400, "File exceeds the 25 MB limit.");
+    const candidateName = displayFilename(input.filename || current.original_filename);
+    const candidateMime = resolveUploadMime(candidateName, input.mimeType || "");
+    if (!(ALLOWED_DOCUMENT_TYPES as readonly string[]).includes(candidateMime)) {
+      throw new ApiError(400, "Unsupported file type. Use PDF, JPG, PNG, HEIC, XLSX, XLS or CSV.");
+    }
+    const pathname = `${attachmentPrefix(current.entity_type, current.entity_id)}${id}-${randomUUID().slice(0, 8)}-${sanitizeFilename(candidateName)}`;
+    let stored: { pathname: string };
+    try {
+      stored = await putStoredDocument(pathname, input.data, candidateMime);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "";
+      if (message.includes("BLOB_READ_WRITE_TOKEN")) {
+        throw new ApiError(503, "File storage is not configured on this deployment.");
+      }
+      console.error("[attachments] storage upload failed", error);
+      throw new ApiError(502, "The file could not be uploaded to storage. Try again.");
+    }
+    storedPath = stored.pathname;
+    originalFilename = candidateName;
+    mimeType = candidateMime;
+    fileSize = input.size;
+    version += 1;
+    replaced = true;
+  }
+
+  let updated: Attachment[];
+  try {
+    updated = await query<Attachment>(
+      `UPDATE attachments
+          SET category = $2, document_notes = $3, storage_path = $4, original_filename = $5,
+              mime_type = $6, file_size = $7, version = $8,
+              uploaded_by = CASE WHEN $10 THEN $9 ELSE uploaded_by END
+        WHERE id = $1
+        RETURNING *`,
+      [id, category, documentNotes, storedPath, originalFilename, mimeType, fileSize, version, input.userId, replaced],
+    );
+  } catch (error) {
+    if (replaced && storedPath !== current.storage_path) {
+      await deleteStoredDocument(storedPath).catch(() => undefined);
+    }
+    throw error;
+  }
+  if (replaced && current.storage_path !== storedPath) {
+    await deleteStoredDocument(current.storage_path).catch(() => undefined);
+  }
+  await recordAuditEvent({
+    event_type: replaced ? "attachment.replaced" : "attachment.updated",
+    actorId: input.userId,
+    details: { attachmentId: id, entityType: current.entity_type, entityId: current.entity_id, category, version },
+  });
+  if (current.entity_type === "customer") {
+    await logCustomerActivity({
+      customerId: current.entity_id,
+      actorId: input.userId,
+      activityType: replaced ? "document.replaced" : "document.updated",
+      description: replaced
+        ? `Document replaced: ${originalFilename}.`
+        : `Document details updated: ${originalFilename}.`,
+      metadata: { attachmentId: id, category, version },
+    });
+  } else if (current.entity_type === "vehicle") {
+    const owner = await query<{ customer_id: string | null }>("SELECT customer_id FROM vehicles WHERE id = $1", [current.entity_id]);
+    if (owner[0]?.customer_id) {
+      await logCustomerActivity({
+        customerId: owner[0].customer_id,
+        actorId: input.userId,
+        activityType: replaced ? "document.replaced" : "document.updated",
+        description: replaced
+          ? `Vehicle document replaced: ${originalFilename}.`
+          : `Vehicle document details updated: ${originalFilename}.`,
+        metadata: { attachmentId: id, vehicleId: current.entity_id, category, version },
+      });
+    }
+  }
+  return updated[0];
 }
 
 export async function deleteAttachment(id: string, actorId: string): Promise<void> {

@@ -44,6 +44,11 @@ export type TitleRecord = {
   physical_custodian_user_id?: string | null;
   physical_location_verified?: boolean;
   physical_location_updated_at?: string | null;
+  physical_location_verified_at?: string | null;
+  physical_location_verified_by?: string | null;
+  physical_location_verified_by_name?: string | null;
+  physical_location_verification_notes?: string | null;
+  physical_location_verification_attachment_id?: string | null;
   previous_physical_location?: string | null;
   previous_physical_custodian?: string | null;
 };
@@ -81,6 +86,14 @@ export type TitleTransaction = {
   new_holder: string | null;
   previous_location: string | null;
   new_location: string | null;
+  physical_location_type?: string | null;
+  physical_location?: string | null;
+  physical_location_details?: Record<string, unknown> | null;
+  physical_custodian_type?: string | null;
+  physical_custodian?: string | null;
+  physical_custodian_contact_id?: string | null;
+  physical_custodian_details?: Record<string, unknown> | null;
+  physical_location_updated_at?: string | null;
   previous_location_id: string | null;
   new_location_id: string | null;
   dealership_location_id?: string | null;
@@ -236,8 +249,8 @@ export async function updateTitleRecord(
           values.tracking_number,
           values.notes,
           stage,
-          locationName || "Unknown / Needs Verification",
-          values.title_status === "waiting_to_receive" ? false : true,
+          values.title_status === "waiting_to_receive" ? null : locationName,
+          false,
         ],
       );
       await client.query(
@@ -259,9 +272,36 @@ export async function updateTitleRecord(
               title_location = $6, title_location_id = $7, date_received = $8, date_sent = $9,
               date_returned = $10, tracking_number = $11, notes = $12,
               processing_status = CASE WHEN $13::boolean THEN $14 ELSE processing_status END,
-              physical_location = CASE WHEN NULLIF(btrim(COALESCE(physical_location, '')), '') IS NULL
-                                       THEN COALESCE(NULLIF($6, ''), 'Unknown / Needs Verification') ELSE physical_location END,
-              physical_location_updated_at = CASE WHEN NULLIF(btrim(COALESCE(physical_location, '')), '') IS NULL THEN now() ELSE physical_location_updated_at END
+              physical_location = CASE
+                WHEN physical_location = title_location AND title_location IS DISTINCT FROM $6
+                THEN COALESCE(NULLIF($6, ''), 'Unknown / Needs Verification')
+                ELSE physical_location
+              END,
+              physical_location_verified = CASE
+                WHEN physical_location = title_location AND title_location IS DISTINCT FROM $6
+                THEN false
+                ELSE physical_location_verified
+              END,
+              physical_location_verified_at = CASE
+                WHEN physical_location = title_location AND title_location IS DISTINCT FROM $6 THEN NULL
+                ELSE physical_location_verified_at
+              END,
+              physical_location_verified_by = CASE
+                WHEN physical_location = title_location AND title_location IS DISTINCT FROM $6 THEN NULL
+                ELSE physical_location_verified_by
+              END,
+              physical_location_verified_by_name = CASE
+                WHEN physical_location = title_location AND title_location IS DISTINCT FROM $6 THEN NULL
+                ELSE physical_location_verified_by_name
+              END,
+              physical_location_verification_notes = CASE
+                WHEN physical_location = title_location AND title_location IS DISTINCT FROM $6 THEN NULL
+                ELSE physical_location_verification_notes
+              END,
+              physical_location_verification_attachment_id = CASE
+                WHEN physical_location = title_location AND title_location IS DISTINCT FROM $6 THEN NULL
+                ELSE physical_location_verification_attachment_id
+              END
         WHERE vehicle_id = $1
         RETURNING *`,
       [
@@ -895,12 +935,22 @@ export async function createTitleTransaction(
                 previous_physical_location = physical_location,
                 previous_physical_custodian = physical_custodian,
                 physical_location = COALESCE(NULLIF($3, ''), physical_location),
+                physical_location_type = NULL,
+                physical_location_details = '{}'::jsonb,
                 physical_custodian = COALESCE($4::text, physical_custodian),
-                physical_location_verified = CASE WHEN $5::boolean THEN false ELSE true END,
+                physical_custodian_type = NULL,
+                physical_custodian_contact_id = NULL,
+                physical_custodian_details = '{}'::jsonb,
+                physical_location_verified = false,
+                physical_location_verified_at = NULL,
+                physical_location_verified_by = NULL,
+                physical_location_verified_by_name = NULL,
+                physical_location_verification_notes = NULL,
+                physical_location_verification_attachment_id = NULL,
                 physical_location_updated_at = now(),
                 updated_at = now()
           WHERE id = $1`,
-        [current.id, nextProcessingStage ?? null, physicalNewLocation, values.received_by || null, handoffRequired],
+        [current.id, nextProcessingStage ?? null, physicalNewLocation, values.received_by || null],
       );
       await client.query(
         `INSERT INTO title_movements

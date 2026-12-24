@@ -349,6 +349,8 @@ async function main() {
     reason: "Returned title filed in secure cabinet",
     released_by_name: staff.name,
     received_by_name: "Title Desk",
+    verify_location: true,
+    verification_notes: "Returned title filed and seen in the secure cabinet",
   });
   const finalBundle = await get(staff.cookie, `/api/vehicles/${vehicleId}/title-operations`);
   const finalVehicle = finalBundle.data?.vehicle ?? finalBundle.data?.bundle?.vehicle;

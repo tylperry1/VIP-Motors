@@ -9,10 +9,12 @@ import { BulkActionBar, BulkSelectCheckbox, BulkSelectionProvider } from "@/comp
 import { NewTitleTransactionForm } from "@/components/NewTitleTransactionForm";
 import { TitleManagementPanel } from "@/components/TitleManagementPanel";
 import { TitleOperationsPanel } from "@/components/TitleOperationsPanel";
+import { TitleCustodyTransfer } from "@/components/TitleCustodyTransfer";
 import { TransactionWorkspaceList } from "@/components/TransactionWorkspaceList";
 import { ReceiptList } from "@/components/ReceiptPreviewList";
 import { VehicleAddExpenseButton } from "@/components/VehicleAddExpenseButton";
 import { VehicleEditButton } from "@/components/VehicleEditButton";
+import { VehicleManagementMenu } from "@/components/VehicleManagementMenu";
 import { VehicleWorkspaceTabs } from "@/components/VehicleWorkspaceTabs";
 import { normalizeVehicleWorkspaceTab, type VehicleWorkspaceTabKey } from "@/lib/vehicle-workspace-tabs";
 import { requirePageUser } from "@/lib/auth";
@@ -44,9 +46,18 @@ import { expirationTypeLabel, formatDaysRemaining } from "@/lib/title-deadline-c
 import { listDeadlinesForVehicle } from "@/lib/title-deadlines";
 import { listLocations } from "@/lib/locations";
 import { getTitleOperationsBundle } from "@/lib/title-operations";
+import { formatCustodyDetails, formatCustodyLocation } from "@/lib/title-custody";
 import { getTitleRecord, listTitleTransactions } from "@/lib/titles";
 import { listTransfersForVehicle } from "@/lib/transfers";
 import { getVehicle } from "@/lib/vehicles";
+import { getVehicleLifecycleSummary } from "@/lib/vehicle-management";
+import {
+  canArchiveVehicleRecord,
+  canMergeVehicleRecords,
+  canPermanentlyDeleteVehicleRecord,
+  canRestoreVehicleRecord,
+  canReviewVehicleMergeHistory,
+} from "@/lib/vehicle-permissions";
 import { buildVehicleWorkspaceTransactions } from "@/lib/vehicle-workspace";
 
 export const dynamic = "force-dynamic";
@@ -118,9 +129,12 @@ export default async function VehicleDetailPage({
   // Detail pages use the user's assigned locations, not the global view filter.
   // A record must stay openable from a duplicate warning or a direct link.
   const recordScope = accessLocationScope(access);
-  const vehicle = await getVehicle(id);
+  const vehicle = await getVehicle(id, { includeArchived: true });
   if (!vehicle) notFound();
   if (!locationScopeMatches(recordScope, vehicle.dealership_location_id)) notFound();
+  const archived = Boolean(vehicle.deleted_at);
+  if (archived && !canRestoreVehicleRecord(user.role) && !canArchiveVehicleRecord(user.role)) notFound();
+  const lifecycle = await getVehicleLifecycleSummary(vehicle.id);
 
   const titleRecord = await getTitleRecord(vehicle.id);
   const [transactions, transfers, attachments, locations, bmvLocations, bmvWorkflows, titleDeadlines, insuranceDetails] =
@@ -136,14 +150,15 @@ export default async function VehicleDetailPage({
     ]);
   const canSeeTitleCompensation = canViewTitleCompensation(access);
   const canSeeAllCompensation = canSeeTitleCompensation && canViewAllEarnings(access, "earnings");
-  const titleOpsBundle = titleRecord
+  const titleOpsBundle = titleRecord && !archived
     ? await getTitleOperationsBundle(vehicle.id, recordScope, {
         maskCompensation: !canSeeAllCompensation || !canSeeTitleCompensation,
         ...(canSeeTitleCompensation ? { viewerId: user.id } : {}),
       })
     : null;
-  const canEditTitleOps = accessHas(access, "titles:edit");
-  const canEditVehicle = accessHas(access, "vehicles:edit");
+  const canEditTitleOps = accessHas(access, "titles:edit") && !archived;
+  const canEditVehicle = accessHas(access, "vehicles:edit") && !archived;
+  const canManageArchived = archived && canRestoreVehicleRecord(user.role);
   const compScope = accessLocationScope(access);
   const compParams: unknown[] = [vehicle.id];
   const compScopeClause = locationScopeClause(
@@ -279,7 +294,9 @@ export default async function VehicleDetailPage({
       ? friendlyProcessingLabel(titleOpsBundle.vehicle.processing_status)
       : TITLE_STATUSES.label(titleRecord.title_status)
     : "No title record";
-  const titleLocation = titleRecord?.title_location || titleOpsBundle?.vehicle.physical_location || "Not recorded";
+  const titleLocation = titleOpsBundle?.vehicle.physical_location
+    ? formatCustodyLocation(titleOpsBundle.vehicle.physical_location, titleOpsBundle.vehicle.physical_location_type, titleOpsBundle.vehicle.physical_location_details)
+    : titleRecord?.title_location || "Not recorded";
   const assignedProcessor = titleOpsBundle?.vehicle.assigned_employee_name || "Unassigned";
   const nextRequiredAction =
     titleOpsBundle?.next_actions[0] ||
@@ -402,10 +419,18 @@ export default async function VehicleDetailPage({
               </Badge>
             </InfoField>
             <InfoField label="Physical title location">
-              {titleOpsBundle.vehicle.physical_location || "Unknown / Needs Verification"}
+              {formatCustodyLocation(titleOpsBundle.vehicle.physical_location, titleOpsBundle.vehicle.physical_location_type, titleOpsBundle.vehicle.physical_location_details)}
               {titleOpsBundle.vehicle.physical_location_verified ? " · verified" : " · unverified"}
+              {formatCustodyDetails(titleOpsBundle.vehicle.physical_location_details) ? (
+                <span className="block text-[11px] text-slate-500">{formatCustodyDetails(titleOpsBundle.vehicle.physical_location_details)}</span>
+              ) : null}
             </InfoField>
-            <InfoField label="Custodian">{titleOpsBundle.vehicle.physical_custodian || "—"}</InfoField>
+            <InfoField label="Current custodian">
+              {titleOpsBundle.vehicle.physical_custodian || "—"}
+              {formatCustodyDetails(titleOpsBundle.vehicle.physical_custodian_details) ? (
+                <span className="block text-[11px] text-slate-500">{formatCustodyDetails(titleOpsBundle.vehicle.physical_custodian_details)}</span>
+              ) : null}
+            </InfoField>
             <InfoField label="Open exceptions">
               {titleOpsBundle.exceptions.filter((exception) => exception.status === "open").length > 0 ? (
                 <Badge tone="red">{titleOpsBundle.exceptions.filter((exception) => exception.status === "open").length} open</Badge>
@@ -421,6 +446,15 @@ export default async function VehicleDetailPage({
               {titleOpsBundle.vehicle.action_due_date ? formatDate(titleOpsBundle.vehicle.action_due_date) : "—"}
             </InfoField>
           </dl>
+          <div className="mt-3">
+            <TitleCustodyTransfer
+              vehicleId={vehicle.id}
+              currentLocation={titleOpsBundle.vehicle.physical_location}
+              currentCustodian={titleOpsBundle.vehicle.physical_custodian}
+              currentLocationType={titleOpsBundle.vehicle.physical_location_type}
+              canEdit={canEditTitleOps}
+            />
+          </div>
           <details className="mt-3 rounded-lg border border-slate-200 bg-slate-50/60 px-3 py-2">
             <summary className="cursor-pointer text-xs font-semibold text-slate-700">More title details</summary>
             <dl className="mt-3 grid grid-cols-1 gap-x-5 gap-y-3 min-[380px]:grid-cols-2 lg:grid-cols-4">
@@ -1002,9 +1036,21 @@ export default async function VehicleDetailPage({
       canDeletePermanent={canDeletePermanent}
     >
       <div className="mx-auto min-w-0 max-w-6xl">
-        <Link href="/vehicles" className="inline-flex min-h-[44px] items-center text-sm font-medium text-brand-700 hover:text-brand-600">
-          ← Back to Vehicles &amp; Titles
+        <Link href={archived ? "/vehicles/archived" : "/vehicles"} className="inline-flex min-h-[44px] items-center text-sm font-medium text-brand-700 hover:text-brand-600">
+          ← {archived ? "Back to Archived Vehicles" : "Back to Vehicles & Titles"}
         </Link>
+
+        {archived ? (
+          <div role="status" className="mt-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950" data-archived-vehicle-banner>
+            <p className="font-semibold">Archived vehicle</p>
+            <p className="mt-0.5 text-xs">
+              Archived {vehicle.deleted_at ? formatDateTime(vehicle.deleted_at) : ""}
+              {vehicle.deleted_by_name ? ` by ${vehicle.deleted_by_name}` : ""}
+              {vehicle.archive_reason ? ` · ${vehicle.archive_reason}` : ""}. Historical records are preserved and this record is read-only until restored.
+              {vehicle.merged_into_vehicle_id ? (<> · Archived by a merge into {vehicle.merged_into_vehicle_id}.</>) : null}
+            </p>
+          </div>
+        ) : null}
 
         <section className="card mt-2 p-4" data-vehicle-header="1" aria-label="Vehicle summary">
           <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
@@ -1028,8 +1074,36 @@ export default async function VehicleDetailPage({
                 )}
               </div>
               <div className="flex w-full flex-col gap-2 min-[420px]:flex-row min-[420px]:flex-wrap lg:justify-end">
-                <NewTitleTransactionForm {...newTransactionFormProps} disabled={!canEditTitleOps || !titleOpsBundle} dataAttr="header" />
+                {!archived ? <NewTitleTransactionForm {...newTransactionFormProps} disabled={!canEditTitleOps || !titleOpsBundle} dataAttr="header" /> : null}
                 {canEditVehicle ? <VehicleEditButton vehicle={vehicle} locations={locations} /> : null}
+                <VehicleManagementMenu
+                  vehicleId={vehicle.id}
+                  vehicleLabel={`${vehicle.year} ${vehicle.make} ${vehicle.model}${vehicle.trim ? ` ${vehicle.trim}` : ""}`}
+                  vin={vehicle.vin}
+                  dealership={vehicle.dealership_location}
+                  customerName={vehicle.customer_name}
+                  archived={archived}
+                  archivedAt={vehicle.deleted_at}
+                  archivedByName={vehicle.deleted_by_name}
+                  archiveReason={vehicle.archive_reason}
+                  mergedIntoId={vehicle.merged_into_vehicle_id}
+                  mergedIntoLabel={vehicle.merged_into_vehicle_id}
+                  duplicateExceptionReason={vehicle.duplicate_exception_reason}
+                  counts={{
+                    titleTransactions: lifecycle.counts.titleTransactions,
+                    documents: lifecycle.counts.documents,
+                    expenses: lifecycle.counts.expenses,
+                  }}
+                  related={lifecycle.related}
+                  totalRelated={lifecycle.totalRelated}
+                  permissions={{
+                    canArchive: canArchiveVehicleRecord(user.role) && accessHas(access, "vehicles:edit"),
+                    canRestore: canRestoreVehicleRecord(user.role) && accessHas(access, "vehicles:edit"),
+                    canMerge: canMergeVehicleRecords(user.role) && accessHas(access, "vehicles:edit"),
+                    canPermanentDelete: canPermanentlyDeleteVehicleRecord(user.role),
+                    canReviewMergeHistory: canReviewVehicleMergeHistory(user.role),
+                  }}
+                />
               </div>
             </div>
           </div>

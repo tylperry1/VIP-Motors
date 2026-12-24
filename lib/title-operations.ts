@@ -57,10 +57,20 @@ export type TitleOpsVehicle = {
   last_follow_up_at: string | null;
   follow_up_notes: string | null;
   physical_location: string | null;
+  physical_location_type?: string | null;
+  physical_location_details?: Record<string, unknown> | null;
   physical_custodian: string | null;
+  physical_custodian_type?: string | null;
+  physical_custodian_contact_id?: string | null;
+  physical_custodian_details?: Record<string, unknown> | null;
   physical_custodian_user_id: string | null;
   physical_location_verified: boolean;
   physical_location_updated_at: string | null;
+  physical_location_verified_at?: string | null;
+  physical_location_verified_by?: string | null;
+  physical_location_verified_by_name?: string | null;
+  physical_location_verification_notes?: string | null;
+  physical_location_verification_attachment_id?: string | null;
   previous_physical_location: string | null;
   previous_physical_custodian: string | null;
   next_action_override?: string | null;
@@ -78,8 +88,12 @@ export type TitleMovement = {
   title_transaction_id: string | null;
   previous_location: string | null;
   new_location: string;
+  location_type?: string | null;
+  new_location_details?: Record<string, unknown> | null;
   previous_custodian: string | null;
   new_custodian: string | null;
+  custodian_type?: string | null;
+  new_custodian_details?: Record<string, unknown> | null;
   released_by_user_id: string | null;
   released_by_name: string | null;
   received_by_user_id: string | null;
@@ -292,8 +306,11 @@ export async function getTitleOperationsBundle(
             tr.processing_status, tr.title_transaction_type, tr.assigned_employee_id, u.name AS assigned_employee_name,
             tr.status_entered_at, tr.next_required_action, tr.action_due_date::text AS action_due_date,
             tr.waiting_on, tr.waiting_reason, tr.follow_up_date::text AS follow_up_date,
-            tr.last_follow_up_at, tr.follow_up_notes, tr.physical_location, tr.physical_custodian,
-            tr.physical_custodian_user_id, tr.physical_location_verified,
+            tr.last_follow_up_at, tr.follow_up_notes,             tr.physical_location, tr.physical_location_type, tr.physical_location_details,
+            tr.physical_custodian, tr.physical_custodian_type, tr.physical_custodian_contact_id,
+            tr.physical_custodian_details, tr.physical_custodian_user_id, tr.physical_location_verified,
+            tr.physical_location_verified_at, tr.physical_location_verified_by, tr.physical_location_verified_by_name,
+            tr.physical_location_verification_notes, tr.physical_location_verification_attachment_id,
             tr.physical_location_updated_at, tr.previous_physical_location, tr.previous_physical_custodian,
             tr.next_action_override, tr.next_action_override_reason,
             tr.next_action_overridden_at, tr.next_action_overridden_by_name,
@@ -319,7 +336,9 @@ export async function getTitleOperationsBundle(
       ),
       query<TitleMovement>(
         `SELECT m.id, m.vehicle_id, m.vin, m.title_record_id, m.title_transaction_id, m.previous_location,
-                m.new_location, m.previous_custodian, m.new_custodian, m.released_by_user_id, m.released_by_name,
+                m.new_location, m.location_type, m.new_location_details,
+                m.previous_custodian, m.new_custodian, m.custodian_type, m.new_custodian_details,
+                m.released_by_user_id, m.released_by_name,
                 m.received_by_user_id, m.received_by_name, m.moved_at, m.reason, m.notes, m.attachment_id,
                 a.original_filename AS attachment_filename, m.handoff_required, m.acknowledged_at,
                 m.acknowledged_by_name, m.acknowledgment_note, m.created_by_name
@@ -1022,6 +1041,23 @@ export async function overrideNextAction(
   return getTitleOperationsBundle(vehicleId, scope);
 }
 
+function custodyObject(value: unknown): Record<string, unknown> {
+  if (value && typeof value === "object" && !Array.isArray(value)) return value as Record<string, unknown>;
+  if (typeof value === "string" && value.trim().startsWith("{")) {
+    try {
+      const parsed = JSON.parse(value) as unknown;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed as Record<string, unknown>;
+    } catch {
+      return {};
+    }
+  }
+  return {};
+}
+
+function custodyLimit(value: unknown, max: number): string | null {
+  return optionalText(value)?.slice(0, max) ?? null;
+}
+
 export async function recordTitleMovement(
   vehicleId: string,
   actor: TitleOpsActor,
@@ -1029,10 +1065,14 @@ export async function recordTitleMovement(
   scope: LocationScope = { mode: "all" },
 ): Promise<TitleMovement> {
   const current = await assertVehicleOps(vehicleId, scope);
-  const rawLocation = text(input.new_location || input.location);
-  if (!rawLocation) throw new ApiError(400, "Select the new physical location.", { new_location: "New location is required." });
-  const reason = text(input.reason).slice(0, 500);
-  if (!reason) throw new ApiError(400, "Enter the reason for the movement.", { reason: "Reason is required." });
+  const structuredRequested = Boolean(optionalText(input.location_type));
+  const rawLocation = text(input.new_location || input.location || input.location_name);
+  if (!structuredRequested && !rawLocation) throw new ApiError(400, "Select the new physical location.", { new_location: "New location is required." });
+  const reasonInput = text(input.reason).slice(0, 500);
+  if (!structuredRequested && !reasonInput) throw new ApiError(400, "Enter the reason for the movement.", { reason: "Reason is required." });
+  const reason = reasonInput || "Title custody transfer";
+  const verifyRequested = input.verify_location === true || input.verify_location === "true" || input.verify_location === "1";
+  const verificationNotes = optionalText(input.verification_notes || input.verification_note)?.slice(0, 2000) ?? null;
   let receivedByUser: { id: string; name: string } | null = null;
   if (input.received_by_user_id) {
     receivedByUser = await userById(input.received_by_user_id);
@@ -1043,30 +1083,170 @@ export async function recordTitleMovement(
   const handoffRequired = input.handoff_required === true || input.handoff_required === "true";
   const releaseName = optionalText(input.released_by_name) || actor.name;
   const receiveName = optionalText(input.received_by_name) || receivedByUser?.name || null;
-  const newCustodian = optionalText(input.new_custodian) || receiveName || null;
+  const legacyCustodian = optionalText(input.new_custodian) || receiveName || null;
   const movedAt = optionalText(input.moved_at);
-  const notes = optionalText(input.notes);
+  const notes = optionalText(input.notes || input.custody_notes);
   const rawTransactionId = optionalText(input.title_transaction_id);
-  const transactionId = rawTransactionId && isUuid(rawTransactionId) ? rawTransactionId : null;
+  if (rawTransactionId && !isUuid(rawTransactionId)) throw new ApiError(400, "Select a valid title transaction.", { title_transaction_id: "Transaction not found." });
+  const transactionId = rawTransactionId || null;
+  if (verifyRequested) {
+    if (handoffRequired) {
+      throw new ApiError(400, "A handoff that needs receiving acknowledgment cannot be verified at the same time. Confirm receipt first.", { verify_location: "Confirm receipt before verifying." });
+    }
+    if (!verificationNotes && !attachmentId) {
+      throw new ApiError(400, "Add verification notes or attach evidence before marking the physical title location verified.", { verification_notes: "Add verification notes or evidence." });
+    }
+  }
 
   const result = await withTransaction(async (client) => {
-    const locationName = await resolveCustodyLocation(rawLocation, client);
+    let structured: {
+      locationType: string;
+      locationName: string;
+      locationDetails: Record<string, unknown>;
+      custodianType: string | null;
+      custodianName: string;
+      custodianContactId: string | null;
+      custodianDetails: Record<string, unknown>;
+    } | null = null;
+
+    if (structuredRequested) {
+      const locationType = text(input.location_type);
+      if (!["dealership", "bmv", "person"].includes(locationType)) {
+        throw new ApiError(400, "Choose Dealership, BMV or Person for the physical title location.", { location_type: "Choose a location type." });
+      }
+      const ld = custodyObject(input.location_details);
+      let locationName = "";
+      let locationDetails: Record<string, unknown> = {};
+      if (locationType === "dealership") {
+        const dealershipId = optionalText(ld.dealership_id);
+        type DealershipRow = { id: string; name: string };
+        let dealership: DealershipRow | null = null;
+        if (dealershipId) {
+          if (!isUuid(dealershipId)) throw new ApiError(400, "Select a valid dealership location.", { location_type: "Dealership not found." });
+          dealership = (await client.query<DealershipRow>("SELECT id, name FROM locations WHERE id = $1 AND active = true LIMIT 1", [dealershipId])).rows[0] ?? null;
+        } else {
+          const dealershipName = custodyLimit(ld.dealership_name, 200) || custodyLimit(input.location_name || rawLocation, 200);
+          if (dealershipName) {
+            dealership = (await client.query<DealershipRow>("SELECT id, name FROM locations WHERE lower(name) = lower($1) AND active = true LIMIT 1", [dealershipName])).rows[0] ?? null;
+          }
+        }
+        if (!dealership) throw new ApiError(400, "Select an existing dealership location.", { location_type: "Select a valid dealership location." });
+        locationName = dealership.name;
+        locationDetails = { dealership_id: dealership.id, office: custodyLimit(ld.office, 200) };
+      } else if (locationType === "bmv") {
+        const bmvOfficeId = optionalText(ld.bmv_office_id);
+        type BmvRow = { id: string; name: string; state: string | null; street_address: string | null; city: string | null; zip: string | null };
+        let bmv: BmvRow | null = null;
+        if (bmvOfficeId) {
+          if (!isUuid(bmvOfficeId)) throw new ApiError(400, "Select a valid BMV office.", { bmv_office_id: "BMV office not found." });
+          bmv = (await client.query<BmvRow>("SELECT id, name, state, street_address, city, zip FROM bmv_locations WHERE id = $1 AND active = true LIMIT 1", [bmvOfficeId])).rows[0] ?? null;
+          if (!bmv) throw new ApiError(400, "Select a valid BMV office.", { bmv_office_id: "BMV office not found." });
+        }
+        const office = custodyLimit(ld.office, 200) || bmv?.name || custodyLimit(input.location_name || rawLocation, 200);
+        if (!office) throw new ApiError(400, "Enter or select the BMV office.", { bmv_office: "BMV office is required." });
+        let state = (custodyLimit(ld.state, 2) || bmv?.state || "").toUpperCase();
+        if (state && !/^[A-Z]{2}$/.test(state)) throw new ApiError(400, "Select a valid two-letter state code.", { bmv_state: "Enter a two-letter state code." });
+        const fallbackAddress = bmv
+          ? [bmv.street_address, [bmv.city, bmv.state].filter(Boolean).join(", "), bmv.zip].filter(Boolean).join(" ")
+          : null;
+        locationName = office;
+        locationDetails = {
+          bmv_office_id: bmv?.id ?? null,
+          office,
+          state: state || null,
+          address: custodyLimit(ld.address, 300) || fallbackAddress,
+          reference: custodyLimit(ld.reference, 200),
+        };
+      } else {
+        const personName = custodyLimit(ld.name, 160) || custodyLimit(input.location_name || rawLocation, 160);
+        if (!personName) throw new ApiError(400, "Enter the person's full name.", { person_name: "Full name is required." });
+        let contactId = optionalText(ld.contact_id);
+        if (contactId) {
+          if (!isUuid(contactId)) contactId = null;
+          else {
+            const exists = await client.query<{ id: string }>("SELECT id FROM contacts WHERE id = $1 AND merged_into_contact_id IS NULL LIMIT 1", [contactId]);
+            if (!exists.rows[0]) contactId = null;
+          }
+        }
+        locationName = personName;
+        locationDetails = {
+          name: personName,
+          phone: custodyLimit(ld.phone, 60),
+          company: custodyLimit(ld.company, 160),
+          notes: custodyLimit(ld.notes, 1000),
+          contact_id: contactId,
+          contact_source: custodyLimit(ld.contact_source, 30),
+        };
+      }
+
+      const custodianDetailsRaw = custodyObject(input.custodian_details);
+      const custodianName = custodyLimit(input.custodian_name, 160) || legacyCustodian;
+      if (!custodianName) throw new ApiError(400, "Select or enter the new custodian.", { custodian_name: "Custodian is required." });
+      let custodianContactId = optionalText(input.custodian_contact_id);
+      if (custodianContactId) {
+        if (!isUuid(custodianContactId)) throw new ApiError(400, "Select a valid saved contact.", { custodian_contact_id: "Contact not found." });
+        const exists = await client.query<{ id: string }>("SELECT id FROM contacts WHERE id = $1 AND merged_into_contact_id IS NULL LIMIT 1", [custodianContactId]);
+        if (!exists.rows[0]) throw new ApiError(400, "Select a valid saved contact.", { custodian_contact_id: "Contact not found." });
+      } else {
+        custodianContactId = null;
+      }
+      const rawEmployeeId = optionalText(custodianDetailsRaw.employee_id);
+      const rawDealerId = optionalText(custodianDetailsRaw.dealer_id);
+      const custodianDetails: Record<string, unknown> = {
+        name: custodianName,
+        phone: custodyLimit(custodianDetailsRaw.phone, 60),
+        company: custodyLimit(custodianDetailsRaw.company, 160),
+        notes: custodyLimit(custodianDetailsRaw.notes, 1000),
+        employee_id: rawEmployeeId && isUuid(rawEmployeeId) ? rawEmployeeId : null,
+        dealer_id: rawDealerId && isUuid(rawDealerId) ? rawDealerId : null,
+        contact_source: custodyLimit(custodianDetailsRaw.contact_source, 30),
+      };
+      structured = {
+        locationType,
+        locationName,
+        locationDetails,
+        custodianType: custodyLimit(input.custodian_type, 40),
+        custodianName,
+        custodianContactId,
+        custodianDetails,
+      };
+    }
+
+    const locationName = structured?.locationName ?? (await resolveCustodyLocation(rawLocation, client));
+    const newCustodian = structured?.custodianName ?? legacyCustodian;
+    let previousLocation = current.physical_location || "Unknown / Needs Verification";
+    let previousCustodian = current.physical_custodian;
+    if (transactionId) {
+      const txRows = await client.query<{ id: string; physical_location: string | null; physical_custodian: string | null }>(
+        `SELECT id, COALESCE(physical_location, new_location) AS physical_location,
+                COALESCE(physical_custodian, received_by, new_holder) AS physical_custodian
+           FROM title_transactions
+          WHERE id = $1 AND vehicle_id = $2 AND deleted_at IS NULL
+          FOR UPDATE`,
+        [transactionId, vehicleId],
+      );
+      if (!txRows.rows[0]) throw new ApiError(400, "Select a valid title transaction for this vehicle.", { title_transaction_id: "Transaction not found." });
+      if (structured) {
+        previousLocation = txRows.rows[0].physical_location || previousLocation;
+        previousCustodian = txRows.rows[0].physical_custodian || previousCustodian;
+      }
+    }
     const inserted = await client.query<{ id: string }>(
       `INSERT INTO title_movements
          (vehicle_id, title_record_id, title_transaction_id, vin, previous_location, new_location,
           previous_custodian, new_custodian, released_by_user_id, released_by_name, received_by_user_id,
           received_by_name, moved_at, reason, notes, attachment_id, handoff_required, dealership_location_id,
-          created_by, created_by_name)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,COALESCE($13::timestamptz, now()),$14,$15,$16,$17,$18,$19,$20)
+          created_by, created_by_name, location_type, new_location_details, custodian_type, new_custodian_details)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,COALESCE($13::timestamptz, now()),$14,$15,$16,$17,$18,$19,$20,$21,$22::jsonb,$23,$24::jsonb)
        RETURNING id`,
       [
         current.id,
         current.title_record_id,
         transactionId,
         current.vin,
-        current.physical_location || "Unknown / Needs Verification",
+        previousLocation,
         locationName,
-        current.physical_custodian,
+        previousCustodian,
         newCustodian,
         actor.id,
         releaseName,
@@ -1080,6 +1260,10 @@ export async function recordTitleMovement(
         current.dealership_location_id,
         actor.id,
         actor.name,
+        structured?.locationType ?? null,
+        JSON.stringify(structured?.locationDetails ?? {}),
+        structured?.custodianType ?? null,
+        JSON.stringify(structured?.custodianDetails ?? {}),
       ],
     );
     await client.query(
@@ -1087,14 +1271,64 @@ export async function recordTitleMovement(
           SET previous_physical_location = physical_location,
               previous_physical_custodian = physical_custodian,
               physical_location = $2,
+              physical_location_type = $6,
+              physical_location_details = $7::jsonb,
               physical_custodian = $3,
+              physical_custodian_type = $8,
+              physical_custodian_contact_id = $9::uuid,
+              physical_custodian_details = $10::jsonb,
               physical_custodian_user_id = $4,
               physical_location_verified = $5,
+              physical_location_verified_at = CASE WHEN $5::boolean THEN now() ELSE NULL END,
+              physical_location_verified_by = CASE WHEN $5::boolean THEN $11::uuid ELSE NULL END,
+              physical_location_verified_by_name = CASE WHEN $5::boolean THEN $12::text ELSE NULL END,
+              physical_location_verification_notes = CASE WHEN $5::boolean THEN $13::text ELSE NULL END,
+              physical_location_verification_attachment_id = CASE WHEN $5::boolean THEN $14::uuid ELSE NULL END,
               physical_location_updated_at = now(),
               updated_at = now()
         WHERE id = $1`,
-      [current.title_record_id, locationName, newCustodian, receivedByUser?.id ?? null, !handoffRequired],
+      [
+        current.title_record_id,
+        locationName,
+        newCustodian,
+        receivedByUser?.id ?? null,
+        verifyRequested && !handoffRequired,
+        structured?.locationType ?? null,
+        JSON.stringify(structured?.locationDetails ?? {}),
+        structured?.custodianType ?? null,
+        structured?.custodianContactId ?? null,
+        JSON.stringify(structured?.custodianDetails ?? {}),
+        actor.id,
+        actor.name,
+        verificationNotes || notes || reason,
+        attachmentId || null,
+      ],
     );
+    if (transactionId) {
+      await client.query(
+        `UPDATE title_transactions
+            SET physical_location_type = $2,
+                physical_location = $3,
+                physical_location_details = $4::jsonb,
+                physical_custodian_type = $5,
+                physical_custodian = $6,
+                physical_custodian_contact_id = $7::uuid,
+                physical_custodian_details = $8::jsonb,
+                physical_location_updated_at = now()
+          WHERE id = $1 AND vehicle_id = $9`,
+        [
+          transactionId,
+          structured?.locationType ?? null,
+          locationName,
+          JSON.stringify(structured?.locationDetails ?? {}),
+          structured?.custodianType ?? null,
+          newCustodian,
+          structured?.custodianContactId ?? null,
+          JSON.stringify(structured?.custodianDetails ?? {}),
+          vehicleId,
+        ],
+      );
+    }
     if (/unknown|needs verification/i.test(locationName)) {
       const existing = await client.query<{ id: string }>(
         "SELECT id FROM title_exceptions WHERE vehicle_id = $1 AND exception_type = 'title_location_unknown' AND status = 'open' LIMIT 1",
@@ -1180,6 +1414,39 @@ async function completeTitleStageAction(
       : config.dateColumn === "date_received"
         ? `, date_received = $5::date`
         : `, date_returned = $5::date`;
+    // Only the filing branch references $6. Keep placeholder numbers aligned
+    // with the parameters that are actually sent.
+    const custodianParam = config.recordFiling ? 7 : 6;
+    const custodianUserParam = custodianParam + 1;
+    const verifiedByParam = custodianParam + 2;
+    const verifiedByNameParam = custodianParam + 3;
+    const verificationNotesParam = custodianParam + 4;
+    const updateParams = config.recordFiling
+      ? [
+          current.title_record_id,
+          config.stage,
+          config.legacyStatus,
+          locationName,
+          rawDate,
+          finalDisposition,
+          newCustodian,
+          receivedByUser?.id ?? null,
+          actor.id,
+          actor.name,
+          notes || config.reason,
+        ]
+      : [
+          current.title_record_id,
+          config.stage,
+          config.legacyStatus,
+          locationName,
+          rawDate,
+          newCustodian,
+          receivedByUser?.id ?? null,
+          actor.id,
+          actor.name,
+          notes || config.reason,
+        ];
     await client.query(
       `UPDATE title_records
           SET processing_status = $2,
@@ -1187,22 +1454,23 @@ async function completeTitleStageAction(
               previous_physical_location = physical_location,
               previous_physical_custodian = physical_custodian,
               physical_location = $4,
-              physical_custodian = $7,
-              physical_custodian_user_id = $8,
+              physical_location_type = NULL,
+              physical_location_details = '{}'::jsonb,
+              physical_custodian = $${custodianParam},
+              physical_custodian_type = NULL,
+              physical_custodian_contact_id = NULL,
+              physical_custodian_details = '{}'::jsonb,
+              physical_custodian_user_id = $${custodianUserParam},
               physical_location_verified = true,
+              physical_location_verified_at = now(),
+              physical_location_verified_by = $${verifiedByParam},
+              physical_location_verified_by_name = $${verifiedByNameParam},
+              physical_location_verification_notes = $${verificationNotesParam},
+              physical_location_verification_attachment_id = NULL,
               physical_location_updated_at = now(),
               updated_at = now()${filingSet}
         WHERE id = $1`,
-      [
-        current.title_record_id,
-        config.stage,
-        config.legacyStatus,
-        locationName,
-        rawDate,
-        finalDisposition,
-        newCustodian,
-        receivedByUser?.id ?? null,
-      ],
+      updateParams,
     );
 
     if (locked.processing_status !== config.stage) {
@@ -1323,8 +1591,8 @@ export async function acknowledgeTitleMovement(
 ): Promise<TitleMovement> {
   await assertVehicleOps(vehicleId, scope);
   if (!isUuid(movementId)) throw new ApiError(404, "Movement not found.");
-  const rows = await query<{ id: string; received_by_user_id: string | null; new_location: string; new_custodian: string | null; title_record_id: string }>(
-    "SELECT id, received_by_user_id, new_location, new_custodian, title_record_id FROM title_movements WHERE id = $1 AND vehicle_id = $2 LIMIT 1",
+  const rows = await query<{ id: string; received_by_user_id: string | null; new_location: string; new_custodian: string | null; title_record_id: string; attachment_id: string | null }>(
+    "SELECT id, received_by_user_id, new_location, new_custodian, title_record_id, attachment_id FROM title_movements WHERE id = $1 AND vehicle_id = $2 LIMIT 1",
     [movementId, vehicleId],
   );
   const movement = rows[0];
@@ -1341,9 +1609,25 @@ export async function acknowledgeTitleMovement(
       [movementId, actor.id, actor.name, note],
     );
     await client.query(
-      `UPDATE title_records SET physical_location = $2, physical_location_verified = true, updated_at = now()
+      `UPDATE title_records
+          SET physical_location = $2,
+              physical_location_verified = true,
+              physical_location_verified_at = now(),
+              physical_location_verified_by = $3,
+              physical_location_verified_by_name = $4,
+              physical_location_verification_notes = $5,
+              physical_location_verification_attachment_id = $6,
+              physical_location_updated_at = now(),
+              updated_at = now()
         WHERE id = $1`,
-      [movement.title_record_id, movement.new_location],
+      [
+        movement.title_record_id,
+        movement.new_location,
+        actor.id,
+        actor.name,
+        note || "Custody handoff acknowledged by receiving employee.",
+        movement.attachment_id,
+      ],
     );
   });
   const updated = await query<TitleMovement>(
@@ -1352,6 +1636,75 @@ export async function acknowledgeTitleMovement(
     [movementId],
   );
   return { ...updated[0], moved_at: iso(updated[0].moved_at) as string, acknowledged_at: iso(updated[0].acknowledged_at) };
+}
+
+export async function verifyTitleLocation(
+  vehicleId: string,
+  actor: TitleOpsActor,
+  input: Record<string, unknown>,
+  scope: LocationScope = { mode: "all" },
+): Promise<TitleOperationsBundle> {
+  const current = await assertVehicleOps(vehicleId, scope);
+  const notes = optionalText(input.verification_notes || input.notes)?.slice(0, 2000) ?? null;
+  const attachmentId = optionalText(input.attachment_id);
+  if (!notes && !attachmentId) {
+    throw new ApiError(400, "Add verification notes or attach evidence before marking the physical title location verified.", {
+      verification_notes: "Add verification notes or evidence.",
+    });
+  }
+  if (attachmentId && !isUuid(attachmentId)) {
+    throw new ApiError(400, "Select a valid evidence document.", { attachment_id: "Document not found." });
+  }
+  const location = (current.physical_location ?? "").trim();
+  if (!location || /unknown|needs verification/i.test(location)) {
+    throw new ApiError(400, "Record where the paper title physically is before you verify the location.", {
+      physical_location: "Record the physical location first.",
+    });
+  }
+  await withTransaction(async (client) => {
+    if (attachmentId) {
+      const attachment = await client.query<{ id: string }>(
+        `SELECT a.id FROM attachments a
+          WHERE a.id = $1 AND a.deleted_at IS NULL
+            AND ((a.entity_type = 'vehicle' AND a.entity_id = $2)
+              OR (a.entity_type = 'title_record' AND a.entity_id = $3)
+              OR (a.entity_type = 'title_transaction' AND a.entity_id IN (
+                    SELECT id FROM title_transactions WHERE vehicle_id = $2 AND deleted_at IS NULL)))`,
+        [attachmentId, vehicleId, current.title_record_id],
+      );
+      if (!attachment.rows[0]) {
+        throw new ApiError(400, "The evidence document must belong to this vehicle or its title records.", {
+          attachment_id: "Select a document for this vehicle.",
+        });
+      }
+    }
+    await client.query(
+      `UPDATE title_records
+          SET physical_location_verified = true,
+              physical_location_verified_at = now(),
+              physical_location_verified_by = $2,
+              physical_location_verified_by_name = $3,
+              physical_location_verification_notes = $4,
+              physical_location_verification_attachment_id = $5,
+              updated_at = now()
+        WHERE id = $1`,
+      [current.title_record_id, actor.id, actor.name, notes, attachmentId || null],
+    );
+    await client.query(
+      `INSERT INTO title_processing_history
+         (vehicle_id, title_record_id, from_status, to_status, changed_by, changed_by_name, note)
+       VALUES ($1, $2, $3, $3, $4, $5, $6)`,
+      [
+        vehicleId,
+        current.title_record_id,
+        current.processing_status,
+        actor.id,
+        actor.name,
+        `Physical title location verified at ${location}: ${notes || "Evidence document attached."}`,
+      ],
+    );
+  });
+  return getTitleOperationsBundle(vehicleId, scope);
 }
 
 export async function createTitleException(
@@ -1727,6 +2080,47 @@ export async function listTitleOperationsSearch(
     };
   });
   return { records, total: records.length, settings };
+}
+
+export type TitleEmployeeWorkload = {
+  employeeId: string | null;
+  employeeName: string;
+  openTitles: number;
+  overdueFollowUps: number;
+  unverifiedCustody: number;
+};
+
+/** Active title work grouped by the assigned employee, in the user's location scope. */
+export async function getTitleEmployeeWorkload(
+  scope: LocationScope = { mode: "all" },
+): Promise<TitleEmployeeWorkload[]> {
+  const scopeClause = locationScopeClause("v.dealership_location_id", scope, 1);
+  const rows = await query<Record<string, unknown>>(
+    `SELECT tr.assigned_employee_id::text AS employee_id,
+            COALESCE(u.name, 'Unassigned') AS employee_name,
+            COUNT(*)::int AS open_titles,
+            COUNT(*) FILTER (WHERE tr.follow_up_date IS NOT NULL AND tr.follow_up_date < CURRENT_DATE)::int AS overdue_follow_ups,
+            COUNT(*) FILTER (WHERE tr.physical_location_verified = false
+                              OR NULLIF(btrim(COALESCE(tr.physical_location, '')), '') IS NULL
+                              OR tr.physical_location = 'Unknown / Needs Verification')::int AS unverified_custody
+       FROM title_records tr
+       JOIN vehicles v ON v.id = tr.vehicle_id
+       LEFT JOIN users u ON u.id = tr.assigned_employee_id
+      WHERE tr.deleted_at IS NULL AND v.deleted_at IS NULL
+        AND tr.processing_status NOT IN ('completed', 'filed_stored')
+        AND ${scopeClause.sql}
+      GROUP BY tr.assigned_employee_id, u.name
+      ORDER BY open_titles DESC, lower(COALESCE(u.name, 'Unassigned')) ASC
+      LIMIT 25`,
+    scopeClause.params,
+  );
+  return rows.map((row) => ({
+    employeeId: row.employee_id ? String(row.employee_id) : null,
+    employeeName: String(row.employee_name || "Unassigned"),
+    openTitles: Number(row.open_titles || 0),
+    overdueFollowUps: Number(row.overdue_follow_ups || 0),
+    unverifiedCustody: Number(row.unverified_custody || 0),
+  }));
 }
 
 const DASHBOARD_STATUS_GROUPS: Record<string, string[]> = {

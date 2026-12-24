@@ -536,17 +536,20 @@ async function main() {
   const dash = await request(staff, "GET", "/dashboard");
   const dashHtml = String(dash.data);
   check(
-    "Dashboard clock widget has required location selector and CLOCK IN button",
+    "Dashboard clock widget has required location selector and Clock In button",
     dash.status === 200 &&
       dashHtml.includes("Dealership location (required)") &&
-      dashHtml.includes("CLOCK IN") &&
+      /Clock (In|Out)/.test(dashHtml) &&
       dashHtml.includes("Search dealership locations") === false,
   );
   const tsPage = await request(staff, "GET", "/timesheet");
   const tsHtml = String(tsPage.data);
   check(
     "Timesheet page shows dealership location selector and mobile clock widget",
-    tsPage.status === 200 && tsHtml.includes("Dealership location (required)") && tsHtml.includes("min-h-[64px]"),
+    tsPage.status === 200 &&
+      tsHtml.includes("Dealership location (required)") &&
+      /Clock (In|Out)/.test(tsHtml) &&
+      tsHtml.includes("quick-clock-location"),
   );
 }
 

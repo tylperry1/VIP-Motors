@@ -1316,7 +1316,7 @@ async function main() {
   check(
     "19. Dashboard shows six deadline summary cards and upcoming deadlines with quick urgent/overdue links",
     dashboardPage.status === 200 &&
-      dashboardPage.html.includes("Upcoming Customer Title Deadlines") &&
+      dashboardPage.html.includes("Top 3 Upcoming or Overdue Customer Deadlines") &&
       dashboardPage.html.includes("Quick access: Urgent") &&
       dashboardPage.html.includes("Quick access: Overdue") &&
       ["On Track", "Due Soon", "Urgent", "Overdue", "Waiting on Customer", "Completed"].every((label) =>

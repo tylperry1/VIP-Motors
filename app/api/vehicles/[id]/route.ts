@@ -50,7 +50,9 @@ export async function PATCH(request: Request, { params }: Params) {
         });
       }
     }
-    await updateVehicle(id, result.values, user.id);
+    await updateVehicle(id, result.values, user.id, {
+      confirmDealChange: body.confirm_deal_change === true || body.confirm_deal_change === "true",
+    });
     return Response.json({ ok: true });
   });
 }

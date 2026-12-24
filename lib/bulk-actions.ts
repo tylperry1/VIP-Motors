@@ -14,6 +14,7 @@ import {
   type DeletedRecordRow,
 } from "./bulk-action-types";
 import type { SessionUser } from "./auth";
+import { isMasterAdminRole } from "./roles";
 import { deleteStoredDocument } from "./blob";
 import { query, withTransaction } from "./db";
 import { BUSINESS_TIMEZONE } from "./timezone";
@@ -381,7 +382,7 @@ async function vehicleAnalyses(client: PoolClient, vehicleIds: string[]): Promis
     pushDependency(relations, "Title completions", row.title_completions);
     pushDependency(relations, "Deals", row.deals);
     pushDependency(relations, "Customer links", row.customer_links);
-    const dependencyCount = relations.reduce((sum, entry) => sum + entry.count, 0) - Number(row.title_records ?? 0);
+    const dependencyCount = relations.reduce((sum, entry) => sum + entry.count, 0);
     map.set(row.id, {
       item: { id: row.id, label: "", detail: null, deletedAt: null },
       relations,
@@ -861,6 +862,12 @@ async function applyArchive(
         "UPDATE vehicles SET deleted_at = now(), deleted_by = $2 WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL",
         [ids, actor.id],
       );
+      await client.query(
+        `INSERT INTO vehicle_lifecycle_audit (vehicle_id, event_type, actor_id, actor_name, actor_email, reason, details)
+         SELECT v.id, 'vehicle.archived', $2, $3, $4, NULL, jsonb_build_object('source', 'bulk', 'vehicle', concat_ws(' ', v.year, v.make, v.model), 'vin', v.vin)
+           FROM vehicles v WHERE v.id = ANY($1::uuid[])`,
+        [ids, actor.id, actor.name, actor.email],
+      );
       break;
     case "customer":
       await client.query(
@@ -1084,6 +1091,27 @@ export async function restoreBulkRecords(
         `No records were restored (0 of ${ids.length}). Some selected records were not found in Recently Deleted.`,
       );
     }
+    if (type === "vehicle") {
+      const duplicate = await client.query<{ id: string; vin: string }>(
+        `SELECT v.id, v.vin FROM vehicles v
+          WHERE v.id = ANY($1::uuid[]) AND v.merged_into_vehicle_id IS NOT NULL LIMIT 1`,
+        [ids],
+      );
+      if (duplicate.rows[0]) {
+        throw new ApiError(409, "A vehicle archived by merging cannot be restored here. Use Merge History reversal in Vehicle Management.");
+      }
+      const vinClash = await client.query<{ id: string }>(
+        `SELECT b.id FROM vehicles a JOIN vehicles b
+            ON b.id <> a.id AND b.deleted_at IS NULL
+           AND regexp_replace(upper(b.vin), '[^A-Z0-9]', '', 'g') = regexp_replace(upper(a.vin), '[^A-Z0-9]', '', 'g')
+          WHERE a.id = ANY($1::uuid[]) AND a.duplicate_exception_reason IS NULL
+          LIMIT 1`,
+        [ids],
+      );
+      if (vinClash.rows[0]) {
+        throw new ApiError(409, "Another active vehicle has the same VIN. Restore it from Archived Vehicles after duplicate review.");
+      }
+    }
     let affectedIds: string[] | undefined;
     if (type === "title_record") {
       const linked = await client.query<{ vehicle_id: string }>(
@@ -1093,6 +1121,14 @@ export async function restoreBulkRecords(
       affectedIds = Array.from(new Set([...ids, ...linked.rows.map((row) => row.vehicle_id)]));
     }
     await applyRestore(client, type, ids, actor);
+    if (type === "vehicle") {
+      await client.query(
+        `INSERT INTO vehicle_lifecycle_audit (vehicle_id, event_type, actor_id, actor_name, actor_email, reason, details)
+         SELECT v.id, 'vehicle.restored', $2, $3, $4, NULL, jsonb_build_object('source', 'bulk', 'vehicle', concat_ws(' ', v.year, v.make, v.model), 'vin', v.vin)
+           FROM vehicles v WHERE v.id = ANY($1::uuid[])`,
+        [ids, actor.id, actor.name, actor.email],
+      );
+    }
     await insertBulkAudit(client, actor, "bulk.restore", type, "restore", items);
     const count = items.length;
     return {
@@ -1121,6 +1157,9 @@ export async function permanentDeleteBulkRecords(
     throw new ApiError(400, "Confirm permanent deletion before continuing.");
   }
   const type = parseBulkRecordType(rawType);
+  if (type === "vehicle" && !isMasterAdminRole(actor.role)) {
+    throw new ApiError(403, "Permanent vehicle deletion is restricted to Master Admin.");
+  }
   const ids = parseBulkIds(rawIds);
   const deletedOnly = options.deletedOnly === true;
 

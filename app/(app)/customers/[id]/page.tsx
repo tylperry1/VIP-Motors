@@ -1,29 +1,40 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { AttachmentManager } from "@/components/AttachmentManager";
+import type { Attachment } from "@/lib/attachments";
 import { Badge } from "@/components/Badge";
-import { DeadlinePriorityBadge } from "@/components/DeadlinePriorityBadge";
 import { BmvWorkflowSummaryList } from "@/components/BmvWorkflowSummaryList";
-import { ContactRoleActions } from "@/components/ContactRoleActions";
-import { CustomerArchiveButton, CustomerEditButton } from "@/components/CustomerDialogs";
-import { CustomerDealNumbers } from "@/components/CustomerDealNumbers";
+import { CustomerActivityTimeline } from "@/components/CustomerActivityTimeline";
+import { CustomerDealsWorkspace } from "@/components/CustomerDealsWorkspace";
+import { CustomerDocumentsWorkspace, type CustomerDocumentItem } from "@/components/CustomerDocumentsWorkspace";
+import { CustomerExpensesWorkspace } from "@/components/CustomerExpensesWorkspace";
+import { CustomerMoreActions } from "@/components/CustomerMoreActions";
+import { CustomerNotesWorkspace } from "@/components/CustomerNotesWorkspace";
+import { CustomerOverview } from "@/components/CustomerOverview";
+import { CustomerTransfersWorkspace } from "@/components/CustomerTransfersWorkspace";
+import { CustomerVehiclesWorkspace } from "@/components/CustomerVehiclesWorkspace";
+import { CustomerWorkspaceNav, CUSTOMER_WORKSPACE_TABS, type CustomerWorkspaceTab } from "@/components/CustomerWorkspaceNav";
+import { CustomerEditButton } from "@/components/CustomerDialogs";
 import { accessHas, loadAccessContext } from "@/lib/access";
 import { requirePageUser } from "@/lib/auth";
-import { isAdminRole } from "@/lib/roles";
-import { DEADLINE_PAYMENT_STATUSES, EXPENSE_CATEGORIES, PAYMENT_METHODS, stateLabel, TITLE_STATUSES, TRANSFER_STATUSES, VEHICLE_STATUSES } from "@/lib/constants";
 import { listBmvWorkflowsForCustomer } from "@/lib/bmv-documents";
 import { getContact } from "@/lib/contacts";
-import { getCustomerProfile } from "@/lib/customers";
-import { formatDate, formatDateTime, formatMoney } from "@/lib/format";
+import { listCustomerNotes } from "@/lib/customer-notes";
+import {
+  getCustomerProfile,
+  listCustomerTitleTransactionOptions,
+  type CustomerProfileExpense,
+  type CustomerProfileTransfer,
+} from "@/lib/customers";
+import { formatDate, formatMoney } from "@/lib/format";
 import { accessLocationScope, locationScopeMatches } from "@/lib/location-filter";
 import { listLocations } from "@/lib/locations";
-import { expirationTypeLabel, formatDaysRemaining } from "@/lib/title-deadline-calc";
 import { listDeadlinesForCustomer } from "@/lib/title-deadlines";
 
 export const dynamic = "force-dynamic";
 
 type Params = Promise<{ id: string }>;
+type SearchParams = Promise<{ tab?: string; newDeal?: string }>;
 
 export async function generateMetadata({ params }: { params: Params }): Promise<Metadata> {
   const { id } = await params;
@@ -31,629 +42,302 @@ export async function generateMetadata({ params }: { params: Params }): Promise<
   return { title: profile ? profile.customer.name || profile.customer.customer_number : "Customer" };
 }
 
-function InfoItem({ label, children }: { label: string; children: React.ReactNode }) {
+function tabFrom(value: string | undefined): CustomerWorkspaceTab {
+  return CUSTOMER_WORKSPACE_TABS.some((tab) => tab.key === value) ? (value as CustomerWorkspaceTab) : "overview";
+}
+
+function documentBucket(doc: Attachment): string {
+  switch (doc.category) {
+    case "customer_identification":
+    case "id":
+      return "customer_identification";
+    case "customer_agreement":
+      return "customer_agreements";
+    case "deal_document":
+      return "deal_documents";
+    case "vehicle_document":
+      return "vehicle_documents";
+    case "title_document":
+    case "title":
+    case "title_completion":
+      return "title_documents";
+    case "bmv_document":
+    case "bmv_receipt":
+    case "bmv_form":
+      return "bmv_documents";
+    case "receipt":
+      return "receipts";
+    case "bill_of_sale":
+      return doc.entity_type === "customer" ? "customer_agreements" : "deal_documents";
+    default:
+      if (doc.entity_type === "expense") return "receipts";
+      if (doc.entity_type === "title_transaction" || doc.entity_type === "title_record") return "title_documents";
+      if (doc.entity_type === "vehicle") return "vehicle_documents";
+      if (doc.entity_type === "customer_transfer") return "customer_agreements";
+      return "other";
+  }
+}
+
+function buildDocumentItems(
+  documents: Attachment[],
+  profile: NonNullable<Awaited<ReturnType<typeof getCustomerProfile>>>,
+  titleTransactions: Awaited<ReturnType<typeof listCustomerTitleTransactionOptions>>,
+): CustomerDocumentItem[] {
+  const vehicles = new Map(profile.vehicles.map((vehicle) => [vehicle.id, vehicle]));
+  const titleRecords = new Map(profile.titleRecords.map((record) => [record.id, record]));
+  const transfers = new Map(profile.transfers.map((transfer) => [transfer.id, transfer]));
+  const expenses = new Map(profile.expenses.map((expense) => [expense.id, expense]));
+  const transactions = new Map(titleTransactions.map((tx) => [tx.id, tx]));
+  const dealByVehicle = new Map<string, string>();
+  for (const deal of profile.dealNumbers) {
+    if (deal.vehicle_id && !dealByVehicle.has(deal.vehicle_id)) dealByVehicle.set(deal.vehicle_id, deal.deal_number);
+  }
+
+  return documents.map((doc) => {
+    let vehicleId: string | null = null;
+    let vehicleLabel: string | null = null;
+    let deal: string | null = null;
+    let titleTransaction: string | null = null;
+
+    if (doc.entity_type === "vehicle") {
+      const vehicle = vehicles.get(doc.entity_id);
+      vehicleId = vehicle?.id ?? doc.entity_id;
+      vehicleLabel = vehicle ? `${vehicle.year} ${vehicle.make} ${vehicle.model}` : null;
+      deal = dealByVehicle.get(vehicleId) ?? null;
+    } else if (doc.entity_type === "title_record") {
+      const record = titleRecords.get(doc.entity_id);
+      vehicleId = record?.vehicle_id ?? null;
+      vehicleLabel = record?.vehicle_label ?? null;
+      deal = record?.deal_number ?? (vehicleId ? dealByVehicle.get(vehicleId) ?? null : null);
+    } else if (doc.entity_type === "title_transaction") {
+      const tx = transactions.get(doc.entity_id);
+      const vehicle = tx ? vehicles.get(tx.vehicle_id) : undefined;
+      vehicleId = tx?.vehicle_id ?? null;
+      vehicleLabel = vehicle ? `${vehicle.year} ${vehicle.make} ${vehicle.model}` : null;
+      deal = vehicleId ? dealByVehicle.get(vehicleId) ?? null : null;
+      titleTransaction = tx?.label ?? null;
+    } else if (doc.entity_type === "customer_transfer") {
+      const transfer = transfers.get(doc.entity_id);
+      vehicleId = transfer?.vehicle_id ?? null;
+      vehicleLabel = transfer?.vehicle_label ?? null;
+      deal = transfer?.deal_number ?? null;
+    } else if (doc.entity_type === "expense") {
+      const expense = expenses.get(doc.entity_id);
+      vehicleId = expense?.vehicle_id ?? null;
+      vehicleLabel = expense?.vehicle_label ?? null;
+      deal = expense?.deal_number ?? null;
+    }
+
+    return {
+      ...doc,
+      bucket: documentBucket(doc),
+      associated_deal: deal,
+      associated_vehicle: vehicleLabel,
+      associated_vehicle_id: vehicleId,
+      associated_title_transaction: titleTransaction,
+    };
+  });
+}
+
+function SummaryIndicator({ label, value, tone = "slate" }: { label: string; value: string | number; tone?: "slate" | "blue" | "yellow" | "green" | "red" }) {
   return (
-    <div>
-      <dt className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">{label}</dt>
-      <dd className="mt-0.5 text-sm text-slate-800">{children}</dd>
+    <div className="min-w-0 rounded-lg border border-slate-200 bg-white px-3 py-2" data-customer-summary-item>
+      <p className="truncate text-[10px] font-semibold uppercase tracking-wide text-slate-400">{label}</p>
+      <p className={`mt-0.5 text-base font-extrabold ${tone === "red" ? "text-red-700" : tone === "green" ? "text-emerald-700" : tone === "yellow" ? "text-amber-700" : "text-slate-900"}`}>{value}</p>
     </div>
   );
 }
 
-export default async function CustomerProfilePage({ params }: { params: Params }) {
+export default async function CustomerProfilePage({ params, searchParams }: { params: Params; searchParams: SearchParams }) {
   const user = await requirePageUser();
   const { id } = await params;
+  const queryParams = await searchParams;
+  const activeTab = tabFrom(queryParams.tab);
   const access = await loadAccessContext(user);
   // Detail pages use the user's assigned locations, not the global view filter.
-  // An archived or filtered customer must stay openable from a duplicate warning.
   const recordScope = accessLocationScope(access);
-  const [profile, locations, bmvWorkflows, titleDeadlines] = await Promise.all([
-    getCustomerProfile(id, recordScope),
-    listLocations(),
-    listBmvWorkflowsForCustomer(id, recordScope),
-    listDeadlinesForCustomer(id),
-  ]);
-  const contact = profile ? await getContact(profile.customer.contact_id ?? "") : null;
+  const profile = await getCustomerProfile(id, recordScope);
   if (!profile) notFound();
   if (!locationScopeMatches(recordScope, profile.customer.dealership_location_id)) notFound();
   const { customer, vehicles, dealNumbers, titleRecords, transfers, expenses, documents, activities } = profile;
-  const canEditDeals = accessHas(access, "customers:edit");
-  const dealLocations = access.allLocations
-    ? locations
-    : locations.filter((location) => access.locationIds.includes(location.id));
-  const cityStateZip = [customer.city, customer.state, customer.zip].filter(Boolean).join(", ");
+
+  const [contact, notes, titleTransactions, bmvWorkflows, deadlines, locations] = await Promise.all([
+    customer.contact_id ? getContact(customer.contact_id) : Promise.resolve(null),
+    activeTab === "notes" ? listCustomerNotes(customer.id) : Promise.resolve([]),
+    activeTab === "deals" || activeTab === "documents"
+      ? listCustomerTitleTransactionOptions(customer.id, recordScope)
+      : Promise.resolve([]),
+    activeTab === "documents" ? listBmvWorkflowsForCustomer(customer.id, recordScope) : Promise.resolve([]),
+    activeTab === "transfers" || activeTab === "overview" ? listDeadlinesForCustomer(customer.id) : Promise.resolve([]),
+    listLocations(),
+  ]);
+
+  const canEditCustomer = accessHas(access, "customers:edit");
+  const canEditDeals = canEditCustomer;
+  const canUploadDocuments = accessHas(access, "documents:create");
+  const canAddVehicle = accessHas(access, "vehicles:create");
+  const canCreateTransfer = accessHas(access, "transfers:create");
+  const canCreateExpense = accessHas(access, "expenses:create");
+  const dealLocations = access.allLocations ? locations : locations.filter((location) => access.locationIds.includes(location.id));
+  const activeTransfers = transfers.filter((transfer) => transfer.status !== "completed" && !transfer.date_completed);
+  const outstandingTitleActions = titleRecords.filter((record) => record.title_status !== "completed").length + activeTransfers.length;
   const totalExpenses = expenses.reduce((sum, expense) => sum + Number(expense.amount || 0), 0);
+  const documentItems = buildDocumentItems(documents, profile, titleTransactions);
+  const counts: Partial<Record<CustomerWorkspaceTab, number>> = {
+    deals: dealNumbers.length,
+    vehicles: vehicles.length,
+    transfers: activeTransfers.length,
+    documents: documentItems.length,
+    expenses: expenses.length,
+    notes: notes.length,
+    activity: activities.length,
+  };
 
   return (
-    <div className="mx-auto max-w-7xl">
-      <Link href="/customers" className="inline-flex min-h-[44px] items-center text-sm font-medium text-brand-700 hover:text-brand-600">
+    <div className="mx-auto max-w-7xl" data-customer-profile>
+      <Link href="/customers" className="inline-flex min-h-[40px] items-center text-sm font-medium text-brand-700 hover:text-brand-600">
         ← Back to Customers
       </Link>
 
-      <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-              {customer.name || customer.customer_number}
-            </h1>
-            <Badge tone="slate">{customer.customer_number}</Badge>
-            {customer.archived_at ? <Badge tone="red">Archived</Badge> : null}
+      <header className="mt-2 rounded-xl border border-slate-200 bg-white p-4 sm:p-5" data-customer-header>
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="break-words text-2xl font-bold tracking-tight text-slate-900">
+                {customer.name || customer.customer_number}
+              </h1>
+              <Badge tone="slate">{customer.customer_number}</Badge>
+              <Badge tone={customer.archived_at ? "red" : "green"}>{customer.archived_at ? "Archived" : "Active"}</Badge>
+              {contact?.roles.map((role) => (
+                <Badge key={role} tone={role === "customer" ? "blue" : "purple"}>
+                  {role === "customer" ? "Customer" : "Dealer"}
+                </Badge>
+              ))}
+            </div>
+            <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-slate-600">
+              <span>{customer.dealership_location || "No dealership location"}</span>
+              {customer.phone ? <><span aria-hidden="true">·</span><a href={`tel:${customer.phone}`} className="hover:text-brand-700">{customer.phone}</a></> : null}
+              {customer.email ? <><span aria-hidden="true">·</span><a href={`mailto:${customer.email}`} className="break-all hover:text-brand-700">{customer.email}</a></> : null}
+              <span aria-hidden="true">·</span>
+              <span>Customer since {formatDate(customer.created_at)}</span>
+            </p>
           </div>
-          <p className="mt-1 text-sm text-slate-500">
-            {customer.dealership_location || "No dealership location"} · Customer since {formatDate(customer.created_at)}
-          </p>
+
+          <div className="flex w-full flex-wrap items-center gap-1.5 lg:w-auto lg:justify-end [&>a]:flex-1 [&>button]:flex-1 lg:[&>a]:flex-none lg:[&>button]:flex-none" data-customer-header-actions>
+            {canEditCustomer ? <CustomerEditButton customer={customer} locations={locations} /> : null}
+            {canEditDeals ? (
+              <Link href={`/customers/${customer.id}?tab=deals&newDeal=1`} className="btn-primary btn-sm" data-add-deal-number="1">
+                Add Deal Number
+              </Link>
+            ) : null}
+            {canAddVehicle ? <Link href={`/vehicles/new?customerId=${customer.id}`} className="btn-secondary btn-sm">Add Vehicle</Link> : null}
+            {canCreateTransfer ? <Link href={`/transfers/new?customerId=${customer.id}`} className="btn-secondary btn-sm">New Customer Transfer</Link> : null}
+            {canCreateExpense ? <Link href={`/expenses/new?customerId=${customer.id}`} className="btn-secondary btn-sm">Add Expense</Link> : null}
+            <CustomerMoreActions
+              customerId={customer.id}
+              customerName={customer.name || customer.customer_number}
+              archived={Boolean(customer.archived_at)}
+              dealerId={contact?.dealer_profile_id ?? null}
+              canEdit={canEditCustomer}
+            />
+          </div>
         </div>
-        <div className="flex w-full flex-wrap items-start gap-2 sm:w-auto [&>button]:flex-1 sm:[&>button]:flex-none">
-          <CustomerEditButton customer={customer} locations={locations} />
-          <CustomerArchiveButton customer={customer} />
+
+        <div className="mt-4 grid grid-cols-2 gap-2 min-[520px]:grid-cols-3 lg:grid-cols-5" data-customer-summary>
+          <Link href={`/customers/${customer.id}?tab=deals`} className="block"><SummaryIndicator label="Total Deal Numbers" value={dealNumbers.length} /></Link>
+          <Link href={`/customers/${customer.id}?tab=vehicles`} className="block"><SummaryIndicator label="Total Vehicles" value={vehicles.length} /></Link>
+          <Link href={`/customers/${customer.id}?tab=transfers`} className="block"><SummaryIndicator label="Active Title Transfers" value={activeTransfers.length} tone={activeTransfers.length > 0 ? "blue" : "slate"} /></Link>
+          <Link href={`/customers/${customer.id}?tab=transfers`} className="block"><SummaryIndicator label="Outstanding Title Actions" value={outstandingTitleActions} tone={outstandingTitleActions > 0 ? "yellow" : "green"} /></Link>
+          <Link href={`/customers/${customer.id}?tab=expenses`} className="block"><SummaryIndicator label="Total Customer Expenses" value={formatMoney(totalExpenses)} /></Link>
         </div>
-      </div>
+      </header>
 
       {customer.archived_at ? (
-        <div className="mt-4 rounded-lg border border-slate-300 bg-slate-100 px-4 py-3 text-sm text-slate-700">
-          This customer is archived. All linked vehicles, title records, transfers, expenses and documents are preserved.
-          Use Restore Customer to make them active again.
+        <div className="mt-3 rounded-lg border border-slate-300 bg-slate-100 px-4 py-2.5 text-sm text-slate-700">
+          This customer is archived. All linked vehicles, title records, transfers, expenses and documents are preserved. Use More Actions → Restore Customer to make the record active again.
         </div>
       ) : null}
 
-      <div className="action-group mt-4">
-        <Link href={`/vehicles/new?customerId=${customer.id}`} className="btn-secondary w-full min-[420px]:w-auto">
-          Add Vehicle
-        </Link>
-        <Link href={`/transfers/new?customerId=${customer.id}`} className="btn-secondary w-full min-[420px]:w-auto">
-          New Customer Transfer
-        </Link>
-        <Link href={`/expenses/new?customerId=${customer.id}`} className="btn-secondary w-full min-[420px]:w-auto">
-          Add Expense
-        </Link>
-      </div>
+      <CustomerWorkspaceNav customerId={customer.id} active={activeTab} counts={counts} />
 
-      {contact ? (
-        <section className="card mt-5 p-4 sm:mt-6 sm:p-5" aria-label="Contact roles">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-            <div>
-              <h2 className="text-base font-bold uppercase tracking-wide text-slate-900">Contact Record</h2>
-              <p className="mt-1 text-xs text-slate-500">
-                Shared contact {contact.contact_number}. One contact record can be both a customer and a dealer without
-                creating a duplicate.
-              </p>
-              <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                {contact.roles.map((role) => (
-                  <Badge key={role} tone={role === "customer" ? "blue" : "purple"}>
-                    {role === "customer" ? "Customer" : "Dealer"}
-                  </Badge>
-                ))}
-                {!contact.is_active ? <Badge tone="slate">Inactive</Badge> : null}
-              </div>
-            </div>
-            <div className="flex flex-col items-start gap-2 sm:items-end">
-              {contact.dealer_profile_id ? (
-                <Link href={`/dealers/${contact.dealer_profile_id}`} className="btn-secondary">
-                  Open Dealer Profile
-                </Link>
-              ) : null}
-              <ContactRoleActions
-                contactId={contact.id}
-                roles={contact.roles}
-                customerId={contact.customer_profile_id}
-                dealerId={contact.dealer_profile_id}
-              />
-            </div>
-          </div>
-        </section>
-      ) : null}
+      <div data-customer-tab-panel={activeTab}>
+        {activeTab === "overview" ? (
+          <CustomerOverview profile={profile} contact={contact} deadlines={deadlines} canEdit={canEditCustomer} />
+        ) : null}
 
-      <section className="card mt-5 p-4 sm:mt-6 sm:p-5">
-        <h2 className="text-base font-bold uppercase tracking-wide text-slate-900">Customer Information</h2>
-        <dl className="mt-4 grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2 lg:grid-cols-3">
-          <InfoItem label="Customer ID">{customer.customer_number}</InfoItem>
-          <InfoItem label="Phone">{customer.phone || "—"}</InfoItem>
-          <InfoItem label="Email">{customer.email || "—"}</InfoItem>
-          <InfoItem label="Dealership location">{customer.dealership_location || "—"}</InfoItem>
-          <InfoItem label="Street address">{customer.address_line1 || "—"}</InfoItem>
-          <InfoItem label="City / State / ZIP">{cityStateZip || "—"}</InfoItem>
-          <InfoItem label="Created">{formatDate(customer.created_at)}</InfoItem>
-          <InfoItem label="Last updated">{formatDateTime(customer.updated_at)}</InfoItem>
-        </dl>
-      </section>
-
-      <section id="bmv-documents" className="card mt-5 p-4 sm:mt-6 sm:p-5">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-          <div>
-            <h2 className="text-base font-bold uppercase tracking-wide text-slate-900">BMV Documents</h2>
-            <p className="mt-1 text-xs text-slate-500">
-              BMV workflows associated with this customer and their vehicles. Open a workflow to view documents, notes and
-              submission status.
-            </p>
-          </div>
-          <Link href={`/bmv-documents/workflows/new?customerId=${customer.id}`} className="btn-primary w-full sm:w-auto">
-            + Start BMV Workflow
-          </Link>
-        </div>
-        <BmvWorkflowSummaryList
-          workflows={bmvWorkflows}
-          showVehicle
-          emptyText="No BMV workflows are associated with this customer yet."
-        />
-      </section>
-
-      <CustomerDealNumbers
-        customerId={customer.id}
-        initialDeals={dealNumbers}
-        locations={dealLocations}
-        canEdit={canEditDeals}
-      />
-
-      <section id="vehicles" className="card mt-5 overflow-hidden sm:mt-6">
-        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
-          <div>
-            <h2 className="text-base font-bold uppercase tracking-wide text-slate-900">Vehicles</h2>
-            <p className="mt-1 text-xs text-slate-500">All vehicles associated with this customer.</p>
-          </div>
-          <span className="text-xs text-slate-500">
-            {vehicles.length} vehicle{vehicles.length === 1 ? "" : "s"}
-          </span>
-        </div>
-        {vehicles.length === 0 ? (
-          <p className="px-5 py-6 text-sm text-slate-500">No vehicles are associated with this customer yet.</p>
-        ) : (
-          <div className="overflow-x-auto">
-            <div className="space-y-3 p-4 lg:hidden">
-              {vehicles.map((vehicle) => (
-                <article key={vehicle.id} className="rounded-xl border border-slate-200 bg-white p-4">
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <Link href={`/vehicles/${vehicle.id}`} className="inline-flex min-h-[44px] items-center text-base font-bold text-brand-700 hover:text-brand-600">
-                        {vehicle.year} {vehicle.make} {vehicle.model}
-                      </Link>
-                      <p className="mt-0.5 break-all font-mono text-xs text-slate-600">{vehicle.vin}</p>
-                    </div>
-                    {!vehicle.is_current_customer ? <Badge tone="slate">Historical</Badge> : null}
-                  </div>
-                  <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 text-sm">
-                    <div>
-                      <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Deal number</dt>
-                      <dd className="mt-0.5 break-words font-medium text-slate-700">{vehicle.deal_number || "—"}</dd>
-                    </div>
-                    <div>
-                      <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Dealership location</dt>
-                      <dd className="mt-0.5 break-words text-slate-700">{vehicle.dealership_location || "—"}</dd>
-                    </div>
-                    <div>
-                      <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Vehicle status</dt>
-                      <dd className="mt-0.5">
-                        <Badge tone={VEHICLE_STATUSES.tone(vehicle.status)}>{VEHICLE_STATUSES.label(vehicle.status)}</Badge>
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Title status</dt>
-                      <dd className="mt-0.5">
-                        {vehicle.title_status ? (
-                          <Badge tone={TITLE_STATUSES.tone(vehicle.title_status)}>
-                            {TITLE_STATUSES.label(vehicle.title_status)}
-                          </Badge>
-                        ) : (
-                          <Badge tone="slate">No title record</Badge>
-                        )}
-                      </dd>
-                    </div>
-                  </dl>
-                </article>
-              ))}
-            </div>
-            <table className="hidden w-full min-w-[880px] text-left text-sm lg:table">
-              <thead>
-                <tr className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
-                  <th className="px-4 py-3 font-semibold">Vehicle</th>
-                  <th className="px-4 py-3 font-semibold">VIN</th>
-                  <th className="px-4 py-3 font-semibold">Deal number</th>
-                  <th className="px-4 py-3 font-semibold">Dealership location</th>
-                  <th className="px-4 py-3 font-semibold">Vehicle status</th>
-                  <th className="px-4 py-3 font-semibold">Title status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {vehicles.map((vehicle) => (
-                  <tr key={vehicle.id} className="hover:bg-slate-50/70">
-                    <td className="px-4 py-3">
-                      <Link href={`/vehicles/${vehicle.id}`} className="font-semibold text-brand-700 hover:text-brand-600">
-                        {vehicle.year} {vehicle.make} {vehicle.model}
-                      </Link>
-                      {!vehicle.is_current_customer ? (
-                        <span className="ml-2">
-                          <Badge tone="slate">Historical</Badge>
-                        </span>
-                      ) : null}
-                    </td>
-                    <td className="px-4 py-3 font-mono text-xs text-slate-600">{vehicle.vin}</td>
-                    <td className="px-4 py-3 font-medium text-slate-700">{vehicle.deal_number || "—"}</td>
-                    <td className="px-4 py-3 text-slate-600">{vehicle.dealership_location || "—"}</td>
-                    <td className="px-4 py-3">
-                      <Badge tone={VEHICLE_STATUSES.tone(vehicle.status)}>{VEHICLE_STATUSES.label(vehicle.status)}</Badge>
-                    </td>
-                    <td className="px-4 py-3">
-                      {vehicle.title_status ? (
-                        <Badge tone={TITLE_STATUSES.tone(vehicle.title_status)}>
-                          {TITLE_STATUSES.label(vehicle.title_status)}
-                        </Badge>
-                      ) : (
-                        <Badge tone="slate">No title record</Badge>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
-
-      <section id="title-records" className="card mt-5 overflow-hidden sm:mt-6">
-        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
-          <div>
-            <h2 className="text-base font-bold uppercase tracking-wide text-slate-900">Title Records</h2>
-            <p className="mt-1 text-xs text-slate-500">Current title records for the customer&apos;s vehicles.</p>
-          </div>
-          <span className="text-xs text-slate-500">
-            {titleRecords.length} record{titleRecords.length === 1 ? "" : "s"}
-          </span>
-        </div>
-        {titleRecords.length === 0 ? (
-          <p className="px-5 py-6 text-sm text-slate-500">No title records are associated with this customer.</p>
-        ) : (
-          <div className="overflow-x-auto">
-            <div className="space-y-3 p-4 lg:hidden">
-              {titleRecords.map((record) => (
-                <article key={record.id} className="rounded-xl border border-slate-200 bg-white p-4">
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <Link
-                        href={`/vehicles/${record.vehicle_id}#title-management`}
-                        className="inline-flex min-h-[44px] items-center text-base font-bold text-brand-700 hover:text-brand-600"
-                      >
-                        {record.vehicle_label}
-                      </Link>
-                      <p className="mt-0.5 break-all font-mono text-xs text-slate-500">{record.vin}</p>
-                    </div>
-                    <Badge tone={TITLE_STATUSES.tone(record.title_status)}>
-                      {TITLE_STATUSES.label(record.title_status)}
-                    </Badge>
-                  </div>
-                  <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 text-sm">
-                    <div>
-                      <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">State</dt>
-                      <dd className="mt-0.5 text-slate-700">{stateLabel(record.title_state)}</dd>
-                    </div>
-                    <div>
-                      <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Title number</dt>
-                      <dd className="mt-0.5 break-words text-slate-700">{record.title_number || "—"}</dd>
-                    </div>
-                    <div>
-                      <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Holder</dt>
-                      <dd className="mt-0.5 break-words text-slate-700">{record.title_holder || "—"}</dd>
-                    </div>
-                    <div>
-                      <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Title location</dt>
-                      <dd className="mt-0.5 break-words text-slate-700">{record.title_location || "—"}</dd>
-                    </div>
-                    <div>
-                      <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Deal number</dt>
-                      <dd className="mt-0.5 break-words font-medium text-slate-700">{record.deal_number || "—"}</dd>
-                    </div>
-                  </dl>
-                </article>
-              ))}
-            </div>
-            <table className="hidden w-full min-w-[980px] text-left text-sm lg:table">
-              <thead>
-                <tr className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
-                  <th className="px-4 py-3 font-semibold">Vehicle</th>
-                  <th className="px-4 py-3 font-semibold">Title status</th>
-                  <th className="px-4 py-3 font-semibold">State</th>
-                  <th className="px-4 py-3 font-semibold">Title number</th>
-                  <th className="px-4 py-3 font-semibold">Holder</th>
-                  <th className="px-4 py-3 font-semibold">Title location</th>
-                  <th className="px-4 py-3 font-semibold">Deal number</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {titleRecords.map((record) => (
-                  <tr key={record.id} className="hover:bg-slate-50/70">
-                    <td className="px-4 py-3">
-                      <Link
-                        href={`/vehicles/${record.vehicle_id}#title-management`}
-                        className="font-semibold text-brand-700 hover:text-brand-600"
-                      >
-                        {record.vehicle_label}
-                      </Link>
-                      <span className="block font-mono text-xs text-slate-500">{record.vin}</span>
-                    </td>
-                    <td className="px-4 py-3">
-                      <Badge tone={TITLE_STATUSES.tone(record.title_status)}>
-                        {TITLE_STATUSES.label(record.title_status)}
-                      </Badge>
-                    </td>
-                    <td className="px-4 py-3 text-slate-600">{stateLabel(record.title_state)}</td>
-                    <td className="px-4 py-3 text-slate-600">{record.title_number || "—"}</td>
-                    <td className="px-4 py-3 text-slate-600">{record.title_holder || "—"}</td>
-                    <td className="px-4 py-3 text-slate-600">{record.title_location || "—"}</td>
-                    <td className="px-4 py-3 font-medium text-slate-700">{record.deal_number || "—"}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
-
-      <section id="title-deadlines" className="card mt-5 p-4 sm:mt-6 sm:p-5">
-        <div className="flex flex-wrap items-end justify-between gap-2">
-          <div>
-            <h2 className="text-base font-bold uppercase tracking-wide text-slate-900">Customer Title Deadlines</h2>
-            <p className="mt-1 text-xs text-slate-500">
-              Title deadline, temporary tag expiration and priority for this customer. Internal dealership targets are not
-              legal deadlines.
-            </p>
-          </div>
-          <Link href={`/transfers/new?customerId=${customer.id}`} className="btn-secondary w-full sm:w-auto">
-            New Customer Transfer
-          </Link>
-        </div>
-        {titleDeadlines.length === 0 ? (
-          <p className="mt-4 text-sm text-slate-500">No customer title deadline details recorded yet.</p>
-        ) : (
-          <div className="mt-4 space-y-3">
-            {titleDeadlines.map((deadline) => (
-              <article key={deadline.id} className={`rounded-xl border border-slate-200 border-l-4 p-3 sm:p-4 ${deadline.priorityMeta.borderClassName}`}>
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <Link href={`/transfers/${deadline.id}#deadline`} className="inline-flex min-h-[44px] items-center break-words text-sm font-bold text-slate-900 hover:text-brand-700">
-                      {deadline.vehicle_label}
-                    </Link>
-                    <p className="mt-0.5 break-all font-mono text-xs text-slate-500">{deadline.vin}</p>
-                    <p className="mt-0.5 text-xs text-slate-500">
-                      Deal {deadline.deal_number || "—"} · {deadline.purchase_state ? stateLabel(deadline.purchase_state) : "—"} ·{" "}
-                      {TRANSFER_STATUSES.label(deadline.status)}
-                    </p>
-                  </div>
-                  <DeadlinePriorityBadge priority={deadline.priority} size="md" />
-                </div>
-                <dl className="mt-2 grid grid-cols-1 gap-x-4 gap-y-2 text-sm min-[420px]:grid-cols-2 lg:grid-cols-3">
-                  <div>
-                    <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Target completion</dt>
-                    <dd className="mt-0.5 font-semibold text-slate-900">
-                      {deadline.target_completion_date ? formatDate(deadline.target_completion_date) : "Missing Tag Expiration"}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Temporary tag expiration</dt>
-                    <dd className="mt-0.5 text-slate-800">
-                      {deadline.tag_expiration_date ? formatDate(deadline.tag_expiration_date) : "Missing Tag Expiration"}{" "}
-                      <Badge tone={deadline.tag_expiration_type === "actual" ? "green" : deadline.tag_expiration_type === "estimated" ? "yellow" : "red"}>
-                        {expirationTypeLabel(deadline.tag_expiration_type)}
-                      </Badge>
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Days remaining</dt>
-                    <dd className="mt-0.5 font-semibold text-slate-900">{formatDaysRemaining(deadline.daysRemaining)}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Payment</dt>
-                    <dd className="mt-0.5 text-slate-800">
-                      <Badge tone={DEADLINE_PAYMENT_STATUSES.tone(deadline.payment_status)}>{deadline.paymentStatusLabel}</Badge>{" "}
-                      <span className="text-xs text-slate-500">Remaining {formatMoney(deadline.remainingBalance)}</span>
-                    </dd>
-                  </div>
-                </dl>
-                {deadline.isWaitingOnCustomer && deadline.waitingReason ? (
-                  <p className="mt-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700">
-                    Waiting on Customer: {deadline.waitingReason}
-                  </p>
-                ) : null}
-                <Link href={`/transfers/${deadline.id}#deadline`} className="btn-secondary mt-3 w-full text-center sm:w-auto">
-                  Open full title record
-                </Link>
-              </article>
-            ))}
-          </div>
-        )}
-      </section>
-
-      <section id="transfers" className="card mt-5 overflow-hidden sm:mt-6">
-        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
-          <div>
-            <h2 className="text-base font-bold uppercase tracking-wide text-slate-900">Customer Title Transfers</h2>
-            <p className="mt-1 text-xs text-slate-500">Outstanding and completed title transfers.</p>
-          </div>
-          <span className="text-xs text-slate-500">
-            {transfers.length} transfer{transfers.length === 1 ? "" : "s"}
-          </span>
-        </div>
-        {transfers.length === 0 ? (
-          <p className="px-5 py-6 text-sm text-slate-500">No customer title transfers for this customer.</p>
-        ) : (
-          <ul className="divide-y divide-slate-100">
-            {transfers.map((transfer) => (
-              <li key={transfer.id}>
-                <Link href={`/transfers/${transfer.id}`} className="flex items-center justify-between gap-3 px-5 py-3 hover:bg-slate-50">
-                  <div className="min-w-0">
-                    <p className="break-words text-sm font-medium text-slate-900">
-                      {transfer.vehicle_label} · {transfer.vin}
-                    </p>
-                    <p className="mt-0.5 text-xs text-slate-500">
-                      {transfer.customer_name || transfer.linked_customer_name || customer.name} ·{" "}
-                      {transfer.current_title_state || "—"} → {transfer.destination_title_state || "—"} · Requested{" "}
-                      {formatDate(transfer.date_requested)}
-                      {transfer.date_completed ? ` · Completed ${formatDate(transfer.date_completed)}` : ""}
-                      {transfer.deal_number ? ` · Deal ${transfer.deal_number}` : ""}
-                    </p>
-                  </div>
-                  <Badge tone={TRANSFER_STATUSES.tone(transfer.status)}>{TRANSFER_STATUSES.label(transfer.status)}</Badge>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
-      <section id="expenses" className="card mt-5 overflow-hidden sm:mt-6">
-        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 px-5 py-4">
-          <div>
-            <h2 className="text-base font-bold uppercase tracking-wide text-slate-900">Expenses</h2>
-            <p className="mt-1 text-xs text-slate-500">
-              Customer expenses, including vehicle-related expenses for their vehicles.
-            </p>
-          </div>
-          <div className="text-right">
-            <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Total</p>
-            <p className="text-base font-bold text-slate-900">{formatMoney(totalExpenses)}</p>
-          </div>
-        </div>
-        {expenses.length === 0 ? (
-          <p className="px-5 py-6 text-sm text-slate-500">No expenses are associated with this customer yet.</p>
-        ) : (
-          <div className="overflow-x-auto">
-            <div className="space-y-3 p-4 lg:hidden">
-              {expenses.map((expense) => (
-                <article key={expense.id} className="rounded-xl border border-slate-200 bg-white p-4">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <Link href={`/expenses/${expense.id}`} className="inline-flex min-h-[44px] items-center text-sm font-semibold text-slate-900 hover:text-brand-700">
-                        {expense.description}
-                      </Link>
-                      <p className="mt-1 text-xs text-slate-500">
-                        {formatDate(expense.expense_date)} · {PAYMENT_METHODS.label(expense.payment_method)}
-                      </p>
-                    </div>
-                    <p className="shrink-0 text-base font-extrabold text-slate-900">{formatMoney(expense.amount)}</p>
-                  </div>
-                  <div className="mt-2 flex flex-wrap items-center gap-2">
-                    <Badge tone="slate">{EXPENSE_CATEGORIES.label(expense.category)}</Badge>
-                    <span className="text-xs text-slate-500">
-                      {expense.receipt_count > 0
-                        ? `${expense.receipt_count} receipt${expense.receipt_count === 1 ? "" : "s"}`
-                        : "No receipts"}
-                    </span>
-                  </div>
-                  <div className="mt-2 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
-                    {expense.vehicle_id ? (
-                      <Link href={`/vehicles/${expense.vehicle_id}#expenses`} className="inline-flex min-h-[44px] items-center font-semibold text-brand-700">
-                        {expense.vehicle_label || "Vehicle"}
-                      </Link>
-                    ) : (
-                      expense.vehicle_label || "No vehicle"
-                    )}
-                    <span className="mt-0.5 block break-all font-mono text-slate-500">
-                      {expense.vehicle_vin || expense.vin_text || (expense.vehicle_id ? "" : "")}
-                    </span>
-                  </div>
-                </article>
-              ))}
-            </div>
-            <table className="hidden w-full min-w-[900px] text-left text-sm lg:table">
-              <thead>
-                <tr className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
-                  <th className="px-4 py-3 font-semibold">Date</th>
-                  <th className="px-4 py-3 font-semibold">Description</th>
-                  <th className="px-4 py-3 font-semibold">Category</th>
-                  <th className="px-4 py-3 text-right font-semibold">Amount</th>
-                  <th className="px-4 py-3 font-semibold">Payment</th>
-                  <th className="px-4 py-3 font-semibold">Vehicle / VIN</th>
-                  <th className="px-4 py-3 text-center font-semibold">Receipts</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {expenses.map((expense) => (
-                  <tr key={expense.id} className="hover:bg-slate-50/70">
-                    <td className="whitespace-nowrap px-4 py-3 text-slate-600">{formatDate(expense.expense_date)}</td>
-                    <td className="px-4 py-3">
-                      <Link href={`/expenses/${expense.id}`} className="font-medium text-slate-900 hover:text-brand-700">
-                        {expense.description}
-                      </Link>
-                    </td>
-                    <td className="px-4 py-3">
-                      <Badge tone="slate">{EXPENSE_CATEGORIES.label(expense.category)}</Badge>
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-3 text-right font-semibold text-slate-900">
-                      {formatMoney(expense.amount)}
-                    </td>
-                    <td className="px-4 py-3 text-slate-600">{PAYMENT_METHODS.label(expense.payment_method)}</td>
-                    <td className="px-4 py-3 text-slate-600">
-                      {expense.vehicle_id ? (
-                        <Link href={`/vehicles/${expense.vehicle_id}#expenses`} className="text-brand-700 hover:text-brand-600">
-                          {expense.vehicle_label || "Vehicle"}
-                        </Link>
-                      ) : (
-                        expense.vehicle_label || "—"
-                      )}
-                      <span className="block font-mono text-xs text-slate-500">
-                        {expense.vehicle_vin || expense.vin_text || (expense.vehicle_id ? "" : "No vehicle")}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 text-center text-slate-600">
-                      {expense.receipt_count > 0
-                        ? `${expense.receipt_count} receipt${expense.receipt_count === 1 ? "" : "s"}`
-                        : "None"}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
-
-      <div className="mt-5 grid grid-cols-1 gap-5 sm:mt-6 sm:gap-6 lg:grid-cols-2">
-        <section id="documents" className="card p-4 sm:p-5">
-          <h2 className="text-base font-bold uppercase tracking-wide text-slate-900">Documents</h2>
-          <p className="mt-1 text-xs text-slate-500">
-            Documents directly on the customer plus files from linked vehicles, titles, transfers and expenses. Upload PDF,
-            JPG, JPEG, PNG or HEIC up to 25 MB. Files are stored once and remain accessible from every linked record.
-          </p>
-          <AttachmentManager
-            entityType="customer"
-            entityId={customer.id}
-            initial={documents}
-            defaultCategory="other"
-            autoRefresh={false}
-            canDeletePermanent={isAdminRole(user.role)}
+        {activeTab === "deals" ? (
+          <CustomerDealsWorkspace
+            customerId={customer.id}
+            initialDeals={dealNumbers}
+            locations={dealLocations}
+            vehicles={vehicles.map((vehicle) => ({ id: vehicle.id, label: `${vehicle.year} ${vehicle.make} ${vehicle.model}`, vin: vehicle.vin }))}
+            titleTransactions={titleTransactions}
+            canEdit={canEditDeals}
+            defaultOpen={queryParams.newDeal === "1"}
           />
-        </section>
+        ) : null}
 
-        <section id="notes" className="card p-5">
-          <h2 className="text-base font-bold uppercase tracking-wide text-slate-900">Notes</h2>
-          {customer.notes ? (
-            <p className="mt-3 whitespace-pre-wrap rounded-lg bg-slate-50 px-3 py-2.5 text-sm text-slate-700">
-              {customer.notes}
-            </p>
-          ) : (
-            <p className="mt-3 text-sm text-slate-500">No notes yet. Use Edit Customer to add important information.</p>
-          )}
-        </section>
-      </div>
+        {activeTab === "vehicles" ? (
+          <CustomerVehiclesWorkspace
+            customerId={customer.id}
+            customerName={customer.name || customer.customer_number}
+            vehicles={vehicles}
+            canAssociate={canEditDeals}
+          />
+        ) : null}
 
-      <section id="activity" className="card mt-6 p-5">
-        <h2 className="text-base font-bold uppercase tracking-wide text-slate-900">Activity History</h2>
-        <p className="mt-1 text-xs text-slate-500">Chronological record of important customer-related activities.</p>
-        {activities.length === 0 ? (
-          <p className="mt-4 text-sm text-slate-500">No activity recorded yet.</p>
-        ) : (
-          <ol className="mt-4 space-y-3">
-            {activities.map((activity) => (
-              <li key={activity.id} className="flex gap-3 border-l-2 border-slate-200 pl-4">
-                <div className="min-w-0">
-                  <p className="text-sm text-slate-800">{activity.description}</p>
-                  <p className="mt-0.5 text-xs text-slate-500">
-                    {formatDateTime(activity.created_at)}
-                    {activity.actor_name ? ` · ${activity.actor_name}` : ""}
+        {activeTab === "transfers" ? (
+          <CustomerTransfersWorkspace
+            customerId={customer.id}
+            transfers={transfers as CustomerProfileTransfer[]}
+            deadlines={deadlines}
+          />
+        ) : null}
+
+        {activeTab === "documents" ? (
+          <>
+            <CustomerDocumentsWorkspace
+              customerId={customer.id}
+              initialDocuments={documentItems}
+              vehicles={vehicles.map((vehicle) => ({ id: vehicle.id, label: `${vehicle.year} ${vehicle.make} ${vehicle.model}`, vin: vehicle.vin }))}
+              canUpload={canUploadDocuments}
+            />
+            <section id="bmv-documents" className="card mt-5 p-4 sm:p-5" aria-label="BMV Workflows">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                <div>
+                  <h2 className="text-base font-bold uppercase tracking-wide text-slate-900">BMV Workflows</h2>
+                  <p className="mt-1 text-xs text-slate-500">
+                    BMV workflows associated with this customer and their vehicles. Open a workflow to view documents, notes and submission status.
                   </p>
                 </div>
-              </li>
-            ))}
-          </ol>
-        )}
-      </section>
+                <Link href={`/bmv-documents/workflows/new?customerId=${customer.id}`} className="btn-primary w-full text-center sm:w-auto">
+                  + Start BMV Workflow
+                </Link>
+              </div>
+              <BmvWorkflowSummaryList
+                workflows={bmvWorkflows}
+                showVehicle
+                emptyText="No BMV workflows are associated with this customer yet."
+              />
+            </section>
+          </>
+        ) : null}
+
+        {activeTab === "expenses" ? (
+          <CustomerExpensesWorkspace customerId={customer.id} expenses={expenses as CustomerProfileExpense[]} />
+        ) : null}
+
+        {activeTab === "notes" ? (
+          <CustomerNotesWorkspace
+            customerId={customer.id}
+            legacyNotes={customer.notes}
+            initialNotes={notes}
+            canEdit={canEditDeals}
+          />
+        ) : null}
+
+        {activeTab === "activity" ? <CustomerActivityTimeline activities={activities} /> : null}
+      </div>
     </div>
   );
 }

@@ -4,7 +4,7 @@ import { VEHICLE_STATUSES } from "./constants";
 import { logCustomerActivity } from "./customer-activity";
 import { linkCustomerVehicle } from "./customer-vehicles";
 import { query, withTransaction } from "./db";
-import { syncDealForVehicle } from "./deals";
+import { normalizeDealNumber, syncDealForVehicle } from "./deals";
 import { ensureLocation } from "./locations";
 import { locationScopeClause, type LocationScope } from "./location-filter";
 import { isUuid, normalizeVin, optionalText, text, validateVin } from "./validation";
@@ -53,6 +53,12 @@ export type Vehicle = {
   created_by: string | null;
   created_at: string;
   updated_at: string;
+  deleted_at: string | null;
+  deleted_by: string | null;
+  deleted_by_name: string | null;
+  archive_reason: string | null;
+  merged_into_vehicle_id: string | null;
+  duplicate_exception_reason: string | null;
 };
 
 export type VehicleOption = {
@@ -91,11 +97,13 @@ export type VehicleValues = {
 
 const SELECT = `
   SELECT v.id, v.vin, v.year, v.make, v.model, v.trim, v.body_style, v.exterior_color,
-         v.deal_number, v.deal_id, v.customer_id,
+         COALESCE(dl.deal_number, v.deal_number) AS deal_number, v.deal_id, v.customer_id,
          NULLIF(trim(concat_ws(' ', c.first_name, c.last_name)), '') AS customer_name,
          c.phone AS customer_phone,
          v.dealership_location_id, v.dealership_location, v.vehicle_location, v.status, v.notes,
          v.created_by, v.created_at, v.updated_at,
+         v.deleted_at, v.deleted_by, v.archive_reason, v.merged_into_vehicle_id, v.duplicate_exception_reason,
+         du.name AS deleted_by_name,
          t.id AS title_record_id, t.title_status, t.title_state, t.title_number,
          t.title_holder, t.title_location, t.date_received, t.date_sent, t.date_returned,
          t.tracking_number AS title_tracking_number, t.notes AS title_notes,
@@ -106,8 +114,10 @@ const SELECT = `
          latest.bmv_status AS latest_bmv_status, latest.earnings_status AS latest_earnings_status
     FROM vehicles v
     LEFT JOIN customers c ON c.id = v.customer_id
+    LEFT JOIN deals dl ON dl.id = v.deal_id
     LEFT JOIN title_records t ON t.vehicle_id = v.id AND t.deleted_at IS NULL
     LEFT JOIN users au ON au.id = t.assigned_employee_id
+    LEFT JOIN users du ON du.id = v.deleted_by
     LEFT JOIN LATERAL (
       SELECT s.bmv_status, e.status AS earnings_status
         FROM title_bmv_submissions s LEFT JOIN employee_title_earnings e ON e.submission_id = s.id
@@ -145,6 +155,7 @@ export type VehicleFilters = {
   repossessions?: boolean;
   wholesaleDealerTransfers?: boolean;
   sort?: string;
+  archived?: "exclude" | "only" | "include";
 };
 
 function buildWhere(filters: VehicleFilters) {
@@ -275,8 +286,9 @@ function buildWhere(filters: VehicleFilters) {
     const column = filters.aging === "overdue" ? "overdue_days" : filters.aging === "alert" ? "alert_days" : "warning_days";
     extra.push(`t.status_entered_at <= now() - ((SELECT ${column} FROM title_aging_settings WHERE id = 1) || ' days')::interval AND t.processing_status NOT IN ('completed','filed_stored')`);
   }
+  const archiveClause = filters.archived === "only" ? "v.deleted_at IS NOT NULL" : filters.archived === "include" ? "TRUE" : "v.deleted_at IS NULL";
   const where = `
-    WHERE v.deleted_at IS NULL
+    WHERE ${archiveClause}
     AND ($1 = '' OR
       v.vin ILIKE $1 OR regexp_replace(v.vin, '[[:space:]-]', '', 'g') ILIKE regexp_replace($1, '[[:space:]-]', '', 'g') OR
       v.make ILIKE $1 OR v.model ILIKE $1 OR COALESCE(v.trim, '') ILIKE $1 OR
@@ -344,10 +356,10 @@ export async function listVehicles(filters: VehicleFilters): Promise<{
   return { vehicles: rows, total, page, pageSize, totalPages: Math.max(1, Math.ceil(total / pageSize)) };
 }
 
-export async function getVehicle(id: string): Promise<Vehicle | null> {
+export async function getVehicle(id: string, options: { includeArchived?: boolean } = {}): Promise<Vehicle | null> {
   if (!isUuid(id)) return null;
   const rows = await query<Vehicle>(
-    `${SELECT} WHERE v.id = $1 AND v.deleted_at IS NULL LIMIT 1`,
+    `${SELECT} WHERE v.id = $1 ${options.includeArchived ? "" : "AND v.deleted_at IS NULL"} LIMIT 1`,
     [id],
   );
   return rows[0] ?? null;
@@ -438,6 +450,11 @@ export function validateVehicleInput(body: Record<string, unknown>): {
 
   const status = text(body.status) || "in_inventory";
   if (!VEHICLE_STATUSES.values.includes(status)) errors.status = "Select a valid vehicle status.";
+  // A retail sale must have a deal number so one deal record can be kept in sync.
+  // Inventory, pending and wholesale vehicles do not require a retail deal.
+  if (status === "sold" && !deal_number) {
+    errors.deal_number = "A sold vehicle needs a deal number.";
+  }
 
   const notes = limit(body.notes, "notes", "Notes", 5000);
 
@@ -485,10 +502,12 @@ export type ExistingVehicleMatch = {
   latest_title_transaction_date: string | null;
 };
 
-/** Finds an existing vehicle by VIN, including archived rows, without changing it. */
-export async function findVehicleByVin(vin: string): Promise<ExistingVehicleMatch | null> {
-  const rows = await query<ExistingVehicleMatch>(
-    `SELECT v.id, v.vin, v.year, v.make, v.model, v.status,
+async function findVehicleByVinWithClient(
+  client: PoolClient | null,
+  vin: string,
+): Promise<ExistingVehicleMatch | null> {
+  const normalized = vin.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const sql = `SELECT v.id, v.vin, v.year, v.make, v.model, v.status,
             COALESCE(l.name, v.dealership_location) AS dealership_location,
             v.dealership_location_id, v.deleted_at,
             t.id AS title_record_id, t.title_status,
@@ -499,17 +518,39 @@ export async function findVehicleByVin(vin: string): Promise<ExistingVehicleMatc
        FROM vehicles v
        LEFT JOIN title_records t ON t.vehicle_id = v.id AND t.deleted_at IS NULL
        LEFT JOIN locations l ON l.id = v.dealership_location_id
-      WHERE upper(v.vin) = upper($1)
-      ORDER BY v.created_at ASC
-      LIMIT 1`,
-    [vin],
-  );
+      WHERE regexp_replace(upper(v.vin), '[^A-Z0-9]', '', 'g') = $1
+      ORDER BY (v.deleted_at IS NULL) DESC, v.created_at ASC
+      LIMIT 1`;
+  const rows = client
+    ? (await client.query<ExistingVehicleMatch>(sql, [normalized])).rows
+    : await query<ExistingVehicleMatch>(sql, [normalized]);
   return rows[0] ?? null;
 }
 
-export async function createVehicle(values: VehicleValues, userId: string | null): Promise<string> {
+/** Finds an existing vehicle by VIN, including archived rows, without changing it. */
+export async function findVehicleByVin(vin: string): Promise<ExistingVehicleMatch | null> {
+  return findVehicleByVinWithClient(null, vin);
+}
+
+export async function createVehicle(
+  values: VehicleValues,
+  userId: string | null,
+  options: { duplicateExceptionReason?: string | null } = {},
+): Promise<string> {
+  const duplicateExceptionReason = (options.duplicateExceptionReason ?? "").trim().slice(0, 1000) || null;
   try {
     return await withTransaction(async (client) => {
+      const existingVehicle = await findVehicleByVinWithClient(client, values.vin);
+      if (existingVehicle && !duplicateExceptionReason) {
+        throw new ApiError(
+          409,
+          existingVehicle.deleted_at
+            ? "This VIN exists on an archived vehicle. Review the archived vehicle before creating another record."
+            : "This VIN already exists on file. Open the existing vehicle instead of creating a duplicate.",
+          { vin: "This VIN is already on file." },
+          { existingVehicle },
+        );
+      }
       await assertCustomer(client, values.customer_id);
       const dealershipLocation = await ensureLocation(client, values.dealership_location);
       const vehicleLocation = await ensureLocation(client, values.vehicle_location);
@@ -518,8 +559,8 @@ export async function createVehicle(values: VehicleValues, userId: string | null
         `INSERT INTO vehicles
            (vin, year, make, model, trim, body_style, exterior_color, deal_number, customer_id,
             dealership_location, vehicle_location, dealership_location_id, vehicle_location_id,
-            status, notes, created_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+            status, notes, created_by, duplicate_exception_reason, duplicate_exception_by, duplicate_exception_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
          RETURNING id`,
         [
           values.vin,
@@ -538,11 +579,14 @@ export async function createVehicle(values: VehicleValues, userId: string | null
           values.status,
           values.notes,
           userId,
+          duplicateExceptionReason,
+          duplicateExceptionReason ? userId : null,
+          duplicateExceptionReason ? new Date() : null,
         ],
       );
       const id = inserted.rows[0].id;
 
-      const dealId = await syncDealForVehicle(client, {
+      const dealSync = await syncDealForVehicle(client, {
         vehicleId: id,
         customerId: values.customer_id,
         dealId: values.deal_id,
@@ -550,15 +594,16 @@ export async function createVehicle(values: VehicleValues, userId: string | null
         locationId: dealershipLocation?.id ?? null,
         locationName: dealershipName,
         userId,
+        vehicleStatus: values.status,
       });
-      if (dealId) await client.query("UPDATE vehicles SET deal_id = $2 WHERE id = $1", [id, dealId]);
+      await client.query("UPDATE vehicles SET deal_id = $2, deal_number = $3 WHERE id = $1", [id, dealSync.dealId, dealSync.dealNumber]);
 
       await linkCustomerVehicle(client, id, values.customer_id, null);
 
       await client.query(
         `INSERT INTO title_records (vehicle_id, title_status, title_location, title_location_id, deal_number)
          VALUES ($1, 'waiting_to_receive', $2, $3, $4)`,
-        [id, dealershipName, dealershipLocation?.id ?? null, values.deal_number],
+        [id, dealershipName, dealershipLocation?.id ?? null, dealSync.dealNumber],
       );
       await client.query(
         `INSERT INTO title_transactions
@@ -574,9 +619,9 @@ export async function createVehicle(values: VehicleValues, userId: string | null
             actorId: userId,
             activityType: "vehicle.linked",
             description: `Vehicle ${values.year} ${values.make} ${values.model} (VIN ${values.vin}) added${
-              values.deal_number ? ` — deal ${values.deal_number}` : ""
+              dealSync.dealNumber ? ` — deal ${dealSync.dealNumber}` : ""
             } at ${dealershipName}.`,
-            metadata: { vehicleId: id, dealNumber: values.deal_number, dealershipLocation: dealershipName },
+            metadata: { vehicleId: id, dealNumber: dealSync.dealNumber, dealershipLocation: dealershipName },
           },
           client,
         );
@@ -584,7 +629,7 @@ export async function createVehicle(values: VehicleValues, userId: string | null
       return id;
     });
   } catch (error) {
-    if ((error as { code?: string; constraint?: string }).code === "23505" && (error as { constraint?: string }).constraint === "vehicles_vin_unique") {
+    if ((error as { code?: string; constraint?: string }).code === "23505" && ["vehicles_vin_unique", "vehicles_vin_active_unique"].includes((error as { constraint?: string }).constraint ?? "")) {
       const existingVehicle = await findVehicleByVin(values.vin);
       throw new ApiError(
         409,
@@ -599,7 +644,12 @@ export async function createVehicle(values: VehicleValues, userId: string | null
   }
 }
 
-export async function updateVehicle(id: string, values: VehicleValues, userId: string | null = null): Promise<void> {
+export async function updateVehicle(
+  id: string,
+  values: VehicleValues,
+  userId: string | null = null,
+  options: { confirmDealChange?: boolean } = {},
+): Promise<void> {
   if (!isUuid(id)) throw new ApiError(404, "Vehicle not found.");
   try {
     await withTransaction(async (client) => {
@@ -617,11 +667,24 @@ export async function updateVehicle(id: string, values: VehicleValues, userId: s
       }>(
         `SELECT id, customer_id, deal_number, deal_id, dealership_location, dealership_location_id,
                 year, make, model, vin
-           FROM vehicles WHERE id = $1 FOR UPDATE`,
+           FROM vehicles WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`,
         [id],
       );
       const existing = existingRows.rows[0];
       if (!existing) throw new ApiError(404, "Vehicle not found.");
+      const previousDealNumber = normalizeDealNumber(existing.deal_number);
+      const requestedDealNumber = normalizeDealNumber(values.deal_number);
+      const legacySameNumber = !values.deal_id && requestedDealNumber === previousDealNumber;
+      const dealRelationshipChanges = Boolean(existing.deal_id) && (
+        values.deal_id ? values.deal_id !== existing.deal_id : !legacySameNumber
+      );
+      if (dealRelationshipChanges && !options.confirmDealChange) {
+        throw new ApiError(
+          409,
+          "Confirm the deal change before saving. The vehicle is currently linked to a different deal.",
+          { deal_id: "Confirm the deal change.", deal_number: "Confirm the deal change." },
+        );
+      }
       await assertCustomer(client, values.customer_id);
       const dealershipLocation = await ensureLocation(client, values.dealership_location);
       const vehicleLocation = await ensureLocation(client, values.vehicle_location);
@@ -654,7 +717,7 @@ export async function updateVehicle(id: string, values: VehicleValues, userId: s
         ],
       );
 
-      const dealId = await syncDealForVehicle(client, {
+      const dealSync = await syncDealForVehicle(client, {
         vehicleId: id,
         customerId: values.customer_id,
         dealId: values.deal_id,
@@ -662,8 +725,10 @@ export async function updateVehicle(id: string, values: VehicleValues, userId: s
         locationId: dealershipLocation?.id ?? null,
         locationName: dealershipName,
         userId,
+        vehicleStatus: values.status,
       });
-      await client.query("UPDATE vehicles SET deal_id = $2 WHERE id = $1", [id, dealId]);
+      const effectiveDealNumber = dealSync.dealNumber;
+      await client.query("UPDATE vehicles SET deal_id = $2, deal_number = $3 WHERE id = $1", [id, dealSync.dealId, effectiveDealNumber]);
 
       // Carry deal number and initial dealership location into the title record.
       // A title that has already moved away from the old dealership keeps its
@@ -684,11 +749,87 @@ export async function updateVehicle(id: string, values: VehicleValues, userId: s
                     OR title_location_id = $5::uuid
                   THEN $6::uuid
                   ELSE title_location_id
+                END,
+                physical_location = CASE
+                  WHEN (NULLIF(btrim(COALESCE(title_location, '')), '') IS NULL
+                        OR title_location = $3
+                        OR title_location_id = $5::uuid)
+                   AND (NULLIF(btrim(COALESCE(physical_location, '')), '') IS NULL
+                        OR physical_location = $3
+                        OR physical_location = title_location)
+                  THEN $4
+                  ELSE physical_location
+                END,
+                physical_location_verified = CASE
+                  WHEN (NULLIF(btrim(COALESCE(title_location, '')), '') IS NULL
+                        OR title_location = $3
+                        OR title_location_id = $5::uuid)
+                   AND (NULLIF(btrim(COALESCE(physical_location, '')), '') IS NULL
+                        OR physical_location = $3
+                        OR physical_location = title_location)
+                   AND physical_location IS DISTINCT FROM $4
+                  THEN false
+                  ELSE physical_location_verified
+                END,
+                physical_location_verified_at = CASE
+                  WHEN (NULLIF(btrim(COALESCE(title_location, '')), '') IS NULL
+                        OR title_location = $3
+                        OR title_location_id = $5::uuid)
+                   AND (NULLIF(btrim(COALESCE(physical_location, '')), '') IS NULL
+                        OR physical_location = $3
+                        OR physical_location = title_location)
+                   AND physical_location IS DISTINCT FROM $4
+                  THEN NULL
+                  ELSE physical_location_verified_at
+                END,
+                physical_location_verified_by = CASE
+                  WHEN (NULLIF(btrim(COALESCE(title_location, '')), '') IS NULL
+                        OR title_location = $3
+                        OR title_location_id = $5::uuid)
+                   AND (NULLIF(btrim(COALESCE(physical_location, '')), '') IS NULL
+                        OR physical_location = $3
+                        OR physical_location = title_location)
+                   AND physical_location IS DISTINCT FROM $4
+                  THEN NULL
+                  ELSE physical_location_verified_by
+                END,
+                physical_location_verified_by_name = CASE
+                  WHEN (NULLIF(btrim(COALESCE(title_location, '')), '') IS NULL
+                        OR title_location = $3
+                        OR title_location_id = $5::uuid)
+                   AND (NULLIF(btrim(COALESCE(physical_location, '')), '') IS NULL
+                        OR physical_location = $3
+                        OR physical_location = title_location)
+                   AND physical_location IS DISTINCT FROM $4
+                  THEN NULL
+                  ELSE physical_location_verified_by_name
+                END,
+                physical_location_verification_notes = CASE
+                  WHEN (NULLIF(btrim(COALESCE(title_location, '')), '') IS NULL
+                        OR title_location = $3
+                        OR title_location_id = $5::uuid)
+                   AND (NULLIF(btrim(COALESCE(physical_location, '')), '') IS NULL
+                        OR physical_location = $3
+                        OR physical_location = title_location)
+                   AND physical_location IS DISTINCT FROM $4
+                  THEN NULL
+                  ELSE physical_location_verification_notes
+                END,
+                physical_location_verification_attachment_id = CASE
+                  WHEN (NULLIF(btrim(COALESCE(title_location, '')), '') IS NULL
+                        OR title_location = $3
+                        OR title_location_id = $5::uuid)
+                   AND (NULLIF(btrim(COALESCE(physical_location, '')), '') IS NULL
+                        OR physical_location = $3
+                        OR physical_location = title_location)
+                   AND physical_location IS DISTINCT FROM $4
+                  THEN NULL
+                  ELSE physical_location_verification_attachment_id
                 END
           WHERE vehicle_id = $1`,
         [
           id,
-          values.deal_number,
+          effectiveDealNumber,
           existing.dealership_location,
           dealershipName,
           existing.dealership_location_id,
@@ -717,28 +858,28 @@ export async function updateVehicle(id: string, values: VehicleValues, userId: s
               actorId: userId,
               activityType: "vehicle.linked",
               description: `Vehicle ${values.year} ${values.make} ${values.model} (VIN ${values.vin}) linked${
-                values.deal_number ? ` — deal ${values.deal_number}` : ""
+                effectiveDealNumber ? ` — deal ${effectiveDealNumber}` : ""
               }.`,
-              metadata: { vehicleId: id, dealNumber: values.deal_number },
+              metadata: { vehicleId: id, dealNumber: effectiveDealNumber },
             },
             client,
           );
         }
-      } else if (values.customer_id && existing.deal_number !== values.deal_number) {
+      } else if (values.customer_id && previousDealNumber !== (effectiveDealNumber ?? "")) {
         await logCustomerActivity(
           {
             customerId: values.customer_id,
             actorId: userId,
             activityType: "deal.updated",
-            description: `Deal number for VIN ${values.vin} changed from ${existing.deal_number || "—"} to ${values.deal_number || "—"}.`,
-            metadata: { vehicleId: id, dealNumber: values.deal_number },
+            description: `Deal number for VIN ${values.vin} changed from ${existing.deal_number || "—"} to ${effectiveDealNumber || "—"}.`,
+            metadata: { vehicleId: id, dealNumber: effectiveDealNumber },
           },
           client,
         );
       }
     });
   } catch (error) {
-    if ((error as { code?: string; constraint?: string }).code === "23505" && (error as { constraint?: string }).constraint === "vehicles_vin_unique") {
+    if ((error as { code?: string; constraint?: string }).code === "23505" && ["vehicles_vin_unique", "vehicles_vin_active_unique"].includes((error as { constraint?: string }).constraint ?? "")) {
       const existingVehicle = await findVehicleByVin(values.vin);
       throw new ApiError(
         409,

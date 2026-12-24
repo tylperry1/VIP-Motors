@@ -275,7 +275,7 @@ export async function importBulkVin(
               dealership_location, vehicle_location, dealership_location_id, vehicle_location_id,
               status, notes, created_by)
            VALUES ($1, $2, $3, $4, $5, $6, $7, $7, $8, $8, 'in_inventory', NULL, $9)
-           ON CONFLICT (upper(vin)) DO NOTHING
+           ON CONFLICT (upper(vin)) WHERE deleted_at IS NULL AND duplicate_exception_reason IS NULL DO NOTHING
            RETURNING id`,
           [
             row.vin,

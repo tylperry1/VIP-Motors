@@ -45,8 +45,10 @@ export type WorkspaceMovement = {
   id: string;
   previousLocation: string;
   newLocation: string;
+  locationType: string | null;
   previousCustodian: string;
   newCustodian: string;
+  custodianType: string | null;
   custodian: string;
   movedAt: string;
   reason: string;
@@ -131,8 +133,12 @@ export type VehicleWorkspaceTransaction = {
   currentStageLabel: string;
   holder: string;
   physicalLocation: string;
+  physicalLocationType: string | null;
+  physicalLocationDetails: Record<string, unknown> | null;
   physicalLocationVerified: boolean;
   custodian: string;
+  custodianType: string | null;
+  custodianDetails: Record<string, unknown> | null;
   nextAction: string;
   recommendedNextAction: string;
   nextActionIsOverride: boolean;
@@ -429,7 +435,23 @@ export function buildVehicleWorkspaceTransactions(input: {
               : bmvStatus === "approved"
                 ? "awaiting_return"
                 : "completed";
-    const physicalLocation = insurance?.physicalTitleLocation || tx.new_location || (isLatest ? bundle.vehicle.physical_location : null) || "Unknown Location";
+    const txPhysicalLocation = tx.physical_location || tx.new_location;
+    const physicalLocation = insurance?.physicalTitleLocation || txPhysicalLocation || (isLatest ? bundle.vehicle.physical_location : null) || "Unknown Location";
+    const physicalLocationType = insurance
+      ? null
+      : tx.physical_location_type || (isLatest && !txPhysicalLocation ? bundle.vehicle.physical_location_type ?? null : null);
+    const physicalLocationDetails = insurance
+      ? null
+      : tx.physical_location_details || (isLatest && !txPhysicalLocation ? bundle.vehicle.physical_location_details ?? null : null);
+    const custodian = insurance?.physicalTitleLocation
+      ? bundle.vehicle.physical_custodian || "—"
+      : tx.physical_custodian || tx.received_by || tx.new_holder || bundle.vehicle.physical_custodian || "—";
+    const custodianType = insurance
+      ? null
+      : tx.physical_custodian_type || (isLatest && !tx.physical_custodian ? bundle.vehicle.physical_custodian_type ?? null : null);
+    const custodianDetails = insurance
+      ? null
+      : tx.physical_custodian_details || (isLatest && !tx.physical_custodian ? bundle.vehicle.physical_custodian_details ?? null : null);
     const locationVerified = insurance
       ? Boolean(insurance.physicalTitleLocation && !/unknown|needs verification/i.test(insurance.physicalTitleLocation))
       : isLatest
@@ -488,8 +510,10 @@ export function buildVehicleWorkspaceTransactions(input: {
       id: movement.id,
       previousLocation: movement.previous_location || "Unknown Location",
       newLocation: movement.new_location,
+      locationType: movement.location_type || null,
       previousCustodian: movement.previous_custodian || "—",
       newCustodian: movement.new_custodian || movement.received_by_name || "—",
+      custodianType: movement.custodian_type || null,
       custodian: movement.new_custodian || movement.received_by_name || "—",
       movedAt: movement.moved_at,
       reason: movement.reason,
@@ -612,8 +636,12 @@ export function buildVehicleWorkspaceTransactions(input: {
       currentStageLabel: engine.stageLabel,
       holder: insurance?.currentTitleHolder || tx.new_holder || tx.previous_holder || bundle.vehicle.title_holder || "—",
       physicalLocation,
+      physicalLocationType,
+      physicalLocationDetails,
       physicalLocationVerified: locationVerified,
-      custodian: insurance?.physicalTitleLocation ? bundle.vehicle.physical_custodian || "—" : tx.received_by || tx.new_holder || bundle.vehicle.physical_custodian || "—",
+      custodian,
+      custodianType,
+      custodianDetails,
       nextAction: tx.next_required_action || engine.action,
       recommendedNextAction: engine.recommendedAction,
       nextActionIsOverride: Boolean(tx.next_required_action) || engine.isOverride,

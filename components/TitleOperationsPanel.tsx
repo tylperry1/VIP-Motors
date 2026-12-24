@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Badge } from "./Badge";
+import { TitleCustodyTransfer } from "./TitleCustodyTransfer";
 import { AlertIcon, CheckCircleIcon, XIcon } from "./Icons";
 import {
   BMV_SUBMISSION_STATUSES,
@@ -14,6 +15,7 @@ import {
   TITLE_TRANSACTION_CATEGORIES,
 } from "@/lib/constants";
 import { formatDate, formatDateTime, formatMoney, todayIso } from "@/lib/format";
+import { formatCustodyDetails, formatCustodyLocation } from "@/lib/title-custody";
 import { GUIDED_STAGES, workflowStageForStatus } from "@/lib/next-action-engine";
 import type { TitleOperationsBundle } from "@/lib/title-operations";
 
@@ -296,6 +298,20 @@ export function TitleOperationsPanel({
       received_by_name: form.get("received_by_name") || null,
       handoff_required: form.get("handoff_required") === "on",
     }, "Title movement recorded.");
+    if (ok) event.currentTarget.reset();
+  }
+
+  async function verifyLocation(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const ok = await postAction(
+      {
+        action: "verify_location",
+        verification_notes: form.get("verification_notes") || null,
+        attachment_id: form.get("attachment_id") || null,
+      },
+      "Physical title location verified.",
+    );
     if (ok) event.currentTarget.reset();
   }
 
@@ -1010,17 +1026,82 @@ export function TitleOperationsPanel({
         className="mt-4 space-y-4"
         hidden={tab !== "activity"}
       >
+          <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Location &amp; History</h4>
           <dl className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-3">
-            <Field label="Current physical location">{v.physical_location || "Unknown / Needs Verification"}</Field>
-            <Field label="Current custodian">{v.physical_custodian || "—"}</Field>
+            <Field label="Current physical location">
+              {formatCustodyLocation(v.physical_location, v.physical_location_type, v.physical_location_details)}
+              {formatCustodyDetails(v.physical_location_details) ? (
+                <span className="block text-[11px] text-slate-500">{formatCustodyDetails(v.physical_location_details)}</span>
+              ) : null}
+            </Field>
+            <Field label="Current custodian">
+              {v.physical_custodian || "—"}
+              {formatCustodyDetails(v.physical_custodian_details) ? (
+                <span className="block text-[11px] text-slate-500">{formatCustodyDetails(v.physical_custodian_details)}</span>
+              ) : null}
+            </Field>
             <Field label="Last movement">{v.physical_location_updated_at ? formatDateTime(String(v.physical_location_updated_at)) : "—"}</Field>
             <Field label="Previous location">{v.previous_physical_location || "—"}</Field>
             <Field label="Previous custodian">{v.previous_physical_custodian || "—"}</Field>
-            <Field label="Verification">{v.physical_location_verified ? "Verified" : "Needs acknowledgment / verification"}</Field>
+            <Field label="Verification">
+              {v.physical_location_verified ? "Verified" : "Needs acknowledgment / verification"}
+              {v.physical_location_verified ? (
+                <span className="block text-[11px] text-slate-500">
+                  {v.physical_location_verified_at ? formatDateTime(String(v.physical_location_verified_at)) : "Time not recorded"}
+                  {v.physical_location_verified_by_name ? ` · ${v.physical_location_verified_by_name}` : ""}
+                  {v.physical_location_verification_notes ? ` · ${v.physical_location_verification_notes}` : ""}
+                </span>
+              ) : null}
+            </Field>
           </dl>
 
+          {canEdit && !v.physical_location_verified ? (
+            <div className="rounded-xl border border-slate-200 bg-white p-3">
+              <h5 className="text-xs font-semibold text-slate-700">Verify physical title location</h5>
+              {!v.physical_location || /unknown|needs verification/i.test(v.physical_location) ? (
+                <p className="mt-1 text-xs text-slate-500">Record where the paper title physically is before you verify the location.</p>
+              ) : (
+                <form onSubmit={verifyLocation} className="mt-2 grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div className="sm:col-span-2">
+                    <label htmlFor="verify-notes" className="label">Verification evidence or notes</label>
+                    <input id="verify-notes" name="verification_notes" className="input" required placeholder="e.g. Seen in Title Safe with Tyler on 12/23" />
+                  </div>
+                  <div>
+                    <label htmlFor="verify-attachment" className="label">Evidence document (optional)</label>
+                    <select id="verify-attachment" name="attachment_id" className="input" defaultValue="">
+                      <option value="">No document</option>
+                      {bundle.attachments.map((file) => (
+                        <option key={file.id} value={file.id}>{file.original_filename}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="sm:col-span-3">
+                    <button type="submit" className="btn-primary" disabled={busy}>
+                      {busy ? "Saving…" : `Verify title is at ${formatCustodyLocation(v.physical_location, v.physical_location_type, v.physical_location_details)}`}
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+          ) : null}
+
           {canEdit ? (
-            <form onSubmit={addMovement} className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50/50 p-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="rounded-xl border border-slate-200 bg-white p-3">
+              <TitleCustodyTransfer
+                vehicleId={vehicleId}
+                currentLocation={v.physical_location}
+                currentCustodian={v.physical_custodian}
+                currentLocationType={v.physical_location_type}
+                canEdit={canEdit}
+                onSaved={async () => { await refreshBundle(); }}
+              />
+            </div>
+          ) : null}
+
+          {canEdit ? (
+            <details className="rounded-xl border border-slate-200 bg-slate-50/50 p-3">
+              <summary className="cursor-pointer text-xs font-semibold text-slate-700">Advanced movement form</summary>
+            <form onSubmit={addMovement} className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <div>
                 <label htmlFor="mv-location" className="label">New physical location</label>
                 <select id="mv-location" name="new_location" className="input" required defaultValue="">
@@ -1084,6 +1165,7 @@ export function TitleOperationsPanel({
                 </div>
               </div>
             </form>
+            </details>
           ) : null}
 
           <div>
@@ -1099,7 +1181,7 @@ export function TitleOperationsPanel({
                       <span className="text-slate-500">{formatDateTime(movement.moved_at)}</span>
                     </div>
                     <p className="mt-1 text-slate-600">
-                      Released by {movement.released_by_name || "—"} · Received by {movement.received_by_name || movement.new_custodian || "—"}
+                      Released by {movement.released_by_name || "—"} · Received by {movement.received_by_name || movement.new_custodian || "—"} · Recorded by {movement.created_by_name || "—"}
                       {movement.vin ? ` · VIN ${movement.vin}` : ""}
                     </p>
                     <p className="mt-0.5 text-slate-700">Reason: {movement.reason}</p>

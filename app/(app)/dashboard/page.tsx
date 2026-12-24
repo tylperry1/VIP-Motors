@@ -30,7 +30,7 @@ import { isAdminRole, roleLabel } from "@/lib/roles";
 import { EXPENSE_STATUSES, TITLE_TRANSACTION_CATEGORIES } from "@/lib/constants";
 import { formatDaysRemaining } from "@/lib/title-deadline-calc";
 import { getTitleDeadlineDashboard } from "@/lib/title-deadlines";
-import { getTitleOperationsDashboard } from "@/lib/title-operations";
+import { getTitleEmployeeWorkload, getTitleOperationsDashboard } from "@/lib/title-operations";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Dashboard" };
@@ -62,7 +62,7 @@ export default async function DashboardPage() {
   const showTitleCompensation = canViewTitleCompensation(access);
   const canEditAging = accessHas(access, "administration:edit");
 
-  const [data, deadlineDashboard, earnings, recentEarnings, titleOps, titleRows, activity, insuranceSummary, ownExpenseList, ownExpenseSummary] = await Promise.all([
+  const [data, deadlineDashboard, earnings, recentEarnings, titleOps, titleRows, activity, insuranceSummary, ownExpenseList, ownExpenseSummary, titleWorkload] = await Promise.all([
     getDashboardData(user, location.scope),
     canSeeTransfers ? getTitleDeadlineDashboard(location.scope, 8).catch(() => null) : Promise.resolve(null),
     getEarningsDashboard({
@@ -99,6 +99,9 @@ export default async function DashboardPage() {
           pendingCount: 0,
         }))
       : Promise.resolve({ approvedOutstanding: 0, approvedCount: 0, pendingCount: 0 }),
+    isSupervisor && canSeeVehicles
+      ? getTitleEmployeeWorkload(location.scope).catch(() => [])
+      : Promise.resolve([]),
   ]);
 
   const priority = buildDashboardPriority({
@@ -320,6 +323,11 @@ export default async function DashboardPage() {
             title="Title Pipeline"
             subtitle="Click a stage to open Vehicles & Titles with that filter. Operational indicators are separate from customer deadlines."
             summary={titleOpsSummary}
+            action={
+              <Link href="/title-reconciliation" className="btn-tertiary btn-sm">
+                Custody reconciliation
+              </Link>
+            }
           >
             <div className="p-3 sm:p-4">
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6" data-title-pipeline="1">
@@ -378,6 +386,35 @@ export default async function DashboardPage() {
                   ))}
                 </div>
               </div>
+              {isSupervisor ? (
+                <div className="mt-3 border-t border-slate-100 pt-3" data-team-workload="1">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-xs font-bold uppercase tracking-wide text-slate-500">Team workload</h3>
+                    <span className="text-[11px] text-slate-500">Open title work in your locations · {location.label}</span>
+                  </div>
+                  {titleWorkload.length === 0 ? (
+                    <p className="mt-2 text-xs text-slate-500">No open title work in this location scope.</p>
+                  ) : (
+                    <ul className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                      {titleWorkload.map((member) => (
+                        <li key={member.employeeId ?? "unassigned"}>
+                          <Link
+                            href={member.employeeId ? `/vehicles?assignedEmployeeId=${member.employeeId}` : "/vehicles"}
+                            className="flex min-h-[44px] items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs hover:border-brand-300 hover:bg-white"
+                          >
+                            <span className="min-w-0 truncate font-semibold text-slate-800">{member.employeeName}</span>
+                            <span className="shrink-0 text-right text-[11px] text-slate-500">
+                              <strong className="text-slate-900">{member.openTitles}</strong> open
+                              {member.overdueFollowUps > 0 ? ` · ${member.overdueFollowUps} overdue` : ""}
+                              {member.unverifiedCustody > 0 ? ` · ${member.unverifiedCustody} unverified` : ""}
+                            </span>
+                          </Link>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              ) : null}
               <div className="mt-3 border-t border-slate-100 pt-3">
                 <TitleAgingSettingsForm initial={titleOps.settings} canEdit={canEditAging} />
               </div>
@@ -418,7 +455,7 @@ export default async function DashboardPage() {
               </div>
 
               <p className="mt-2 text-[11px] text-slate-500">
-                Customer deadlines · Waiting on customer: {deadlineDashboard.counts.waitingOnCustomer} · Completed: {deadlineDashboard.counts.completed}
+                Customer deadlines · Waiting on Customer: {deadlineDashboard.counts.waitingOnCustomer} · Completed: {deadlineDashboard.counts.completed}
               </p>
               <h3 className="mt-3 text-xs font-bold uppercase tracking-wide text-slate-500">Top 3 Upcoming or Overdue Customer Deadlines</h3>
               {upcomingDeadlines.length === 0 ? (

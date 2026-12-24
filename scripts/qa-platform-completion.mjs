@@ -713,7 +713,7 @@ async function main() {
   must("Master Admin creates a user through the API", tempCreate.status === 201 && Boolean(tempCreate.data?.user?.id && tempCreate.data?.invitationUrl), `${tempCreate.status} ${JSON.stringify(tempCreate.data).slice(0, 240)}`);
   const tempUserId = tempCreate.data.user.id;
   seeded.tempUserIds.push(tempUserId);
-  const baseOrigin = new URL(BASE_URL).origin;
+  const baseOrigin = new URL(process.env.APP_URL || BASE_URL).origin;
   check(
     "Invitation link uses the configured application origin",
     new URL(tempCreate.data.invitationUrl).origin === baseOrigin,

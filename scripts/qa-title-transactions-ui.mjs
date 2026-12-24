@@ -60,12 +60,17 @@ async function main() {
   }
   const txRows = (
     await pool.query(
-      `SELECT t.id FROM title_transactions t WHERE t.vehicle_id = $1 ORDER BY t.created_at DESC, t.id`,
+      `SELECT t.id, t.processing_status FROM title_transactions t WHERE t.vehicle_id = $1 ORDER BY t.created_at DESC, t.id`,
       [vehicle.id],
     )
   ).rows;
   const txIds = txRows.map((row) => row.id);
   const txCount = txIds.length;
+  // Use an active transaction for the workspace actions check; a completed
+  // transaction correctly shows "No further action" and has no primary button.
+  const deepTxId = (
+    txRows.find((row) => !["completed", "cancelled"].includes(String(row.processing_status))) ?? txRows[0]
+  ).id;
 
   const page = await getPage(admin.cookie, `/vehicles/${vehicle.id}?tab=title-transactions`);
   const html = page.text;
@@ -95,9 +100,9 @@ async function main() {
   check("Every database transaction appears in the list", txIds.every((id) => html.includes(`data-transaction-row="${id}"`) && html.includes(`data-transaction-select="${id}"`)), "transaction row missing");
   check("Side panel is closed on initial load", /data-transaction-panel="closed"/.test(html) && countMatches(html, "data-transaction-workspace=") === 1, "panel state mismatch");
 
-  const deep = await getPage(admin.cookie, `/vehicles/${vehicle.id}?tab=title-transactions&tx=${txIds[0]}`);
+  const deep = await getPage(admin.cookie, `/vehicles/${vehicle.id}?tab=title-transactions&tx=${deepTxId}`);
   const deepHtml = deep.text;
-  check("Transaction deep link opens the side panel for that transaction", deep.status === 200 && /data-transaction-panel="open"/.test(deepHtml) && countMatches(deepHtml, "data-transaction-workspace=") === 1 && deepHtml.includes(`data-transaction-workspace="${txIds[0]}"`), "deep link workspace mismatch");
+  check("Transaction deep link opens the side panel for that transaction", deep.status === 200 && /data-transaction-panel="open"/.test(deepHtml) && countMatches(deepHtml, "data-transaction-workspace=") === 1 && deepHtml.includes(`data-transaction-workspace="${deepTxId}"`), "deep link workspace mismatch");
   check("Workspace has all required tabs", ["overview", "documents", "bmv", "location", "activity", "earnings"].every((key) => deepHtml.includes(`data-transaction-tab="${key}"`)), "workspace tab missing");
   check("Next required action and primary action are present", deepHtml.includes("data-transaction-next-action") && deepHtml.includes("data-transaction-primary-action") && /Next required action/i.test(deepHtml), "next action missing");
   check("Documents, BMV, custody, advanced and update sections are present", ["data-transaction-document-summary", "data-transaction-bmv", "data-transaction-location", "data-transaction-advanced", "data-transaction-update"].every((needle) => deepHtml.includes(needle)), "workspace section missing");

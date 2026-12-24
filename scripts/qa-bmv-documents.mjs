@@ -645,7 +645,7 @@ async function main() {
       vehiclePage.html.includes(`/bmv-documents/workflows/${inWorkflowId}`),
     `status ${vehiclePage.status}`,
   );
-  const customerPage = await getPage(adminCookie, `/customers/${customer.id}`);
+  const customerPage = await getPage(adminCookie, `/customers/${customer.id}?tab=documents`);
   check(
     "Customer page shows associated BMV workflow with direct link",
     customerPage.status === 200 &&

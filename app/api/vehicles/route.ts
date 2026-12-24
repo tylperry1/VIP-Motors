@@ -9,6 +9,7 @@ import {
   validateVehicleInput,
 } from "@/lib/vehicles";
 import { requireAccess } from "@/lib/access";
+import { canCreateDuplicateVinException } from "@/lib/vehicle-permissions";
 
 export const dynamic = "force-dynamic";
 
@@ -67,7 +68,20 @@ export async function POST(request: Request) {
         });
       }
     }
-    const id = await createVehicle(result.values, user.id);
+    let duplicateExceptionReason: string | null = null;
+    if (body.duplicate_exception === true || body.duplicate_exception === "true") {
+      if (!canCreateDuplicateVinException(user.role)) {
+        throw new ApiError(403, "Only managers and administrators can approve a duplicate VIN exception.");
+      }
+      const reason = typeof body.duplicate_exception_reason === "string" ? body.duplicate_exception_reason.trim() : "";
+      if (reason.length < 8) {
+        throw new ApiError(400, "Enter a documented reason for the duplicate VIN exception.", {
+          duplicate_exception_reason: "Enter at least 8 characters.",
+        });
+      }
+      duplicateExceptionReason = reason;
+    }
+    const id = await createVehicle(result.values, user.id, { duplicateExceptionReason });
     return Response.json({ vehicle: { id } }, { status: 201 });
   });
 }

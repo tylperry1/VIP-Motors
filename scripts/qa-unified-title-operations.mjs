@@ -189,6 +189,7 @@ async function main() {
   check("Unknown-location exception can be resolved with notes", unknownResolved.status === 200 && unknownResolved.data?.exception?.status === "resolved", `${unknownResolved.status} ${JSON.stringify(unknownResolved.data)}`);
   const moveFound = await req(admin.cookie, `/api/vehicles/${vehicleId}/title-operations`, "POST", {
     action: "movement", new_location: "Title Processing Desk", new_custodian: `Custodian ${suffix}`, reason: "Title located and returned to desk", notes: "QA verified",
+    verify_location: true, verification_notes: "QA verified title at the processing desk",
   });
   check("Verified movement records the correction", moveFound.status === 201 && moveFound.data?.bundle?.vehicle?.physical_location_verified === true, `${moveFound.status} ${JSON.stringify(moveFound.data?.bundle?.vehicle)}`);
 

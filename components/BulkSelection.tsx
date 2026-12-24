@@ -22,8 +22,9 @@ type BulkSelectionContextValue = {
   toggle: (id: string) => void;
   toggleAll: () => void;
   clearSelection: () => void;
-  openConfirm: () => void;
+  openConfirm: (mode?: "archive" | "delete" | "both") => void;
   items: BulkSelectionItem[];
+  recordType: BulkRecordType;
 };
 
 const BulkSelectionContext = createContext<BulkSelectionContextValue | null>(null);
@@ -65,6 +66,7 @@ export function BulkSelectionProvider({
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState<"archive" | "delete" | null>(null);
+  const [dialogMode, setDialogMode] = useState<"archive" | "delete" | "both">("both");
   const [acknowledged, setAcknowledged] = useState(false);
   const [deleteText, setDeleteText] = useState("");
 
@@ -122,9 +124,10 @@ export function BulkSelectionProvider({
 
   const clearSelection = useCallback(() => setSelected(new Set()), []);
 
-  const openConfirm = useCallback(async () => {
+  const openConfirm = useCallback(async (mode: "archive" | "delete" | "both" = "both") => {
     const ids = itemIds.filter((id) => selected.has(id));
     if (ids.length === 0) return;
+    setDialogMode(recordType === "vehicle" ? "archive" : mode);
     setDialogOpen(true);
     setPreview(null);
     setPreviewError(null);
@@ -210,6 +213,7 @@ export function BulkSelectionProvider({
     clearSelection,
     openConfirm,
     items,
+    recordType,
   };
 
   const recordNoun = preview
@@ -374,7 +378,7 @@ export function BulkSelectionProvider({
               <button type="button" className="btn-secondary w-full sm:w-auto" onClick={closeDialog} disabled={busy}>
                 Cancel
               </button>
-              {preview.canArchive ? (
+              {preview.canArchive && dialogMode !== "delete" ? (
                 <button
                   type="button"
                   className="btn-primary w-full sm:w-auto"
@@ -386,7 +390,7 @@ export function BulkSelectionProvider({
               ) : null}
             </div>
 
-            {preview.adminCanDelete ? (
+            {preview.adminCanDelete && dialogMode !== "archive" ? (
               <div className="rounded-lg border border-red-200 bg-red-50/60 p-3">
                 <p className="text-sm font-bold text-red-900">Administrator: permanent deletion</p>
                 <p className="mt-1 text-xs text-red-800">
@@ -428,9 +432,10 @@ export function BulkSelectionProvider({
 }
 
 export function BulkActionBar() {
+  const router = useRouter();
   const ctx = useBulkSelection();
   if (!ctx || !ctx.enabled) return null;
-  const { active, setActive, selectedCount, allSelected, toggleAll, clearSelection, openConfirm, items, selectedIds } =
+  const { active, setActive, selectedCount, allSelected, toggleAll, clearSelection, openConfirm, items, selectedIds, recordType } =
     ctx;
 
   if (!active && items.length === 0) return null;
@@ -439,8 +444,74 @@ export function BulkActionBar() {
     return (
       <div className="mt-4 flex justify-end">
         <button type="button" className="btn-secondary w-full sm:w-auto" onClick={() => setActive(true)}>
-          Select Records
+          {recordType === "vehicle" ? "Select Vehicles" : "Select Records"}
         </button>
+      </div>
+    );
+  }
+
+  if (recordType === "vehicle") {
+    const mergeHref = `/vehicles/merge?ids=${encodeURIComponent(selectedIds.join(","))}`;
+    return (
+      <div
+        className="sticky top-[calc(3.75rem+env(safe-area-inset-top))] z-30 mt-4 rounded-xl border border-brand-200 bg-white/95 p-3 shadow-lg backdrop-blur"
+        role="region"
+        aria-label="Vehicle bulk actions"
+      >
+        <div className="flex flex-col gap-3">
+          <div className="flex items-center gap-2.5">
+            <span className="inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-full bg-brand-600 px-2 text-sm font-bold text-white">
+              {selectedCount}
+            </span>
+            <div>
+              <p className="text-sm font-bold text-slate-900" aria-live="polite">
+                {selectedCount} vehicle{selectedCount === 1 ? "" : "s"} selected
+              </p>
+              <p className="hidden text-xs text-slate-500 sm:block">
+                Archive, review for duplicates, or start a controlled merge. Each action has its own confirmation.
+              </p>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 gap-2 min-[420px]:grid-cols-2 sm:flex sm:flex-wrap sm:justify-end">
+            <button type="button" className="btn-secondary w-full sm:w-auto" onClick={toggleAll}>
+              {allSelected ? "Clear all" : "Select All"}
+            </button>
+            <button
+              type="button"
+              className="btn-secondary w-full sm:w-auto"
+              onClick={() => {
+                clearSelection();
+                setActive(false);
+              }}
+            >
+              Cancel Selection
+            </button>
+            <button
+              type="button"
+              className="btn-secondary w-full sm:w-auto"
+              onClick={() => router.push(mergeHref)}
+              disabled={selectedCount === 0}
+            >
+              Review Potential Duplicates
+            </button>
+            <button
+              type="button"
+              className="btn-secondary w-full sm:w-auto"
+              onClick={() => router.push(mergeHref)}
+              disabled={selectedCount < 2}
+            >
+              Merge Duplicate Vehicles
+            </button>
+            <button
+              type="button"
+              className="btn-primary w-full sm:w-auto"
+              onClick={() => void openConfirm("archive")}
+              disabled={selectedCount === 0}
+            >
+              Archive Selected Vehicles
+            </button>
+          </div>
+        </div>
       </div>
     );
   }

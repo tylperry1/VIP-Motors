@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Badge } from "./Badge";
+import { TitleCustodyTransfer } from "./TitleCustodyTransfer";
 import {
   BMV_SUBMISSION_STATUSES,
   INSURANCE_SETTLEMENT_STATUSES,
@@ -11,6 +12,7 @@ import {
   TITLE_PROCESSING_STATUSES,
 } from "@/lib/constants";
 import { formatDate, formatDateTime, formatMoney } from "@/lib/format";
+import { formatCustodyDetails, formatCustodyLocation } from "@/lib/title-custody";
 import type { VehicleWorkspaceTransaction, WorkspaceInsurance } from "@/lib/vehicle-workspace";
 
 type WorkspaceTab = "overview" | "documents" | "bmv" | "location" | "activity" | "earnings";
@@ -1000,8 +1002,18 @@ export function TransactionWorkspaceList({
                     )}
                     {current.partyType ? <span className="text-slate-500"> ({current.partyType})</span> : null}
                   </Field>
-                  <Field label="Physical title location">{current.physicalLocation}</Field>
-                  <Field label="Current custodian">{current.custodian}</Field>
+                  <Field label="Physical title location">
+                    {formatCustodyLocation(current.physicalLocation, current.physicalLocationType, current.physicalLocationDetails)}
+                    {formatCustodyDetails(current.physicalLocationDetails) ? (
+                      <span className="block text-[11px] text-slate-500">{formatCustodyDetails(current.physicalLocationDetails)}</span>
+                    ) : null}
+                  </Field>
+                  <Field label="Current custodian">
+                    {current.custodian}
+                    {formatCustodyDetails(current.custodianDetails) ? (
+                      <span className="block text-[11px] text-slate-500">{formatCustodyDetails(current.custodianDetails)}</span>
+                    ) : null}
+                  </Field>
                   <Field label="Current processing stage">{current.currentStageLabel}</Field>
                   <Field label="Follow-up date">{current.followUpDate ? formatDate(current.followUpDate) : "—"}</Field>
                   <Field label="Applicable deadline">
@@ -1349,21 +1361,41 @@ export function TransactionWorkspaceList({
                 <dl className="grid grid-cols-1 gap-x-5 gap-y-2.5 sm:grid-cols-2">
                   <Field label="Physical title location">
                     <span className={current.physicalLocationVerified ? "font-semibold text-slate-900" : "font-semibold text-red-700"}>
-                      {current.physicalLocationVerified ? current.physicalLocation : "Unknown Location"}
+                      {current.physicalLocationVerified
+                        ? formatCustodyLocation(current.physicalLocation, current.physicalLocationType, current.physicalLocationDetails)
+                        : "Unknown Location"}
                     </span>
+                    {formatCustodyDetails(current.physicalLocationDetails) ? (
+                      <span className="block text-[11px] text-slate-500">{formatCustodyDetails(current.physicalLocationDetails)}</span>
+                    ) : null}
                     {!current.physicalLocationVerified ? <span className="block text-[11px] text-red-600">Needs verification · create or resolve a location exception</span> : null}
                   </Field>
-                  <Field label="Custodian">{current.custodian}</Field>
+                  <Field label="Current custodian">
+                    {current.custodian}
+                    {formatCustodyDetails(current.custodianDetails) ? (
+                      <span className="block text-[11px] text-slate-500">{formatCustodyDetails(current.custodianDetails)}</span>
+                    ) : null}
+                  </Field>
                   <Field label="Previous location">{current.movements[0]?.previousLocation || "—"}</Field>
                   <Field label="Previous custodian">{current.movements[0]?.previousCustodian || "—"}</Field>
                 </dl>
                 {canEdit ? (
-                  <p className="text-xs text-slate-600">
-                    Custody changes separately from processing status.{" "}
-                    <button type="button" className="font-semibold text-brand-700 hover:underline" onClick={() => goToAdvanced("mv-location")}>
-                      Record a title movement →
-                    </button>
-                  </p>
+                  <div className="space-y-1.5">
+                    <TitleCustodyTransfer
+                      vehicleId={vehicleId}
+                      transactionId={current.id}
+                      currentLocation={current.physicalLocation}
+                      currentCustodian={current.custodian}
+                      currentLocationType={current.physicalLocationType}
+                      canEdit={canEdit}
+                    />
+                    <p className="text-xs text-slate-600">
+                      Custody changes separately from processing status.{" "}
+                      <button type="button" className="font-semibold text-brand-700 hover:underline" onClick={() => goToAdvanced("mv-location")}>
+                        Advanced movement options →
+                      </button>
+                    </p>
+                  </div>
                 ) : null}
 
                 <section>

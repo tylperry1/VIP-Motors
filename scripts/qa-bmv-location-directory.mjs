@@ -768,22 +768,28 @@ async function main() {
   );
 
   // ---------------------------------------------------------------- 7: filters in title history, workflows, dashboard
+  // Strip streamed client props so VIN checks only inspect rendered title records
+  // (the always-present vehicle bulk selector lists every vehicle in its props).
+  const renderOnly = (html) => String(html).replace(/<script[\s\S]*?<\/script>/g, "");
   const titleHistoryA = await getPage(adminCookie, `/vehicles?view=title_records&bmvLocationId=${officeA.id}`);
   const titleHistoryB = await getPage(adminCookie, `/vehicles?view=title_records&bmvLocationId=${officeB.id}`);
   const titleHistoryC = await getPage(adminCookie, `/vehicles?view=title_records&bmvLocationId=${officeC.id}`);
+  const titleHistoryAHtml = renderOnly(titleHistoryA.html);
+  const titleHistoryBHtml = renderOnly(titleHistoryB.html);
+  const titleHistoryCHtml = renderOnly(titleHistoryC.html);
   check(
     "Title History filters by BMV office (office A matches A records, office B only B, unused office none)",
     titleHistoryA.status === 200 &&
-      titleHistoryA.html.includes(vehicleA.vin) &&
-      titleHistoryA.html.includes(vehicleB.vin) &&
+      titleHistoryAHtml.includes(vehicleA.vin) &&
+      titleHistoryAHtml.includes(vehicleB.vin) &&
       titleHistoryB.status === 200 &&
-      titleHistoryB.html.includes(vehicleB.vin) &&
-      !titleHistoryB.html.includes(vehicleA.vin) &&
+      titleHistoryBHtml.includes(vehicleB.vin) &&
+      !titleHistoryBHtml.includes(vehicleA.vin) &&
       titleHistoryC.status === 200 &&
-      !titleHistoryC.html.includes(vehicleA.vin) &&
-      !titleHistoryC.html.includes(vehicleB.vin) &&
-      titleHistoryA.html.includes("BMV office") &&
-      titleHistoryA.html.includes(updatedName),
+      !titleHistoryCHtml.includes(vehicleA.vin) &&
+      !titleHistoryCHtml.includes(vehicleB.vin) &&
+      titleHistoryAHtml.includes("BMV office") &&
+      titleHistoryAHtml.includes(updatedName),
     `statuses ${titleHistoryA.status}/${titleHistoryB.status}/${titleHistoryC.status}`,
   );
 

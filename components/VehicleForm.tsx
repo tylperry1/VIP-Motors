@@ -5,12 +5,15 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AlertIcon, CheckCircleIcon } from "./Icons";
 import { CustomerPicker } from "./CustomerPicker";
-import { DealPicker } from "./DealPicker";
+import { VehicleDealSelector, type DealOption } from "./VehicleDealSelector";
 import { LocationSelect, type LocationOption } from "./LocationSelect";
-import type { Deal } from "@/lib/deals";
 import { TITLE_STATUSES, VEHICLE_STATUSES } from "@/lib/constants";
 import { normalizeVin, validateVin } from "@/lib/validation";
 import type { ExistingVehicleMatch, Vehicle } from "@/lib/vehicles";
+
+function normalizeDealText(value: string | null | undefined): string {
+  return (value ?? "").trim().replace(/\s+/g, " ");
+}
 
 type DecodeResult = {
   vin: string;
@@ -30,12 +33,14 @@ export function VehicleForm({
   locations,
   defaultLocation,
   presetCustomer,
+  canOverrideDuplicate = false,
 }: {
   mode: "create" | "edit";
   vehicle?: Vehicle;
   locations: LocationOption[];
   defaultLocation?: string;
   presetCustomer?: { id: string; name: string; dealership_location?: string | null } | null;
+  canOverrideDuplicate?: boolean;
 }) {
   const router = useRouter();
   const firstLocation =
@@ -54,9 +59,14 @@ export function VehicleForm({
   const [exteriorColor, setExteriorColor] = useState(vehicle?.exterior_color ?? "");
   const [dealNumber, setDealNumber] = useState(vehicle?.deal_number ?? "");
   const [dealId, setDealId] = useState(vehicle?.deal_id ?? "");
-  const [dealLabel, setDealLabel] = useState(vehicle?.deal_number ?? "");
   const [customerId, setCustomerId] = useState(vehicle?.customer_id ?? presetCustomer?.id ?? "");
   const [customerLabel, setCustomerLabel] = useState(vehicle?.customer_name ?? presetCustomer?.name ?? "");
+  const [customerDeals, setCustomerDeals] = useState<DealOption[]>([]);
+  const [dealsLoading, setDealsLoading] = useState(Boolean(vehicle?.customer_id ?? presetCustomer?.id));
+  const [dealsError, setDealsError] = useState<string | null>(null);
+  const [dealsLoadedFor, setDealsLoadedFor] = useState("");
+  const [confirmDealChange, setConfirmDealChange] = useState(false);
+  const dealIdRef = useRef(dealId);
   const [dealershipLocation, setDealershipLocation] = useState(
     vehicle?.dealership_location || presetCustomer?.dealership_location || firstLocation,
   );
@@ -74,6 +84,20 @@ export function VehicleForm({
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [saved, setSaved] = useState(false);
   const [existingVehicle, setExistingVehicle] = useState<ExistingVehicleMatch | null>(null);
+  const [duplicateMatches, setDuplicateMatches] = useState<{
+    exactMatches: Array<{
+      id: string; vin: string; year: number; make: string; model: string; trim: string | null;
+      dealership_location: string | null; customer_name: string | null; status: string; archived: boolean;
+      title_status: string | null; title_transactions: number;
+    }>;
+    similarMatches: Array<{
+      id: string; vin: string; year: number; make: string; model: string; trim: string | null;
+      dealership_location: string | null; customer_name: string | null; status: string;
+    }>;
+  }>({ exactMatches: [], similarMatches: [] });
+  const [checkingDuplicates, setCheckingDuplicates] = useState(false);
+  const [duplicateException, setDuplicateException] = useState(false);
+  const [duplicateExceptionReason, setDuplicateExceptionReason] = useState("");
 
   const lastRequestedVin = useRef("");
   const prevDecoded = useRef({ year: "", make: "", model: "", trim: "", body_style: "" });
@@ -133,6 +157,171 @@ export function VehicleForm({
     return () => clearTimeout(timer);
   }, [vin]);
 
+  useEffect(() => {
+    dealIdRef.current = dealId;
+  }, [dealId]);
+
+  useEffect(() => {
+    if (!customerId) {
+      setCustomerDeals([]);
+      setDealsLoadedFor("");
+      setDealsLoading(false);
+      setDealsError(null);
+      return;
+    }
+    const controller = new AbortController();
+    let cancelled = false;
+    setDealsLoading(true);
+    setDealsError(null);
+    (async () => {
+      try {
+        const response = await fetch(`/api/deals?customerId=${encodeURIComponent(customerId)}&limit=100`, {
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        const data = (await response.json().catch(() => ({}))) as { deals?: DealOption[]; error?: string };
+        if (!response.ok) {
+          throw new Error(data.error ?? "Unable to load this customer's deal numbers.");
+        }
+        if (cancelled) return;
+        const rows = data.deals ?? [];
+        setCustomerDeals(rows);
+        setDealsLoadedFor(customerId);
+        const heldId = dealIdRef.current || vehicle?.deal_id || "";
+        if (heldId) {
+          const held = rows.find((deal) => deal.id === heldId);
+          if (held) {
+            setDealId(held.id);
+            setDealNumber(held.deal_number);
+          }
+          // Keep a deal that does not belong to the newly selected customer so it is flagged as a mismatch.
+          return;
+        }
+        const legacyNumber = normalizeDealText(vehicle?.deal_number);
+        if (legacyNumber) {
+          const match = rows.find((deal) => normalizeDealText(deal.deal_number) === legacyNumber);
+          if (match) {
+            setDealId(match.id);
+            setDealNumber(match.deal_number);
+            return;
+          }
+        }
+        const eligible = rows.filter((deal) => !deal.vehicle_id || deal.vehicle_id === vehicle?.id);
+        const linkedToVehicle = vehicle?.id ? eligible.filter((deal) => deal.vehicle_id === vehicle.id) : [];
+        if (linkedToVehicle.length === 1) {
+          setDealId(linkedToVehicle[0].id);
+          setDealNumber(linkedToVehicle[0].deal_number);
+        } else if (eligible.length === 1) {
+          setDealId(eligible[0].id);
+          setDealNumber(eligible[0].deal_number);
+        }
+      } catch (error) {
+        if (cancelled || (error as Error).name === "AbortError") return;
+        setCustomerDeals([]);
+        setDealsLoadedFor(customerId);
+        setDealsError(error instanceof Error ? error.message : "Unable to load deal numbers.");
+      } finally {
+        if (!cancelled) setDealsLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [customerId, vehicle?.deal_id, vehicle?.deal_number, vehicle?.id]);
+
+  useEffect(() => {
+    const normalized = normalizeVin(vin);
+    if (normalized.length < 6) {
+      setDuplicateMatches({ exactMatches: [], similarMatches: [] });
+      setCheckingDuplicates(false);
+      return;
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      setCheckingDuplicates(true);
+      try {
+        const query = new URLSearchParams({ vin: normalized });
+        if (year.trim()) query.set("year", year.trim());
+        if (make.trim()) query.set("make", make.trim());
+        if (model.trim()) query.set("model", model.trim());
+        if (dealershipLocation) query.set("dealershipLocation", dealershipLocation);
+        if (vehicle?.id) query.set("excludeId", vehicle.id);
+        const response = await fetch(`/api/vehicles/management/duplicates?${query.toString()}`, {
+          signal: controller.signal,
+        });
+        const data = (await response.json().catch(() => ({}))) as {
+          exactMatches?: typeof duplicateMatches.exactMatches;
+          similarMatches?: typeof duplicateMatches.similarMatches;
+        };
+        if (!response.ok) return;
+        setDuplicateMatches({
+          exactMatches: data.exactMatches ?? [],
+          similarMatches: data.similarMatches ?? [],
+        });
+      } catch {
+        // Duplicate checks are advisory here; the server still blocks duplicate VIN creation.
+      } finally {
+        setCheckingDuplicates(false);
+      }
+    }, 450);
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [vin, year, make, model, dealershipLocation, vehicle?.id]);
+
+  const selectedDeal = customerDeals.find((deal) => deal.id === dealId) ?? null;
+  const dealsLoaded = dealsLoadedFor === customerId;
+  const dealMismatch = Boolean(dealId) && (!customerId || (dealsLoaded && !selectedDeal));
+  const legacyDealMismatch =
+    Boolean(customerId) &&
+    !dealId &&
+    Boolean(vehicle?.deal_number?.trim()) &&
+    dealsLoaded &&
+    !customerDeals.some(
+      (deal) => normalizeDealText(deal.deal_number) === normalizeDealText(vehicle?.deal_number),
+    );
+  const originalDealId = vehicle?.deal_id ?? "";
+  const dealChanged = Boolean(originalDealId) && dealId !== originalDealId;
+
+  function clearDealSelection() {
+    setDealId("");
+    setDealNumber("");
+    setConfirmDealChange(false);
+    setFieldErrors((current) => {
+      const next = { ...current };
+      delete next.deal_id;
+      delete next.deal_number;
+      return next;
+    });
+  }
+
+  function selectDeal(deal: DealOption | null) {
+    if (!deal) {
+      clearDealSelection();
+      return;
+    }
+    setDealId(deal.id);
+    setDealNumber(deal.deal_number);
+    setConfirmDealChange(false);
+    if (mode === "create" && deal.dealership_location) {
+      setDealershipLocation(deal.dealership_location);
+    }
+    setFieldErrors((current) => {
+      const next = { ...current };
+      delete next.deal_id;
+      delete next.deal_number;
+      return next;
+    });
+  }
+
+  function dealCreated(deal: DealOption) {
+    setCustomerDeals((current) => [...current.filter((item) => item.id !== deal.id), deal]);
+    setDealsLoadedFor(customerId);
+    selectDeal(deal);
+  }
+
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setSaving(true);
@@ -140,6 +329,29 @@ export function VehicleForm({
     setFieldErrors({});
     setSaved(false);
     setExistingVehicle(null);
+    if (mode === "create" && duplicateException && duplicateExceptionReason.trim().length < 8) {
+      setFieldErrors({ duplicate_exception_reason: "Enter at least 8 characters for the duplicate VIN exception." });
+      setError("Please document the duplicate VIN exception or clear the exception option.");
+      setSaving(false);
+      return;
+    }
+
+    if (dealMismatch) {
+      setError("The selected deal does not belong to the selected customer. Select a compatible deal or explicitly clear the old deal association.");
+      setSaving(false);
+      return;
+    }
+    if (legacyDealMismatch) {
+      setError("The existing legacy deal number is not in this customer's deal records. Select or create a deal number, or clear the legacy number.");
+      setSaving(false);
+      return;
+    }
+    if (dealChanged && !confirmDealChange) {
+      setFieldErrors({ deal_id: "Confirm the deal change before saving." });
+      setError("Confirm the deal change before saving.");
+      setSaving(false);
+      return;
+    }
 
     const vinProblem = validateVin(vin, nonstandardVin);
     if (vinProblem) {
@@ -158,13 +370,17 @@ export function VehicleForm({
       trim,
       body_style: bodyStyle,
       exterior_color: exteriorColor,
-      deal_number: dealNumber,
+      deal_number: dealId ? (selectedDeal?.deal_number ?? dealNumber) : dealNumber,
       deal_id: dealId || null,
+      confirm_deal_change: dealChanged ? confirmDealChange : undefined,
       customer_id: customerId || null,
       dealership_location: dealershipLocation,
       vehicle_location: vehicleLocation,
       status,
       notes,
+      ...(mode === "create" && duplicateException
+        ? { duplicate_exception: true, duplicate_exception_reason: duplicateExceptionReason }
+        : {}),
     };
 
     try {
@@ -207,7 +423,72 @@ export function VehicleForm({
           <span>{error}</span>
         </div>
       ) : null}
-      {existingVehicle ? (
+      {checkingDuplicates ? <p className="text-xs text-slate-500">Checking VIN and vehicle details for potential duplicates…</p> : null}
+      {duplicateMatches.exactMatches.length > 0 ? (
+        <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2.5 text-sm text-amber-900" data-duplicate-vin-warning>
+          <p className="font-semibold">This VIN already exists on file.</p>
+          <p className="mt-1 text-xs">
+            Review the existing record before creating another vehicle. Do not create a duplicate without approval.
+          </p>
+          <div className="mt-2 space-y-2">
+            {duplicateMatches.exactMatches.slice(0, 3).map((match) => (
+              <div key={match.id} className="rounded-lg border border-amber-200 bg-white/70 p-2.5 text-xs">
+                <p className="font-semibold text-slate-900">
+                  {match.year} {match.make} {match.model}{match.trim ? ` ${match.trim}` : ""}
+                  {match.archived ? <span className="ml-1 rounded bg-amber-200 px-1.5 py-0.5 text-[10px] font-bold uppercase text-amber-900">Archived</span> : null}
+                </p>
+                <p className="mt-0.5 break-all font-mono">VIN {match.vin}</p>
+                <p className="mt-0.5 text-amber-900">
+                  {match.dealership_location || "Unassigned"} · {VEHICLE_STATUSES.label(match.status)} · {match.title_transactions} title transaction{match.title_transactions === 1 ? "" : "s"}
+                  {match.customer_name ? ` · ${match.customer_name}` : ""}
+                </p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <Link href={`/vehicles/${match.id}`} className="btn-secondary btn-sm" data-open-existing-vehicle>Open existing vehicle</Link>
+                  <Link href={`/vehicles/${match.id}?tab=overview`} className="btn-secondary btn-sm">Review existing vehicle</Link>
+                </div>
+              </div>
+            ))}
+          </div>
+          {mode === "create" && canOverrideDuplicate ? (
+            <div className="mt-3 rounded-lg border border-amber-300 bg-white/70 p-2.5">
+              <label className="flex cursor-pointer items-start gap-2 text-xs font-semibold text-amber-950">
+                <input type="checkbox" className="mt-0.5 h-4 w-4" checked={duplicateException} onChange={(event) => setDuplicateException(event.target.checked)} />
+                <span>Continue as an authorized duplicate VIN exception</span>
+              </label>
+              {duplicateException ? (
+                <>
+                  <label htmlFor="duplicate-exception-reason" className="label mt-2 text-amber-950">Duplicate exception reason</label>
+                  <textarea
+                    id="duplicate-exception-reason"
+                    className={`input min-h-[64px] ${fieldErrors.duplicate_exception_reason ? "input-error" : ""}`}
+                    value={duplicateExceptionReason}
+                    onChange={(event) => setDuplicateExceptionReason(event.target.value)}
+                    placeholder="Explain why a separate duplicate vehicle record is required"
+                  />
+                  {fieldErrors.duplicate_exception_reason ? <p className="field-error">{fieldErrors.duplicate_exception_reason}</p> : null}
+                </>
+              ) : null}
+            </div>
+          ) : mode === "create" ? (
+            <p className="mt-2 text-xs font-semibold">Only a manager or administrator can approve a duplicate VIN exception.</p>
+          ) : null}
+        </div>
+      ) : null}
+      {duplicateMatches.similarMatches.length > 0 && duplicateMatches.exactMatches.length === 0 ? (
+        <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-700" data-similar-vehicle-warning>
+          <p className="font-semibold text-slate-900">Similar vehicles already exist on file.</p>
+          <p className="mt-0.5">Same year, make and model{dealershipLocation ? ` at ${dealershipLocation}` : ""}. Review these records before saving if this may be a duplicate.</p>
+          <ul className="mt-1.5 space-y-1">
+            {duplicateMatches.similarMatches.slice(0, 4).map((match) => (
+              <li key={match.id}>
+                {match.year} {match.make} {match.model} · <span className="break-all font-mono">VIN {match.vin}</span> · {match.dealership_location || "Unassigned"} ·{" "}
+                <Link href={`/vehicles/${match.id}`} className="font-semibold text-brand-700 hover:underline">Review existing vehicle</Link>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+      {existingVehicle && duplicateMatches.exactMatches.length === 0 ? (
         <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2.5 text-sm text-amber-900">
           <p className="font-semibold">This VIN already exists on file.</p>
           <p className="mt-1 text-xs">
@@ -273,6 +554,133 @@ export function VehicleForm({
           <CheckCircleIcon className="h-4 w-4" /> Vehicle saved.
         </div>
       ) : null}
+
+      <div className="space-y-4" data-vehicle-association-fields>
+        <div>
+          <label htmlFor="customer" className="label">Customer (optional)</label>
+          <CustomerPicker
+            id="customer"
+            value={customerId}
+            initialLabel={customerLabel}
+            locations={locations}
+            onChange={(customer) => {
+              const nextId = customer?.id ?? "";
+              setCustomerId(nextId);
+              setCustomerLabel(customer?.name ?? "");
+              setCustomerDeals([]);
+              setDealsLoadedFor("");
+              setDealsError(null);
+              setConfirmDealChange(false);
+              if (customer && mode === "create" && customer.dealership_location) {
+                setDealershipLocation(customer.dealership_location);
+              }
+            }}
+          />
+          {fieldErrors.customer_id ? <p className="field-error">{fieldErrors.customer_id}</p> : null}
+          <p className="mt-1 text-xs text-slate-500">
+            {customerId
+              ? "Deal numbers are loaded from this customer's authoritative deal records. The vehicle links by customer and deal record IDs."
+              : "Inventory vehicles can be saved without a customer. A customer and deal can be linked later."}
+          </p>
+        </div>
+
+        <VehicleDealSelector
+          id="deal_id"
+          customerId={customerId}
+          customerName={customerLabel}
+          deals={customerDeals}
+          loading={dealsLoading}
+          error={dealsError}
+          value={dealId}
+          valueNumber={dealNumber}
+          vehicleId={vehicle?.id}
+          locations={locations}
+          onChange={selectDeal}
+          onDealCreated={dealCreated}
+          fieldError={fieldErrors.deal_id ?? fieldErrors.deal_number}
+        />
+
+        {dealMismatch ? (
+          <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2.5 text-xs text-amber-950" data-deal-mismatch>
+            <p className="font-semibold">
+              Deal {dealNumber || "selected"} does not belong to {customerId ? customerLabel || "the selected customer" : "a customer"}.
+            </p>
+            <p className="mt-1">
+              A deal number is never transferred between customers automatically. Select a compatible deal for this
+              customer or explicitly clear the old association.
+            </p>
+            <button type="button" className="btn-secondary btn-sm mt-2" onClick={clearDealSelection} data-clear-old-deal>
+              Clear old deal association
+            </button>
+          </div>
+        ) : null}
+
+        {legacyDealMismatch ? (
+          <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2.5 text-xs text-amber-950" data-legacy-deal-mismatch>
+            <p className="font-semibold">
+              Legacy deal number {vehicle?.deal_number} is not in this customer&apos;s Deal Numbers.
+            </p>
+            <p className="mt-1">
+              Select or create a deal for this customer, or explicitly clear the legacy deal number from this vehicle.
+            </p>
+            <button type="button" className="btn-secondary btn-sm mt-2" onClick={clearDealSelection}>
+              Clear legacy deal number
+            </button>
+          </div>
+        ) : null}
+
+        {dealChanged ? (
+          <label className="flex items-start gap-2 rounded-lg border border-slate-300 bg-slate-50 px-3 py-2.5 text-xs text-slate-700" data-confirm-deal-change>
+            <input
+              type="checkbox"
+              className="mt-0.5 h-4 w-4"
+              checked={confirmDealChange}
+              onChange={(event) => setConfirmDealChange(event.target.checked)}
+            />
+            <span>
+              Confirm changing this vehicle&apos;s deal from <strong>{vehicle?.deal_number || "no deal"}</strong> to{" "}
+              <strong>{dealId ? dealNumber || "selected deal" : "no deal"}</strong>. The previous deal history is preserved.
+            </span>
+          </label>
+        ) : null}
+
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <div>
+            <label htmlFor="dealership_location" className="label">Dealership location</label>
+            <LocationSelect
+              id="dealership_location"
+              locations={locations}
+              value={dealershipLocation}
+              onChange={setDealershipLocation}
+              placeholder="Select dealership location…"
+              allowClear={false}
+            />
+            {fieldErrors.dealership_location ? <p className="field-error">{fieldErrors.dealership_location}</p> : null}
+          </div>
+          <div>
+            <label htmlFor="vehicle_location" className="label">Vehicle location</label>
+            <LocationSelect
+              id="vehicle_location"
+              locations={locations}
+              value={vehicleLocation}
+              onChange={setVehicleLocation}
+              placeholder="Select vehicle location…"
+              allowClear={false}
+            />
+            {fieldErrors.vehicle_location ? <p className="field-error">{fieldErrors.vehicle_location}</p> : null}
+          </div>
+          <div>
+            <label htmlFor="status" className="label">Vehicle status</label>
+            <select id="status" className="input" value={status} onChange={(event) => setStatus(event.target.value)}>
+              {VEHICLE_STATUSES.items.map((item) => (
+                <option key={item.value} value={item.value}>
+                  {item.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+      </div>
 
       <div>
         <label htmlFor="vin" className="label">
@@ -382,103 +790,6 @@ export function VehicleForm({
             value={exteriorColor}
             onChange={(event) => setExteriorColor(event.target.value)}
           />
-        </div>
-        <div>
-          <label htmlFor="deal_number" className="label">Deal number (optional)</label>
-          <input
-            id="deal_number"
-            className="input"
-            value={dealNumber}
-            onChange={(event) => {
-              setDealNumber(event.target.value);
-              setDealId("");
-              setDealLabel("");
-            }}
-            placeholder="Enter a new deal number or select an existing deal"
-          />
-          {fieldErrors.deal_number ? <p className="field-error">{fieldErrors.deal_number}</p> : null}
-          <div className="mt-2">
-            <DealPicker
-              value={dealId}
-              initialLabel={dealLabel}
-              customerId={customerId || undefined}
-              onChange={(deal: Deal | null) => {
-                setDealId(deal?.id ?? "");
-                setDealLabel(deal?.deal_number ?? "");
-                if (deal) {
-                  setDealNumber(deal.deal_number);
-                  if (deal.customer_id && deal.customer_id !== customerId) {
-                    setCustomerId(deal.customer_id);
-                    setCustomerLabel(deal.customer_name ?? "");
-                  }
-                  if (deal.dealership_location) setDealershipLocation(deal.dealership_location);
-                }
-              }}
-              placeholder={customerId ? "Select a deal…" : "Select existing deal…"}
-            />
-          </div>
-        </div>
-        <div className="sm:col-span-2">
-          <label htmlFor="customer" className="label">Customer (optional)</label>
-          <CustomerPicker
-            id="customer"
-            value={customerId}
-            initialLabel={customerLabel}
-            locations={locations}
-            onChange={(customer) => {
-              const nextId = customer?.id ?? "";
-              setCustomerId(nextId);
-              setCustomerLabel(customer?.name ?? "");
-              setDealId("");
-              setDealLabel("");
-              if (customer) {
-                if (mode === "create" && customer.dealership_location) {
-                  setDealershipLocation(customer.dealership_location);
-                }
-              }
-            }}
-          />
-          {fieldErrors.customer_id ? <p className="field-error">{fieldErrors.customer_id}</p> : null}
-          {customerId ? (
-            <p className="mt-1 text-xs text-slate-500">
-              Selected customer will be linked by customer record ID. Existing deals can be searched above or a new deal
-              number entered manually.
-            </p>
-          ) : null}
-        </div>
-        <div>
-          <label htmlFor="dealership_location" className="label">Dealership location</label>
-          <LocationSelect
-            id="dealership_location"
-            locations={locations}
-            value={dealershipLocation}
-            onChange={setDealershipLocation}
-            placeholder="Select dealership location…"
-            allowClear={false}
-          />
-          {fieldErrors.dealership_location ? <p className="field-error">{fieldErrors.dealership_location}</p> : null}
-        </div>
-        <div>
-          <label htmlFor="vehicle_location" className="label">Vehicle location</label>
-          <LocationSelect
-            id="vehicle_location"
-            locations={locations}
-            value={vehicleLocation}
-            onChange={setVehicleLocation}
-            placeholder="Select vehicle location…"
-            allowClear={false}
-          />
-          {fieldErrors.vehicle_location ? <p className="field-error">{fieldErrors.vehicle_location}</p> : null}
-        </div>
-        <div>
-          <label htmlFor="status" className="label">Vehicle status</label>
-          <select id="status" className="input" value={status} onChange={(event) => setStatus(event.target.value)}>
-            {VEHICLE_STATUSES.items.map((item) => (
-              <option key={item.value} value={item.value}>
-                {item.label}
-              </option>
-            ))}
-          </select>
         </div>
       </div>
 
