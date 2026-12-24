@@ -198,18 +198,23 @@ export default async function DashboardPage() {
 
   return (
     <DashboardLayoutProvider userId={user.id}>
-      <div className="mx-auto min-w-0 max-w-6xl space-y-3" data-dashboard-command-center="1">
-        <div className="flex flex-wrap items-start justify-between gap-2">
+      <div className="mx-auto min-w-0 max-w-7xl space-y-4" data-dashboard-command-center="1">
+        <div className="flex flex-wrap items-end justify-between gap-3">
           <div className="min-w-0">
-            <h1 className="text-2xl font-bold tracking-tight text-slate-900">Operations Command Center</h1>
-            <p className="mt-0.5 text-sm text-slate-500">
+            <h1 className="page-title">Operations Command Center</h1>
+            <p className="page-subtitle">
               Welcome back, {user.name}.{" "}
               <span className="font-medium text-slate-700">
-                {roleLabel(roleKey)} · Viewing: {location.label}
+                {roleLabel(roleKey)} · {location.label}
               </span>
             </p>
           </div>
-          <RestoreDashboardLayoutButton />
+          <div className="flex flex-wrap items-center gap-2">
+            <Link href="/settings/account#appearance-heading" className="btn-tertiary btn-sm">
+              Appearance
+            </Link>
+            <RestoreDashboardLayoutButton />
+          </div>
         </div>
 
         <QuickActions permissions={Array.from(access.permissions)} />
@@ -265,9 +270,9 @@ export default async function DashboardPage() {
               <div className="p-3 sm:p-4">
                 <div className={`grid grid-cols-2 gap-2 ${earningsMetrics.length === 4 ? "lg:grid-cols-4" : "lg:grid-cols-3"}`}>
                   {earningsMetrics.map((metric) => (
-                    <div key={metric.label} className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
-                      <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">{metric.label}</p>
-                      <p className="mt-0.5 text-lg font-extrabold tracking-tight text-slate-900 sm:text-xl">{metric.value}</p>
+                    <div key={metric.label} className="stat-tile">
+                      <span className="stat-tile-label">{metric.label}</span>
+                      <span className="stat-tile-value text-lg sm:text-xl">{metric.value}</span>
                     </div>
                   ))}
                 </div>
@@ -336,16 +341,16 @@ export default async function DashboardPage() {
                     key={card.key}
                     href={card.href}
                     data-title-ops-card={card.key}
-                    className={`rounded-lg border px-3 py-2.5 transition-colors hover:border-brand-400 hover:bg-brand-50/30 ${
+                    className={`stat-tile link-tile ${
                       card.count > 0 && card.tone === "red"
                         ? "border-red-200 bg-red-50/40"
                         : card.count > 0 && card.tone === "yellow"
                           ? "border-amber-200 bg-amber-50/40"
-                          : "border-slate-200 bg-slate-50"
+                          : ""
                     }`}
                   >
-                    <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">{card.label}</p>
-                    <p className="mt-0.5 text-2xl font-extrabold tabular-nums text-slate-900">{card.count}</p>
+                    <span className="stat-tile-label">{card.label}</span>
+                    <span className="stat-tile-value">{card.count}</span>
                   </Link>
                 ))}
               </div>
@@ -446,10 +451,10 @@ export default async function DashboardPage() {
                     key={card.label}
                     href={card.href}
                     aria-label={`Quick access: ${card.label}`}
-                    className={`rounded-lg border border-slate-200 border-l-4 ${card.accent} bg-slate-50 px-3 py-2 transition-colors hover:border-brand-300`}
+                    className={`stat-tile link-tile border-l-4 ${card.accent}`}
                   >
-                    <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">{card.label}</p>
-                    <p className="mt-0.5 text-xl font-extrabold tabular-nums text-slate-900">{card.value}</p>
+                    <span className="stat-tile-label">{card.label}</span>
+                    <span className="stat-tile-value">{card.value}</span>
                   </Link>
                 ))}
               </div>
@@ -503,13 +508,9 @@ export default async function DashboardPage() {
               <DashboardSection id="inventory" title="Inventory Summary" summary={inventorySummary} className="h-full">
                 <div className="grid grid-cols-2 gap-2 p-3 sm:grid-cols-3 sm:p-4 lg:grid-cols-3">
                   {inventoryStats.map((stat) => (
-                    <Link
-                      key={stat.label}
-                      href={stat.href}
-                      className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 transition-colors hover:border-brand-300 hover:bg-brand-50/20"
-                    >
-                      <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">{stat.label}</p>
-                      <p className="mt-0.5 text-xl font-extrabold tabular-nums text-slate-900">{stat.value}</p>
+                    <Link key={stat.label} href={stat.href} className="stat-tile link-tile">
+                      <span className="stat-tile-label">{stat.label}</span>
+                      <span className="stat-tile-value">{stat.value}</span>
                     </Link>
                   ))}
                 </div>
@@ -554,13 +555,13 @@ export default async function DashboardPage() {
                 ) : (
                   <div className="p-3 sm:p-4">
                     <div className="grid grid-cols-2 gap-2">
-                      <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
-                        <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Outstanding approved</p>
-                        <p className="mt-0.5 text-lg font-extrabold text-slate-900">{formatMoney(ownExpenseSummary.approvedOutstanding)}</p>
+                      <div className="stat-tile">
+                        <span className="stat-tile-label">Outstanding approved</span>
+                        <span className="stat-tile-value text-lg">{formatMoney(ownExpenseSummary.approvedOutstanding)}</span>
                       </div>
-                      <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
-                        <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Pending review</p>
-                        <p className="mt-0.5 text-lg font-extrabold text-slate-900">{ownExpenseSummary.pendingCount}</p>
+                      <div className="stat-tile">
+                        <span className="stat-tile-label">Pending review</span>
+                        <span className="stat-tile-value text-lg">{ownExpenseSummary.pendingCount}</span>
                       </div>
                     </div>
                     {ownExpenseList.expenses.length > 0 ? (

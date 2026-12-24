@@ -14,6 +14,7 @@ import {
   XIcon,
 } from "./Icons";
 import { Badge } from "./Badge";
+import { FormActions, FormSection } from "./FormSection";
 import { BMV_DOCUMENT_INPUT_ACCEPT } from "@/lib/constants";
 import { fileKind, formatBytes, formatDateTime } from "@/lib/format";
 import type { BmvLibraryForm, BmvState, BmvTemplate } from "@/lib/bmv-documents";
@@ -236,7 +237,7 @@ export function BmvLibraryManager({
         </button>
       </div>
 
-      <form method="get" action="/bmv-documents/library" className="card mt-4 grid grid-cols-1 gap-4 p-4 sm:grid-cols-2 lg:grid-cols-5 lg:items-end">
+      <form method="get" action="/bmv-documents/library" className="form-card grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5 lg:items-end">
         <div className="sm:col-span-2">
           <label htmlFor="bmv-library-search" className="label">
             Search
@@ -486,7 +487,8 @@ export function BmvLibraryManager({
               </div>
             ) : null}
 
-            <form onSubmit={save} className="mt-4 space-y-4" noValidate>
+            <form onSubmit={save} className="mt-4 space-y-5" noValidate>
+              <FormSection title="Form Details">
               <div>
                 <label htmlFor="bmv-library-form-name" className="label">
                   Form name
@@ -635,7 +637,9 @@ export function BmvLibraryManager({
                 )}
                 {fieldErrors.template_ids ? <p className="field-error">{fieldErrors.template_ids}</p> : null}
               </div>
+              </FormSection>
 
+              <FormSection title="Blank Form File">
               {!editing ? (
                 <div>
                   <label htmlFor="bmv-library-form-file" className="label">
@@ -657,15 +661,16 @@ export function BmvLibraryManager({
                   history.
                 </p>
               )}
+              </FormSection>
 
-              <div className="grid grid-cols-1 gap-2 sm:flex sm:justify-end sm:gap-3">
+              <FormActions className="justify-end">
                 <button type="button" className="btn-secondary w-full sm:w-auto" onClick={() => setOpen(false)} disabled={saving}>
                   Cancel
                 </button>
                 <button type="submit" className="btn-primary w-full sm:w-auto" disabled={saving}>
                   {saving ? "Saving…" : editing ? "Save Changes" : "Upload Form"}
                 </button>
-              </div>
+              </FormActions>
             </form>
           </div>
         </div>

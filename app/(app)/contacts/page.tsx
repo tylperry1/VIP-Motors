@@ -10,6 +10,7 @@ import { listContacts, listDuplicatePairs } from "@/lib/contacts";
 import { formatDate } from "@/lib/format";
 import { resolveLocationFilter } from "@/lib/location-filter";
 import { isAdminRole } from "@/lib/roles";
+import { PageHeader } from "@/components/PageHeader";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Contacts" };
@@ -45,25 +46,22 @@ export default async function ContactsPage({ searchParams }: { searchParams: Sea
 
   return (
     <div className="mx-auto max-w-7xl">
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">Contacts</h1>
-          <p className="mt-1 text-sm text-slate-500">
-            Central contact database for customers and dealers. One contact can hold both roles without a duplicate
-            record. Customer and Dealer screens stay separate. Showing {location.label}.
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Link href="/customers" className="btn-secondary">
-            Customer list
-          </Link>
-          <Link href="/dealers" className="btn-secondary">
-            Dealer list
-          </Link>
-        </div>
-      </div>
+      <PageHeader
+        title="Contacts"
+        description={`Central contact database for customers and dealers. One contact can hold both roles without a duplicate record. Customer and Dealer screens stay separate. Showing ${location.label}.`}
+        actions={
+          <>
+            <Link href="/customers" className="btn-secondary">
+              Customer list
+            </Link>
+            <Link href="/dealers" className="btn-secondary">
+              Dealer list
+            </Link>
+          </>
+        }
+      />
 
-      <form method="get" className="card mt-5 grid grid-cols-1 gap-4 p-4 sm:grid-cols-2 lg:grid-cols-6">
+      <form method="get" className="form-card grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-6">
         <div className="relative lg:col-span-2">
           <label htmlFor="contact-search" className="label">
             Search all contacts

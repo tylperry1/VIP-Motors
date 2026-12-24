@@ -271,7 +271,7 @@ export default async function TransferDetailPage({ params }: { params: Params })
 
       <div className="mt-2 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between">
         <div className="min-w-0">
-          <h1 className="break-words text-2xl font-bold tracking-tight text-slate-900">
+          <h1 className="break-words page-title">
             {transfer.customer_name || transfer.linked_customer_name || "Customer title transfer"}
           </h1>
           <p className="mt-1 break-words text-sm text-slate-600">

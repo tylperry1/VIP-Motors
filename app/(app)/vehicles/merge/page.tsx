@@ -42,7 +42,7 @@ export default async function MergeVehiclesPage({ searchParams }: { searchParams
       </Link>
       <div className="mt-1 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">Merge Duplicate Vehicles</h1>
+          <h1 className="page-title">Merge Duplicate Vehicles</h1>
           <p className="mt-1 text-sm text-slate-500">
             Compare duplicate vehicle records and consolidate them into one primary vehicle. No merge runs automatically. Every merge is recorded in the audit trail and remains reviewable by Master Admin.
           </p>

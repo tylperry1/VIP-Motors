@@ -22,6 +22,7 @@ import { getMasterPayrollOverviewExtras } from "@/lib/payroll-overview";
 import { canViewTitleCompensationFor } from "@/lib/roles";
 import { isUuid, optionalText, validDateString } from "@/lib/validation";
 import { normalizeWeekStart, weekEndFor } from "@/lib/weeks";
+import { PageHeader } from "@/components/PageHeader";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Master Payroll & Expense Overview" };
@@ -145,21 +146,16 @@ export default async function MasterPayrollOverviewPage({ searchParams }: { sear
   return (
     <div className="mx-auto max-w-7xl">
       <div className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div>
-            <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-brand-600">VIP Motors</p>
-            <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900">
-              Master Payroll &amp; Expense Overview
-            </h1>
-            <p className="mt-1 text-sm text-slate-500">
-              Consolidated employee weekly earnings, expenses, approvals, reimbursements, title-processing compensation,
-              and payroll payment history. Dealership access boundaries are preserved.
-            </p>
-          </div>
-          <Link href="/earnings" className="btn-secondary">
-            ← Earnings Overview
-          </Link>
-        </div>
+        <PageHeader
+          eyebrow="VIP Motors"
+          title="Master Payroll &amp; Expense Overview"
+          description="Consolidated employee weekly earnings, expenses, approvals, reimbursements, title-processing compensation, and payroll payment history. Dealership access boundaries are preserved."
+          actions={
+            <Link href="/earnings" className="btn-secondary">
+              ← Earnings Overview
+            </Link>
+          }
+        />
         <EarningsSubnav canAdmin canReview canMasterOverview />
       </div>
 

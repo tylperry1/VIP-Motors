@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Badge } from "@/components/Badge";
 import { DownloadIcon } from "@/components/Icons";
+import { PageHeader } from "@/components/PageHeader";
 import { EarningsSubnav } from "@/components/EarningsSubnav";
 import { EarningsReconciliationPanel } from "@/components/EarningsReconciliationPanel";
 import { PaymentHistoryList } from "@/components/PaymentHistoryList";
@@ -170,51 +171,51 @@ export default async function EarningsPage({ searchParams }: { searchParams: Sea
   return (
     <div className="mx-auto max-w-7xl">
       <div className="flex flex-col gap-4">
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between lg:gap-6">
-          <div className="min-w-0">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-brand-600">VIP Motors</p>
-            <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900">Earnings &amp; Pay</h1>
-            <p className="mt-1 text-sm text-slate-500">
-              {canViewTitleComp
-                ? "Expected earnings from approved timesheet hours and recorded BMV submissions, payments actually received, and outstanding balances. Monday–Sunday work weeks."
-                : "Hourly earnings from approved timesheet hours, payments actually received, and outstanding wage balances. Monday–Sunday work weeks."}
-            </p>
-          </div>
-          <div className="action-group w-full lg:w-auto lg:shrink-0 lg:justify-end">
-            <div className="grid w-full grid-cols-2 gap-2 min-[420px]:flex min-[420px]:w-auto min-[420px]:flex-wrap">
-              <a
-                href={`${exportBase}&format=xlsx`}
-                className="btn-secondary w-full justify-center min-[420px]:w-auto"
-              >
-                <DownloadIcon /> Export Excel
-              </a>
-              <a
-                href={`${exportBase}&format=pdf`}
-                className="btn-secondary w-full justify-center min-[420px]:w-auto"
-              >
-                <DownloadIcon /> Export PDF
-              </a>
-            </div>
-            {supervise && canRecordPayments ? (
-              <RecordPaymentButton
-                employees={dashboard.scope.users}
-                defaultUserId={dashboard.scope.userId ?? undefined}
-                defaultWeekStart={dashboard.scope.currentWeekStart}
-                today={today}
-                canAllocateTitleEarnings={canViewTitleComp}
-                className="w-full min-[420px]:w-auto"
-              />
-            ) : null}
-            {canApproveReimbursements ? (
-              <RecordReimbursementButton
-                employees={reimbursementEmployees}
-                defaultUserId={reimbursementOwnerId ?? dashboard.scope.userId ?? undefined}
-                today={today}
-                className="w-full min-[420px]:w-auto"
-              />
-            ) : null}
-          </div>
-        </div>
+        <PageHeader
+          eyebrow="VIP Motors"
+          title="Earnings & Pay"
+          description={
+            canViewTitleComp
+              ? "Expected earnings from approved timesheet hours and recorded BMV submissions, payments actually received, and outstanding balances. Monday–Sunday work weeks."
+              : "Hourly earnings from approved timesheet hours, payments actually received, and outstanding wage balances. Monday–Sunday work weeks."
+          }
+          actions={
+            <>
+              <div className="grid w-full grid-cols-2 gap-2 min-[420px]:flex min-[420px]:w-auto min-[420px]:flex-wrap">
+                <a
+                  href={`${exportBase}&format=xlsx`}
+                  className="btn-secondary w-full justify-center min-[420px]:w-auto"
+                >
+                  <DownloadIcon /> Export Excel
+                </a>
+                <a
+                  href={`${exportBase}&format=pdf`}
+                  className="btn-secondary w-full justify-center min-[420px]:w-auto"
+                >
+                  <DownloadIcon /> Export PDF
+                </a>
+              </div>
+              {supervise && canRecordPayments ? (
+                <RecordPaymentButton
+                  employees={dashboard.scope.users}
+                  defaultUserId={dashboard.scope.userId ?? undefined}
+                  defaultWeekStart={dashboard.scope.currentWeekStart}
+                  today={today}
+                  canAllocateTitleEarnings={canViewTitleComp}
+                  className="w-full min-[420px]:w-auto"
+                />
+              ) : null}
+              {canApproveReimbursements ? (
+                <RecordReimbursementButton
+                  employees={reimbursementEmployees}
+                  defaultUserId={reimbursementOwnerId ?? dashboard.scope.userId ?? undefined}
+                  today={today}
+                  className="w-full min-[420px]:w-auto"
+                />
+              ) : null}
+            </>
+          }
+        />
         <EarningsSubnav canAdmin={canOpenRateSettings} canReview={isMaster} canMasterOverview={isMaster} />
         {!canViewTitleComp ? (
           <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600" data-title-compensation-restricted="1">

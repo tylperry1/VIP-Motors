@@ -203,7 +203,7 @@ export default async function CustomerProfilePage({ params, searchParams }: { pa
         <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="break-words text-2xl font-bold tracking-tight text-slate-900">
+              <h1 className="break-words page-title">
                 {customer.name || customer.customer_number}
               </h1>
               <Badge tone="slate">{customer.customer_number}</Badge>

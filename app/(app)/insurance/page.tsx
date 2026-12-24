@@ -9,6 +9,7 @@ import { getInsuranceDetail, getInsuranceSummary, listInsuranceTransactions } fr
 import { listCustodyAndStages } from "@/lib/insurance-api";
 import { accessLocationScope, locationScopeClause } from "@/lib/location-filter";
 import { isUuid } from "@/lib/validation";
+import { PageHeader } from "@/components/PageHeader";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Insurance Total Loss" };
@@ -58,19 +59,17 @@ export default async function InsurancePage({ searchParams }: { searchParams: Se
 
   return (
     <div className="mx-auto max-w-7xl">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-brand-600">Vehicles &amp; Titles</p>
-          <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900">Insurance Total Loss</h1>
-          <p className="mt-1 text-sm text-slate-500">
-            Insurance total-loss title transactions linked to existing vehicles, title records, documents, activity and BMV submissions.
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Link href="/vehicles?transactionType=insurance_total_loss" className="btn-secondary">Open in Vehicles &amp; Titles</Link>
-          {accessHas(access, "administration:manage") ? <Link href="/settings/admin/insurance" className="btn-secondary">Workflow &amp; State Rules</Link> : null}
-        </div>
-      </div>
+      <PageHeader
+        eyebrow="Vehicles &amp; Titles"
+        title="Insurance Total Loss"
+        description="Insurance total-loss title transactions linked to existing vehicles, title records, documents, activity and BMV submissions."
+        actions={
+          <>
+            <Link href="/vehicles?transactionType=insurance_total_loss" className="btn-secondary">Open in Vehicles &amp; Titles</Link>
+            {accessHas(access, "administration:manage") ? <Link href="/settings/admin/insurance" className="btn-secondary">Workflow &amp; State Rules</Link> : null}
+          </>
+        }
+      />
 
       <div className="mt-4 flex flex-wrap gap-1.5">
         {INSURANCE_VIEWS.items.map((item) => (

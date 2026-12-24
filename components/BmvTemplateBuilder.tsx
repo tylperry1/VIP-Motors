@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AlertIcon, ChevronDownIcon, ChevronUpIcon, PlusIcon, TrashIcon } from "./Icons";
+import { FormActions, FormSection } from "./FormSection";
 import type { BmvState, BmvTemplateWithRequirements } from "@/lib/bmv-documents";
 
 type RequirementDraft = {
@@ -240,7 +241,7 @@ export function BmvTemplateBuilder({
         </div>
       ) : null}
 
-      <section className="card p-4 sm:p-5">
+      <FormSection>
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div>
             <h2 className="text-base font-bold uppercase tracking-wide text-slate-900">Template Details</h2>
@@ -348,9 +349,9 @@ export function BmvTemplateBuilder({
             </label>
           </div>
         </div>
-      </section>
+      </FormSection>
 
-      <section className="card p-4 sm:p-5">
+      <FormSection>
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div>
             <h2 className="text-base font-bold uppercase tracking-wide text-slate-900">Document Requirements</h2>
@@ -485,16 +486,16 @@ export function BmvTemplateBuilder({
             </p>
           ) : null}
         </div>
-      </section>
+      </FormSection>
 
-      <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end sm:gap-3">
+      <FormActions className="justify-end">
         <Link href="/bmv-documents/templates" className="btn-secondary w-full sm:w-auto">
           Cancel
         </Link>
         <button type="submit" className="btn-primary w-full sm:w-auto" disabled={saving}>
           {saving ? "Saving…" : editing ? "Save Template" : "Create Template"}
         </button>
-      </div>
+      </FormActions>
     </form>
   );
 }

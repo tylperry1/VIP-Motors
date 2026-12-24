@@ -52,7 +52,7 @@ export default async function NewBmvWorkflowPage({ searchParams }: { searchParam
         ← Back to Active Workflows
       </Link>
       <div className="mt-2">
-        <h1 className="text-2xl font-bold tracking-tight text-slate-900">Start New Workflow</h1>
+        <h1 className="page-title">Start New Workflow</h1>
         <p className="mt-1 text-sm text-slate-500">
           Select a state and workflow template, then link an existing vehicle or customer when available. The template
           requirements are copied into this workflow as a snapshot.

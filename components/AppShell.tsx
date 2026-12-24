@@ -8,6 +8,8 @@ import { InstallApp } from "./InstallApp";
 import { RefreshButton } from "./RefreshButton";
 import { HeaderSearch } from "./HeaderSearch";
 import { Logo } from "./Logo";
+import { ThemeProvider, type ThemeMode } from "./ThemeProvider";
+import { ThemeSelector } from "./ThemeSelector";
 import {
   CalendarIcon,
   CarIcon,
@@ -65,11 +67,13 @@ export function AppShell({
   user,
   initialLocationValue,
   locationOptions,
+  themePreference = "auto",
   children,
 }: {
   user: ShellUser;
   initialLocationValue: string;
   locationOptions: { id: string; name: string }[];
+  themePreference?: ThemeMode;
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
@@ -201,10 +205,16 @@ export function AppShell({
         aria-label={item.label}
         data-nav-href={item.href}
       >
+        {active && !collapsed ? (
+          <span
+            aria-hidden="true"
+            className="absolute left-0 top-1/2 h-5 w-[3px] -translate-y-1/2 rounded-r bg-brand-400"
+          />
+        ) : null}
         {child && !collapsed ? (
-          <span aria-hidden="true" className="h-1 w-1 shrink-0 rounded-full bg-slate-400" />
+          <span aria-hidden="true" className={`h-1 w-1 shrink-0 rounded-full ${active ? "bg-brand-400" : "bg-slate-400"}`} />
         ) : (
-          <Icon className="h-[18px] w-[18px] shrink-0" />
+          <Icon className={`h-[18px] w-[18px] shrink-0 ${active ? "text-brand-300" : ""}`} />
         )}
         {!collapsed ? <span className="truncate">{item.label}</span> : null}
         {collapsed ? (
@@ -335,15 +345,27 @@ export function AppShell({
         </button>
       </nav>
 
-      {!collapsed ? <div className="px-5 py-4 text-[11px] text-slate-400/80">VIP Motors · Internal use only</div> : null}
+      {!collapsed ? (
+        <div className="border-t border-white/10">
+          <div className="px-4 pt-3">
+            <p className="truncate text-[13px] font-semibold text-[#f0ebe1]">{user.name}</p>
+            <p className="truncate text-[11px] text-slate-400">{roleLabel(user.role)}</p>
+          </div>
+          <div className="sidebar-theme">
+            <ThemeSelector />
+          </div>
+          <div className="px-5 pb-4 pt-1 text-[11px] text-slate-400/80">VIP Motors · Internal use only</div>
+        </div>
+      ) : null}
     </div>
   );
 
   return (
+    <ThemeProvider initialMode={themePreference}>
     <GlobalLocationProvider initialValue={initialLocationValue} locations={locationOptions}>
       <div className="min-h-screen w-full bg-slate-50">
         <aside
-          className={`fixed inset-y-0 left-0 z-30 hidden transition-[width] duration-200 lg:block ${collapsed ? "w-[72px]" : "w-[248px]"}`}
+          className={`fixed inset-y-0 left-0 z-30 hidden transition-[width] duration-200 lg:block ${collapsed ? "w-[76px]" : "w-[272px]"}`}
           data-sidebar-collapsed={collapsed ? "true" : "false"}
         >
           {sidebar}
@@ -401,7 +423,7 @@ export function AppShell({
           </div>
         ) : null}
 
-        <div className={`min-w-0 transition-[padding] duration-200 ${collapsed ? "lg:pl-[72px]" : "lg:pl-[248px]"}`}>
+        <div className={`min-w-0 transition-[padding] duration-200 ${collapsed ? "lg:pl-[76px]" : "lg:pl-[272px]"}`}>
           <header className="app-header sticky top-0 z-20 border-b border-slate-200 bg-white pt-[env(safe-area-inset-top)]">
             <div className="flex min-h-14 items-center justify-between gap-2 sm:min-h-16 lg:gap-3">
               <Link href="/dashboard" className="flex min-h-[44px] min-w-0 items-center gap-2 whitespace-nowrap lg:hidden">
@@ -430,19 +452,24 @@ export function AppShell({
                 {menuOpen ? (
                   <>
                     <button type="button" aria-label="Close menu" className="fixed inset-0 z-10 cursor-default" onClick={() => setMenuOpen(false)} />
-                    <div className="absolute right-0 z-20 mt-2 w-60 max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-lg border border-slate-200 bg-white shadow-lg">
+                    <div className="absolute right-0 z-20 mt-2 w-64 max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-xl border border-slate-200 bg-white shadow-lg">
                       <div className="border-b border-slate-100 px-4 py-3">
                         <p className="truncate text-sm font-semibold text-slate-900">{user.name}</p>
                         <p className="truncate text-xs text-slate-500">{user.email}</p>
                         <p className="mt-1 text-[11px] font-medium uppercase tracking-wide text-slate-400">{roleLabel(user.role)}</p>
                       </div>
                       <InstallApp />
-                      <Link href="/settings/account" className="flex min-h-[44px] w-full items-center gap-2 px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50" onClick={() => setMenuOpen(false)}>
-                        <UserIcon className="h-4 w-4" /> Account Settings
+                      <Link href="/settings/account" className="menu-item" onClick={() => setMenuOpen(false)}>
+                        <UserIcon /> Account Settings
                       </Link>
-                      <button type="button" onClick={signOut} disabled={signingOut} className="flex min-h-[44px] w-full items-center gap-2 px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50">
-                        <LogoutIcon className="h-4 w-4" /> {signingOut ? "Logging out…" : "Sign out"}
-                      </button>
+                      <div className="border-t border-slate-100">
+                        <ThemeSelector />
+                      </div>
+                      <div className="border-t border-slate-100">
+                        <button type="button" onClick={signOut} disabled={signingOut} className="menu-item">
+                          <LogoutIcon /> {signingOut ? "Logging out…" : "Sign out"}
+                        </button>
+                      </div>
                     </div>
                   </>
                 ) : null}
@@ -503,5 +530,6 @@ export function AppShell({
         </nav>
       </div>
     </GlobalLocationProvider>
+    </ThemeProvider>
   );
 }

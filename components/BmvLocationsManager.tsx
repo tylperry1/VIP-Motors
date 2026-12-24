@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
+import { FormActions, FormSection } from "./FormSection";
 import { AlertIcon, PencilIcon, PlusIcon, SearchIcon, XIcon } from "./Icons";
 import { Badge } from "./Badge";
 import { US_STATES } from "@/lib/constants";
@@ -413,7 +414,8 @@ export function BmvLocationsManager({ initialLocations }: { initialLocations: Bm
               </div>
             ) : null}
 
-            <form onSubmit={save} className="mt-4 space-y-4" noValidate>
+            <form onSubmit={save} className="mt-4 space-y-5" noValidate>
+              <FormSection title="BMV Location Details">
               <div>
                 <label htmlFor="bmv-form-name" className="label">
                   Location name
@@ -507,14 +509,15 @@ export function BmvLocationsManager({ initialLocations }: { initialLocations: Bm
                   onChange={(event) => setDraft({ ...draft, notes: event.target.value })}
                 />
               </div>
-              <div className="grid grid-cols-1 gap-2 sm:flex sm:justify-end sm:gap-3">
+              </FormSection>
+              <FormActions className="justify-end">
                 <button type="button" className="btn-secondary w-full sm:w-auto" onClick={() => setOpen(false)} disabled={saving}>
                   Cancel
                 </button>
                 <button type="submit" className="btn-primary w-full sm:w-auto" disabled={saving}>
                   {saving ? "Saving…" : "Save BMV Location"}
                 </button>
-              </div>
+              </FormActions>
             </form>
           </div>
         </div>

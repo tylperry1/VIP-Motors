@@ -26,7 +26,7 @@ export function CustomerWorkspaceNav({
     <nav
       aria-label="Customer sections"
       role="tablist"
-      className="-mx-4 mt-4 border-b border-slate-200 bg-[#f7f5ef]/95 px-4 sm:mx-0 sm:rounded-t-xl sm:px-0"
+      className="-mx-4 mt-4 border-b border-slate-200 bg-slate-50/95 px-4 sm:mx-0 sm:rounded-t-xl sm:px-0"
       data-customer-workspace-nav
     >
       <div className="flex min-w-max gap-1 overflow-x-auto pb-0 [scrollbar-width:thin]">

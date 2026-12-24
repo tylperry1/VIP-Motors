@@ -4,6 +4,7 @@ import { requirePagePermission } from "@/lib/auth";
 import { loadAccessContext } from "@/lib/access";
 import { query } from "@/lib/db";
 import { listManagedUsers } from "@/lib/user-management";
+import { PageHeader } from "@/components/PageHeader";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Users & Permissions" };
@@ -21,13 +22,12 @@ export default async function UsersPermissionsPage() {
   );
   return (
     <div className="mx-auto max-w-7xl">
-      <div className="mb-4">
-        <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-brand-600">Administration</p>
-        <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900">Users &amp; Permissions</h1>
-        <p className="mt-1 text-sm text-slate-500">
-          Add dealership employees, assign roles and dealership locations, manage permissions and review user activity.
-        </p>
-      </div>
+      <PageHeader
+        className="mb-4"
+        eyebrow="Administration"
+        title="Users &amp; Permissions"
+        description="Add dealership employees, assign roles and dealership locations, manage permissions and review user activity."
+      />
       <UsersPermissionsConsole
         initialUsers={users}
         initialRoles={roles}

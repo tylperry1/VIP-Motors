@@ -49,7 +49,7 @@ export default async function DealerProfilePage({ params }: { params: Params }) 
       <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div>
           <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-2xl font-bold tracking-tight text-slate-900">{dealer.name}</h1>
+            <h1 className="page-title">{dealer.name}</h1>
             {contact ? <Badge tone="slate">{contact.contact_number}</Badge> : null}
             {roles.map((role) => (
               <Badge key={role} tone={role === "customer" ? "blue" : "purple"}>

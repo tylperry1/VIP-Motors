@@ -1275,7 +1275,7 @@ export default async function VehicleDetailPage({
           <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
             <div className="min-w-0">
               <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Vehicle workspace</p>
-              <h1 className="break-words text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">
+              <h1 className="page-title break-words text-xl sm:text-2xl">
                 {vehicle.year} {vehicle.make} {vehicle.model}
                 {vehicle.trim ? <span className="font-semibold text-slate-600"> {vehicle.trim}</span> : null}
               </h1>

@@ -6,6 +6,8 @@ import { getCustomer } from "@/lib/customers";
 import { defaultRecordLocationName, resolveLocationFilter } from "@/lib/location-filter";
 import { listLocations } from "@/lib/locations";
 import { canCreateDuplicateVinException } from "@/lib/vehicle-permissions";
+import { PageHeader } from "@/components/PageHeader";
+import { FormCard } from "@/components/FormSection";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Add Vehicle" };
@@ -38,12 +40,12 @@ export default async function NewVehiclePage({ searchParams }: { searchParams: S
       <Link href="/vehicles" className="inline-flex min-h-[44px] items-center text-sm font-medium text-brand-700 hover:text-brand-600">
         ← Back to Vehicles &amp; Titles
       </Link>
-      <h1 className="mt-3 text-2xl font-bold tracking-tight text-slate-900">Add Vehicle</h1>
-      <p className="mt-1 text-sm text-slate-500">
-        Enter a VIN to decode the vehicle. Correct or complete any field before saving. A title record is created
-        automatically.
-      </p>
-      <div className="card mt-6 p-5 sm:p-6">
+      <PageHeader
+        className="mt-3"
+        title="Add Vehicle"
+        description="Enter a VIN to decode the vehicle. Correct or complete any field before saving. A title record is created automatically."
+      />
+      <FormCard>
         <VehicleForm
           mode="create"
           locations={locations}
@@ -74,7 +76,7 @@ export default async function NewVehiclePage({ searchParams }: { searchParams: S
               : null
           }
         />
-      </div>
+      </FormCard>
     </div>
   );
 }

@@ -89,7 +89,7 @@ export default async function WeeklyReportSnapshotPage({
             ← Back to Weekly Report History
           </Link>
           <p className="mt-3 text-[11px] font-semibold uppercase tracking-[0.22em] text-brand-600">VIP Motors</p>
-          <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900">Weekly Report Snapshot</h1>
+          <h1 className="mt-1 page-title">Weekly Report Snapshot</h1>
           <p className="mt-1 text-sm text-slate-500">
             {formatLongDate(revision.week_start)} – {formatLongDate(revision.week_end)} ·{" "}
             {revision.employee_name} · Stored snapshot version {revision.version} · Showing {location.label}

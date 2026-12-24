@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AlertIcon, CheckCircleIcon, TrashIcon } from "./Icons";
+import { FormActions, FormSection } from "./FormSection";
 import { CustomerPicker } from "./CustomerPicker";
 import { DealerPicker } from "./DealerPicker";
 import { VehiclePicker, type VehicleOption } from "./VehiclePicker";
@@ -282,7 +283,8 @@ export function ExpenseForm({
         </div>
       ) : null}
 
-      <fieldset disabled={readOnly} className="space-y-4">
+      <fieldset disabled={readOnly} className="space-y-5">
+      <FormSection title="Expense Details">
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div>
           <label htmlFor="expense-date" className="label">Expense date</label>
@@ -450,7 +452,9 @@ export function ExpenseForm({
         </>
         ) : null}
       </div>
+      </FormSection>
 
+      <FormSection title="Notes & Receipts">
       <div>
         <label htmlFor="expense-notes" className="label">Notes</label>
         <textarea
@@ -534,11 +538,12 @@ export function ExpenseForm({
           ) : null}
         </div>
       ) : null}
+      </FormSection>
 
       </fieldset>
 
       {!readOnly ? (
-        <div className="grid grid-cols-1 gap-2 min-[420px]:grid-cols-2">
+        <FormActions className="grid grid-cols-1 gap-2 min-[420px]:grid-cols-2">
           {employeeMode && mode === "create" ? (
             <>
               <button
@@ -578,7 +583,7 @@ export function ExpenseForm({
               {deleting ? "Deleting…" : "Delete Expense"}
             </button>
           ) : null}
-        </div>
+        </FormActions>
       ) : null}
     </form>
   );

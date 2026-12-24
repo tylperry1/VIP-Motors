@@ -3,6 +3,7 @@ import Link from "next/link";
 import { Badge } from "@/components/Badge";
 import { BulkActionBar, BulkSelectCell, BulkSelectCheckbox, BulkSelectHeader, BulkSelectionProvider } from "@/components/BulkSelection";
 import { DownloadIcon, PlusIcon, SearchIcon } from "@/components/Icons";
+import { PageHeader } from "@/components/PageHeader";
 import { RecordLocationFilter } from "@/components/RecordLocationFilter";
 import { accessHas, loadAccessContext } from "@/lib/access";
 import { requirePageUser } from "@/lib/auth";
@@ -151,33 +152,31 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Sea
       canDeletePermanent={canDeletePermanent}
     >
     <div className="mx-auto max-w-7xl">
-      <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between lg:gap-6">
-        <div className="min-w-0">
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-            {showMine ? "My Expenses" : "Expenses"}
-          </h1>
-          <p className="mt-1 text-sm text-slate-500">
-            {showMine
-              ? `Expenses you recorded. Showing ${location.label}.`
-              : `One central expense database shared with vehicle records, receipts and the weekly summary. Showing ${location.label}.`}
-          </p>
-        </div>
-        <div className="action-group w-full lg:w-auto lg:shrink-0 lg:justify-end">
-          <Link href="/expenses/new" className="btn-primary w-full min-[420px]:w-auto">
-            <PlusIcon /> Add Expense
-          </Link>
-          {canExport ? (
-            <>
-              <a href={exportHref} className="btn-secondary w-full min-[420px]:w-auto">
-                <DownloadIcon /> Export Excel
-              </a>
-              <a href={exportPdfHref} className="btn-secondary w-full min-[420px]:w-auto">
-                <DownloadIcon /> Export PDF
-              </a>
-            </>
-          ) : null}
-        </div>
-      </div>
+      <PageHeader
+        title={showMine ? "My Expenses" : "Expenses"}
+        description={
+          showMine
+            ? `Expenses you recorded. Showing ${location.label}.`
+            : `One central expense database shared with vehicle records, receipts and the weekly summary. Showing ${location.label}.`
+        }
+        actions={
+          <>
+            <Link href="/expenses/new" className="btn-primary w-full min-[420px]:w-auto">
+              <PlusIcon /> Add Expense
+            </Link>
+            {canExport ? (
+              <>
+                <a href={exportHref} className="btn-secondary w-full min-[420px]:w-auto">
+                  <DownloadIcon /> Export Excel
+                </a>
+                <a href={exportPdfHref} className="btn-secondary w-full min-[420px]:w-auto">
+                  <DownloadIcon /> Export PDF
+                </a>
+              </>
+            ) : null}
+          </>
+        }
+      />
 
       <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
         <div className="card p-4">
@@ -208,7 +207,7 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Sea
         ))}
       </div>
 
-      <form method="get" className="card mt-4 grid grid-cols-1 gap-4 p-4 sm:grid-cols-2 lg:grid-cols-4">
+      <form method="get" className="form-card grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {view !== "all" ? <input type="hidden" name="view" value={view} /> : null}
         {mine ? <input type="hidden" name="mine" value="1" /> : null}
         <div className="relative sm:col-span-2">

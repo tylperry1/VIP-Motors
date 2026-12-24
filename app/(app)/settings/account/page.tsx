@@ -2,11 +2,13 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { AlertIcon, UserIcon } from "@/components/Icons";
 import { NotificationPreferencesForm } from "@/components/NotificationPreferencesForm";
+import { ThemeSelector } from "@/components/ThemeSelector";
 import { requirePageUser } from "@/lib/auth";
 import { getCurrentCompensationRate } from "@/lib/earnings";
 import { getNotificationPreferences } from "@/lib/email";
 import { formatDate, formatMoney } from "@/lib/format";
 import { roleLabel } from "@/lib/roles";
+import { PageHeader } from "@/components/PageHeader";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Account Settings" };
@@ -20,8 +22,7 @@ export default async function AccountSettingsPage() {
 
   return (
     <div className="mx-auto max-w-3xl">
-      <h1 className="text-2xl font-bold tracking-tight text-slate-900">Account Settings</h1>
-      <p className="mt-1 text-sm text-slate-500">Your account and sign-in security.</p>
+      <PageHeader title="Account Settings" description="Your account, appearance and sign-in security." />
 
       <section className="card mt-6 p-5">
         <h2 className="flex items-center gap-2 text-base font-semibold text-slate-900">
@@ -41,6 +42,17 @@ export default async function AccountSettingsPage() {
             <dd className="mt-1 text-sm text-slate-800">{roleLabel(user.role)}</dd>
           </div>
         </dl>
+      </section>
+
+      <section className="card mt-5 p-5" aria-labelledby="appearance-heading">
+        <h2 id="appearance-heading" className="text-base font-semibold text-slate-900">Appearance</h2>
+        <p className="mt-2 text-sm text-slate-600">
+          Choose how VIP Motors looks. Light and Dark switch the whole app right away. Auto follows your device
+          setting and switches with it.
+        </p>
+        <div className="mt-4">
+          <ThemeSelector variant="panel" />
+        </div>
       </section>
 
       <section className="card mt-5 p-5">

@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AlertIcon } from "./Icons";
+import { FormActions, FormSection } from "./FormSection";
 import { BmvLocationSelect } from "./BmvLocationSelect";
 import { CustomerPicker } from "./CustomerPicker";
 import { DealPicker } from "./DealPicker";
@@ -202,13 +203,11 @@ export function BmvStartWorkflowForm({
         </div>
       ) : null}
 
-      <section className="card p-4 sm:p-5">
-        <h2 className="text-base font-bold uppercase tracking-wide text-slate-900">Workflow</h2>
-        <p className="mt-1 text-xs text-slate-500">
-          Choose the state and workflow template. The template requirements are copied into this workflow as a snapshot when
-          it starts.
-        </p>
-        <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+      <FormSection
+        title="Workflow"
+        description="Choose the state and workflow template. The template requirements are copied into this workflow as a snapshot when it starts."
+      >
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div>
             <label htmlFor="bmv-start-state" className="label">
               State
@@ -273,15 +272,13 @@ export function BmvStartWorkflowForm({
             </div>
           ) : null}
         </div>
-      </section>
+      </FormSection>
 
-      <section className="card p-4 sm:p-5">
-        <h2 className="text-base font-bold uppercase tracking-wide text-slate-900">Vehicle &amp; Customer</h2>
-        <p className="mt-1 text-xs text-slate-500">
-          Select an existing vehicle to auto-populate the VIN, customer, deal number and dealership location. Vehicle is
-          optional — leave it blank to start a standalone workflow.
-        </p>
-        <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+      <FormSection
+        title="Vehicle & Customer"
+        description="Select an existing vehicle to auto-populate the VIN, customer, deal number and dealership location. Vehicle is optional — leave it blank to start a standalone workflow."
+      >
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div className="sm:col-span-2">
             <label className="label">Existing Vehicle</label>
             <VehiclePicker
@@ -357,15 +354,13 @@ export function BmvStartWorkflowForm({
             {fieldErrors.deal_number ? <p className="field-error">{fieldErrors.deal_number}</p> : null}
           </div>
         </div>
-      </section>
+      </FormSection>
 
-      <section className="card p-4 sm:p-5">
-        <h2 className="text-base font-bold uppercase tracking-wide text-slate-900">Assignment</h2>
-        <p className="mt-1 text-xs text-slate-500">
-          Dealership location is the originating dealership. It is separate from the vehicle location, title location and BMV
-          location.
-        </p>
-        <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
+      <FormSection
+        title="Assignment"
+        description="Dealership location is the originating dealership. It is separate from the vehicle location, title location and BMV location."
+      >
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
           <div className="sm:col-span-3">
             <label htmlFor="bmv-start-bmv-location" className="label">
               BMV Office / Location (optional at start)
@@ -424,16 +419,16 @@ export function BmvStartWorkflowForm({
             </p>
           </div>
         </div>
-      </section>
+      </FormSection>
 
-      <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end sm:gap-3">
+      <FormActions className="justify-end">
         <Link href="/bmv-documents/workflows" className="btn-secondary w-full sm:w-auto">
           Cancel
         </Link>
         <button type="submit" className="btn-primary w-full sm:w-auto" disabled={saving}>
           {saving ? "Starting…" : "Start Workflow"}
         </button>
-      </div>
+      </FormActions>
     </form>
   );
 }

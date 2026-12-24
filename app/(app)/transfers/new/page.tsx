@@ -7,6 +7,8 @@ import { getCustomer } from "@/lib/customers";
 import { listDealershipLocations } from "@/lib/location-filter";
 import { listTagRules } from "@/lib/title-deadlines";
 import { getVehicle } from "@/lib/vehicles";
+import { PageHeader } from "@/components/PageHeader";
+import { FormCard } from "@/components/FormSection";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "New Customer Title Transfer" };
@@ -30,12 +32,12 @@ export default async function NewTransferPage({ searchParams }: { searchParams: 
       <Link href="/transfers" className="inline-flex min-h-[44px] items-center text-sm font-medium text-brand-700 hover:text-brand-600">
         ← Back to Customer Title Transfers
       </Link>
-      <h1 className="mt-3 text-2xl font-bold tracking-tight text-slate-900">New Customer Title Transfer</h1>
-      <p className="mt-1 text-sm text-slate-500">
-        Link the transfer to a vehicle. Existing customers can be selected, or a new customer record is created. Enter
-        the purchase state, purchase date and temporary tag information to calculate the customer title deadline.
-      </p>
-      <div className="card mt-6 p-5 sm:p-6">
+      <PageHeader
+        className="mt-3"
+        title="New Customer Title Transfer"
+        description="Link the transfer to a vehicle. Existing customers can be selected, or a new customer record is created. Enter the purchase state, purchase date and temporary tag information to calculate the customer title deadline."
+      />
+      <FormCard>
         <TransferForm
           mode="create"
           tagRules={tagRules}
@@ -52,7 +54,7 @@ export default async function NewTransferPage({ searchParams }: { searchParams: 
               : null
           }
         />
-      </div>
+      </FormCard>
     </div>
   );
 }

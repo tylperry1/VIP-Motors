@@ -4,6 +4,7 @@ import { Badge } from "@/components/Badge";
 import { BulkActionBar, BulkSelectCell, BulkSelectCheckbox, BulkSelectHeader, BulkSelectionProvider } from "@/components/BulkSelection";
 import { CustomerCreateButton } from "@/components/CustomerDialogs";
 import { SearchIcon } from "@/components/Icons";
+import { PageHeader } from "@/components/PageHeader";
 import { RecordLocationFilter } from "@/components/RecordLocationFilter";
 import { requirePageUser } from "@/lib/auth";
 import { canBulkArchive, canBulkPermanentDelete } from "@/lib/bulk-action-types";
@@ -104,30 +105,34 @@ export default async function CustomersPage({ searchParams }: { searchParams: Se
       canDeletePermanent={canDeletePermanent}
     >
     <div className="mx-auto max-w-7xl">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">Customers</h1>
-          <p className="mt-1 text-sm text-slate-500">
-            Central customer database linked to vehicles, title records, transfers, expenses and documents. Showing{" "}
-            {location.label}.
-          </p>
-          {location.selection.kind === "location" ? (
-            <p className="mt-1 text-xs text-slate-500">
-              Customers with no dealership location are hidden in this view. Choose All Locations or Unassigned to
-              include them.
+      <PageHeader
+        title="Customers"
+        description={
+          <>
+            <p>
+              Central customer database linked to vehicles, title records, transfers, expenses and documents. Showing{" "}
+              {location.label}.
             </p>
-          ) : null}
-        </div>
-        <div className="w-full self-start sm:w-auto [&>button]:w-full sm:[&>button]:w-auto">
-          <CustomerCreateButton
-            locations={locations}
-            defaultLocation={defaultCustomerLocation}
-            defaultOpen={params.new === "1"}
-          />
-        </div>
-      </div>
+            {location.selection.kind === "location" ? (
+              <p className="mt-1 text-xs text-slate-500">
+                Customers with no dealership location are hidden in this view. Choose All Locations or Unassigned to
+                include them.
+              </p>
+            ) : null}
+          </>
+        }
+        actions={
+          <div className="w-full self-start sm:w-auto [&>button]:w-full sm:[&>button]:w-auto">
+            <CustomerCreateButton
+              locations={locations}
+              defaultLocation={defaultCustomerLocation}
+              defaultOpen={params.new === "1"}
+            />
+          </div>
+        }
+      />
 
-      <form method="get" className="card mt-5 grid grid-cols-1 gap-4 p-4 sm:grid-cols-2 lg:grid-cols-6">
+      <form method="get" className="form-card grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-6">
         <div className="relative lg:col-span-2">
           <label htmlFor="customer-search" className="label">
             Search customers

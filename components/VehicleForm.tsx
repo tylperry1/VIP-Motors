@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AlertIcon, CheckCircleIcon } from "./Icons";
+import { FormActions, FormSection } from "./FormSection";
 import { CustomerPicker } from "./CustomerPicker";
 import { VehicleDealSelector, type DealOption } from "./VehicleDealSelector";
 import { LocationSelect, type LocationOption } from "./LocationSelect";
@@ -583,6 +584,7 @@ export function VehicleForm({
         </div>
       ) : null}
 
+      <FormSection title="Customer, Deal & Location">
       <div className="space-y-4" data-vehicle-association-fields>
         <div>
           <label htmlFor="customer" className="label">Customer (optional)</label>
@@ -709,7 +711,9 @@ export function VehicleForm({
           </div>
         </div>
       </div>
+      </FormSection>
 
+      <FormSection title="Vehicle Details">
       <div>
         <label htmlFor="vin" className="label">
           VIN
@@ -869,12 +873,13 @@ export function VehicleForm({
           placeholder="Anything else about this vehicle"
         />
       </div>
+      </FormSection>
 
-      <div className="grid grid-cols-1 gap-2 min-[420px]:grid-cols-2">
-        <button type="submit" className="btn-primary w-full" disabled={saving}>
+      <FormActions>
+        <button type="submit" className="btn-primary w-full sm:w-auto" disabled={saving}>
           {saving ? "Saving…" : mode === "create" ? "Save Vehicle" : "Save Changes"}
         </button>
-      </div>
+      </FormActions>
     </form>
   );
 }

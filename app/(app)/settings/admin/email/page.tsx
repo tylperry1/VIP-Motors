@@ -5,6 +5,7 @@ import { accessHas, loadAccessContext } from "@/lib/access";
 import { requirePageUser } from "@/lib/auth";
 import { getEmailProviderAdminData } from "@/lib/email-provider";
 import { getEmailAdminData } from "@/lib/system-health";
+import { PageHeader } from "@/components/PageHeader";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Email & Communications" };
@@ -35,19 +36,17 @@ export default async function EmailAdminPage({ searchParams }: { searchParams: S
 
   return (
     <div className="mx-auto max-w-7xl">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-brand-600">Administration</p>
-          <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900">Email &amp; Communications</h1>
-          <p className="mt-1 text-sm text-slate-500">
-            Manage Brevo provider settings, email templates, delivery logs and notification settings. API keys are encrypted and never displayed.
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          {canManage ? <Link href="/settings/admin/system-health" className="btn-secondary">System Health</Link> : null}
-          <Link href="/settings/admin" className="btn-secondary">Administration</Link>
-        </div>
-      </div>
+      <PageHeader
+        eyebrow="Administration"
+        title="Email &amp; Communications"
+        description="Manage Brevo provider settings, email templates, delivery logs and notification settings. API keys are encrypted and never displayed."
+        actions={
+          <>
+            {canManage ? <Link href="/settings/admin/system-health" className="btn-secondary">System Health</Link> : null}
+            <Link href="/settings/admin" className="btn-secondary">Administration</Link>
+          </>
+        }
+      />
       <div className="mt-5">
         <EmailAdminConsole
           initialOverview={data.overview as unknown as Record<string, unknown>}

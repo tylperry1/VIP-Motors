@@ -40,7 +40,7 @@ export default async function TitleReconciliationPage({ searchParams }: { search
     <div className="mx-auto min-w-0 max-w-6xl space-y-4" data-title-reconciliation="1">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">Title Custody Reconciliation</h1>
+          <h1 className="page-title">Title Custody Reconciliation</h1>
           <p className="mt-0.5 text-sm text-slate-500">
             Review titles with missing, unverified, conflicting or incomplete custody records.
             The queue is read-only and never resolves a discrepancy automatically.

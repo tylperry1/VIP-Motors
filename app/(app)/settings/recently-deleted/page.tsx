@@ -16,7 +16,7 @@ export default async function RecentlyDeletedPage() {
       <Link href="/settings/admin" className="inline-flex min-h-[44px] items-center text-sm font-medium text-brand-700 hover:text-brand-600">
         ← Back to Administration
       </Link>
-      <h1 className="mt-2 text-2xl font-bold tracking-tight text-slate-900">Recently Deleted</h1>
+      <h1 className="mt-2 page-title">Recently Deleted</h1>
       <p className="mt-1 text-sm text-slate-500">
         Archived records from bulk actions and single-record deletes are kept here. Restore a record to its active list,
         or permanently delete it only when no linked records block it. Every action is recorded in the audit log.

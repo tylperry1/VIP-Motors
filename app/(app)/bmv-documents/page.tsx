@@ -15,6 +15,7 @@ import { formatDateTime } from "@/lib/format";
 import { resolveLocationFilter } from "@/lib/location-filter";
 import { isAdminRole } from "@/lib/roles";
 import { isUuid } from "@/lib/validation";
+import { PageHeader } from "@/components/PageHeader";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "BMV Document Center" };
@@ -81,40 +82,27 @@ export default async function BmvDocumentsOverviewPage({ searchParams }: { searc
 
   return (
     <div>
-      <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between lg:gap-6">
-        <div className="min-w-0">
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">BMV Document Center</h1>
-          <p className="mt-1 text-sm text-slate-500">
-            Workflow checklists, document uploads, submission tracking and reusable BMV forms · {location.label}
-            {selectedBmvOffice ? ` · BMV office: ${selectedBmvOffice.name}` : ""}
-          </p>
-        </div>
-        <div className="action-group w-full lg:w-auto lg:shrink-0 lg:justify-end">
-          {canSmartForms ? (
-            <Link
-              href="/forms"
-              className="btn-secondary w-full min-[420px]:w-auto"
-              data-bmv-generate-form
-            >
-              Generate Form
+      <PageHeader
+        title="BMV Document Center"
+        description={`Workflow checklists, document uploads, submission tracking and reusable BMV forms · ${location.label}${selectedBmvOffice ? ` · BMV office: ${selectedBmvOffice.name}` : ""}`}
+        actions={
+          <>
+            {canSmartForms ? (
+              <Link href="/forms" className="btn-secondary" data-bmv-generate-form>
+                Generate Form
+              </Link>
+            ) : null}
+            <Link href="/bmv-documents/library" className="btn-secondary">
+              Document Library
             </Link>
-          ) : null}
-          <Link
-            href="/bmv-documents/library"
-            className="btn-secondary w-full min-[420px]:w-auto"
-          >
-            Document Library
-          </Link>
-          <Link
-            href="/bmv-documents/workflows/new"
-            className="btn-primary w-full min-[420px]:w-auto"
-          >
-            <PlusIcon /> Start New Workflow
-          </Link>
-        </div>
-      </div>
+            <Link href="/bmv-documents/workflows/new" className="btn-primary">
+              <PlusIcon /> Start New Workflow
+            </Link>
+          </>
+        }
+      />
 
-      <form method="get" action="/bmv-documents" className="card mt-4 grid grid-cols-1 gap-4 p-4 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:items-end">
+      <form method="get" action="/bmv-documents" className="form-card grid grid-cols-1 gap-4 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:items-end">
         {params.state ? <input type="hidden" name="state" value={params.state} /> : null}
         <div>
           <label htmlFor="bmv-dashboard-bmv-office" className="label">

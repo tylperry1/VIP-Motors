@@ -6,6 +6,7 @@ import { requirePageAdmin } from "@/lib/auth";
 import { query } from "@/lib/db";
 import { isMasterAdminRole } from "@/lib/roles";
 import type { ManagedUser } from "@/lib/users";
+import { PageHeader } from "@/components/PageHeader";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Administration" };
@@ -22,8 +23,10 @@ export default async function AdministrationPage() {
 
   return (
     <div className="mx-auto max-w-6xl">
-      <h1 className="text-2xl font-bold tracking-tight text-slate-900">Administration</h1>
-      <p className="mt-1 text-sm text-slate-500">Manage user accounts, password reset links and security policy.</p>
+      <PageHeader
+        title="Administration"
+        description="Manage user accounts, password reset links and security policy."
+      />
 
       <div className="card mt-5 flex flex-wrap items-center justify-between gap-3 p-4">
         <div>

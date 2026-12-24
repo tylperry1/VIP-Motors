@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { AlertIcon, CheckCircleIcon } from "./Icons";
+import { FormActions, FormSection } from "./FormSection";
 import { CustomerPicker } from "./CustomerPicker";
 import { VehiclePicker, type VehicleOption } from "./VehiclePicker";
 import { TRANSFER_STATUSES, US_STATES, stateLabel } from "@/lib/constants";
@@ -261,6 +262,7 @@ export function TransferForm({
         </div>
       ) : null}
 
+      <FormSection title="Customer & Vehicle">
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div className="sm:col-span-2">
           <label htmlFor="transfer-customer" className="label">Customer (select existing or add new)</label>
@@ -355,14 +357,13 @@ export function TransferForm({
           {fieldErrors.destination_title_state ? <p className="field-error">{fieldErrors.destination_title_state}</p> : null}
         </div>
       </div>
+      </FormSection>
 
-      <fieldset className="rounded-xl border border-slate-200 bg-slate-50/60 p-4">
-        <legend className="px-1 text-sm font-bold uppercase tracking-wide text-slate-800">Purchase &amp; Temporary Tag</legend>
-        <p className="mt-1 text-xs text-slate-500">
-          The purchase state determines the default state rule. Customer residence, dealership location, current vehicle
-          location and BMV processing state are not used as substitutes. Actual printed tag expiration is authoritative.
-        </p>
-        <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+      <FormSection
+        title="Purchase & Temporary Tag"
+        description="The purchase state determines the default state rule. Customer residence, dealership location, current vehicle location and BMV processing state are not used as substitutes. Actual printed tag expiration is authoritative."
+      >
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div>
             <label htmlFor="transfer-purchase-state" className="label">Purchase state (required)</label>
             <select
@@ -599,8 +600,9 @@ export function TransferForm({
             completion dates.
           </p>
         </div>
-      </fieldset>
+      </FormSection>
 
+      <FormSection title="Status & Notes">
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div>
           <label htmlFor="transfer-status" className="label">Title processing status</label>
@@ -659,10 +661,13 @@ export function TransferForm({
           {DEADLINE_PRIORITY_META.completed.label} priority is shown in blue when completion information is recorded.
         </p>
       ) : null}
+      </FormSection>
 
-      <button type="submit" className="btn-primary w-full sm:w-auto" disabled={saving}>
-        {saving ? "Saving…" : mode === "create" ? "Save Transfer" : "Save Changes"}
-      </button>
+      <FormActions>
+        <button type="submit" className="btn-primary w-full sm:w-auto" disabled={saving}>
+          {saving ? "Saving…" : mode === "create" ? "Save Transfer" : "Save Changes"}
+        </button>
+      </FormActions>
     </form>
   );
 }
