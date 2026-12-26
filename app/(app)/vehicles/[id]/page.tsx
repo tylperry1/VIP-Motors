@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { AttachmentManager } from "@/components/AttachmentManager";
 import { Badge } from "@/components/Badge";
 import { DeadlinePriorityBadge } from "@/components/DeadlinePriorityBadge";
 import { BmvWorkflowSummaryList } from "@/components/BmvWorkflowSummaryList";
@@ -10,11 +9,14 @@ import { NewTitleTransactionForm } from "@/components/NewTitleTransactionForm";
 import { TitleManagementPanel } from "@/components/TitleManagementPanel";
 import { TitleOperationsPanel } from "@/components/TitleOperationsPanel";
 import { TitleCustodyTransfer } from "@/components/TitleCustodyTransfer";
+import { OriginalTitleReceiptConfirm } from "@/components/OriginalTitleReceiptConfirm";
 import { TransactionWorkspaceList } from "@/components/TransactionWorkspaceList";
 import { ReceiptList } from "@/components/ReceiptPreviewList";
 import { VehicleAddExpenseButton } from "@/components/VehicleAddExpenseButton";
 import { VehicleEditButton } from "@/components/VehicleEditButton";
 import { VehicleManagementMenu } from "@/components/VehicleManagementMenu";
+import { VehicleDocumentLibrary } from "@/components/VehicleDocumentLibrary";
+import { SmartFormGenerator } from "@/components/SmartFormGenerator";
 import { VehicleWorkspaceTabs } from "@/components/VehicleWorkspaceTabs";
 import { normalizeVehicleWorkspaceTab, type VehicleWorkspaceTabKey } from "@/lib/vehicle-workspace-tabs";
 import { requirePageUser } from "@/lib/auth";
@@ -23,7 +25,7 @@ import { query } from "@/lib/db";
 import { accessLocationScope, locationScopeClause, locationScopeMatches } from "@/lib/location-filter";
 import { canBulkArchive, canBulkPermanentDelete } from "@/lib/bulk-action-types";
 import { isAdminRole } from "@/lib/roles";
-import { listAttachmentsForExpenses, listAttachmentsForVehicle } from "@/lib/attachments";
+import { listAttachmentsForExpenses, listVehicleDocumentLibrary } from "@/lib/attachments";
 import { listBmvWorkflowsForVehicle } from "@/lib/bmv-documents";
 import { listInsuranceDetailsForVehicle } from "@/lib/insurance";
 import { listBmvLocations } from "@/lib/bmv-locations";
@@ -68,6 +70,7 @@ type SearchParams = Promise<{
   titleOps?: string;
   addTransaction?: string;
   tx?: string;
+  upload?: string;
 }>;
 
 export async function generateMetadata({ params }: { params: Params }): Promise<Metadata> {
@@ -137,17 +140,40 @@ export default async function VehicleDetailPage({
   const lifecycle = await getVehicleLifecycleSummary(vehicle.id);
 
   const titleRecord = await getTitleRecord(vehicle.id);
-  const [transactions, transfers, attachments, locations, bmvLocations, bmvWorkflows, titleDeadlines, insuranceDetails] =
+  const [transactions, transfers, documentLibrary, locations, bmvLocations, bmvWorkflows, titleDeadlines, insuranceDetails] =
     await Promise.all([
       listTitleTransactions(vehicle.id, recordScope),
       listTransfersForVehicle(vehicle.id),
-      listAttachmentsForVehicle(vehicle.id),
+      listVehicleDocumentLibrary(vehicle.id),
       listLocations(),
       listBmvLocations(),
       listBmvWorkflowsForVehicle(vehicle.id, vehicle.vin, recordScope),
       listDeadlinesForVehicle(vehicle.id),
       listInsuranceDetailsForVehicle(vehicle.id, recordScope),
     ]);
+  const attachments = documentLibrary.documents;
+  const currentOriginalTitle = documentLibrary.current_original_title;
+  const originalTitleDocument = currentOriginalTitle;
+  const originalTitleTransactionLabel = originalTitleDocument
+    ? originalTitleDocument.entity_type === "title_transaction"
+      ? (() => {
+          const tx = transactions.find((item) => item.id === originalTitleDocument.entity_id);
+          return tx ? `${TITLE_TRANSACTION_TYPES.label(tx.transaction_type)} · ${formatDate(tx.transaction_date)}` : `Transaction ${originalTitleDocument.entity_id.slice(0, 8)}`;
+        })()
+      : originalTitleDocument.linked_transactions[0]
+        ? (() => {
+            const tx = transactions.find((item) => item.id === originalTitleDocument.linked_transactions[0].title_transaction_id);
+            return tx ? `${TITLE_TRANSACTION_TYPES.label(tx.transaction_type)} · ${formatDate(tx.transaction_date)}` : `Transaction ${originalTitleDocument.linked_transactions[0].title_transaction_id.slice(0, 8)}`;
+          })()
+        : null
+    : null;
+  const titleDocumentOptions = transactions.map((tx) => ({
+    id: tx.id,
+    label: `${TITLE_TRANSACTION_TYPES.label(tx.transaction_type)} · ${formatDate(tx.transaction_date)} · ${tx.id.slice(0, 8)}`,
+  }));
+  const canUploadDocuments = accessHas(access, "documents:create") && !archived;
+  const canDeleteDocuments = accessHas(access, "documents:delete") && !archived;
+
   const canSeeTitleCompensation = canViewTitleCompensation(access);
   const canSeeAllCompensation = canSeeTitleCompensation && canViewAllEarnings(access, "earnings");
   const titleOpsBundle = titleRecord && !archived
@@ -156,6 +182,19 @@ export default async function VehicleDetailPage({
         ...(canSeeTitleCompensation ? { viewerId: user.id } : {}),
       })
     : null;
+  const originalTitlePhysicalLocation = titleOpsBundle?.vehicle.physical_location || titleRecord?.physical_location || titleRecord?.title_location || null;
+  const originalTitleCustodian = titleOpsBundle?.vehicle.physical_custodian || titleRecord?.title_holder || null;
+  const originalTitleVerified = Boolean(titleOpsBundle?.vehicle.physical_location_verified ?? titleRecord?.physical_location_verified);
+  const originalTitleReceiptConfirmed = Boolean(titleOpsBundle?.vehicle.original_title_received ?? titleRecord?.original_title_received);
+  const originalTitleReceiptDate = titleOpsBundle?.vehicle.original_title_receipt_date ?? titleRecord?.original_title_receipt_date ?? null;
+  const originalTitleRecordedBy = titleOpsBundle?.vehicle.original_title_received_by_name ?? titleRecord?.original_title_received_by_name ?? null;
+  const originalTitleStatusLabel = originalTitleReceiptConfirmed
+    ? originalTitleVerified
+      ? "Received and verified"
+      : "Received"
+    : originalTitleDocument
+      ? "Not received — scan uploaded"
+      : "Not received";
   const canEditTitleOps = accessHas(access, "titles:edit") && !archived;
   const canEditVehicle = accessHas(access, "vehicles:edit") && !archived;
   const canManageArchived = archived && canRestoreVehicleRecord(user.role);
@@ -366,6 +405,27 @@ export default async function VehicleDetailPage({
 
   const overviewPanel = (
     <div className="space-y-4" data-vehicle-panel="overview">
+      {!archived ? (
+        <section className="card flex flex-wrap items-center justify-between gap-3 p-4" data-deal-jacket-quick-action="1">
+          <div className="min-w-0">
+            <h2 className="text-base font-bold tracking-tight text-slate-900">Deal Jacket</h2>
+            <p className="mt-0.5 text-xs text-slate-500">
+              Populate the official one-page VIP Motors deal jacket from this vehicle, its deal, customer, title records and documents.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <SmartFormGenerator
+              vehicleId={vehicle.id}
+              triggerLabel="Generate Form"
+              triggerClassName="btn-secondary btn-sm shrink-0"
+              canGenerate={canUploadDocuments}
+            />
+            <Link href={`/vehicles/${vehicle.id}/deal-jacket`} className="btn-primary btn-sm shrink-0" data-deal-jacket-overview-link>
+              Print Deal Jacket
+            </Link>
+          </div>
+        </section>
+      ) : null}
       <section id="vehicle-information" className="card scroll-mt-24 p-4">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div>
@@ -408,10 +468,144 @@ export default async function VehicleDetailPage({
         </details>
       </section>
 
+      <section id="original-title-section" className="card scroll-mt-24 p-4" data-original-title-section="1">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h2 className="text-base font-bold tracking-tight text-slate-900">Original Title</h2>
+            <p className="mt-0.5 text-xs text-slate-500">
+              The scanned original title document is separate from the physical title location and its verification status.
+            </p>
+          </div>
+          <Badge tone={originalTitleReceiptConfirmed ? "green" : originalTitleDocument ? "yellow" : "slate"}>
+            {originalTitleReceiptConfirmed ? "Original physically received" : originalTitleDocument ? "Scan uploaded — physical receipt pending" : "Original title not received"}
+          </Badge>
+        </div>
+        <dl className="mt-3 grid grid-cols-1 gap-x-5 gap-y-3 min-[380px]:grid-cols-2 lg:grid-cols-3" data-original-title-receipt-summary="1">
+          <InfoField label="Original title status">{originalTitleStatusLabel}</InfoField>
+          <InfoField label="Physical original title received">{originalTitleReceiptConfirmed ? "Yes" : "No"}</InfoField>
+          <InfoField label="Original title document">
+            {originalTitleDocument ? (
+              <a href={`/api/attachments/${originalTitleDocument.id}/file`} target="_blank" rel="noopener noreferrer" className="font-semibold text-brand-700 hover:underline">
+                {originalTitleDocument.original_filename}
+              </a>
+            ) : (
+              "Not uploaded"
+            )}
+          </InfoField>
+          <InfoField label="Upload date">
+            {originalTitleDocument ? `${formatDateTime(originalTitleDocument.created_at)}${originalTitleDocument.uploaded_by_name ? ` · ${originalTitleDocument.uploaded_by_name}` : ""}` : "—"}
+          </InfoField>
+          <InfoField label="Physical receipt date">
+            {originalTitleReceiptConfirmed ? (originalTitleReceiptDate ? formatDate(originalTitleReceiptDate) : "Recorded") : "Pending confirmation"}
+          </InfoField>
+          <InfoField label="Recorded by">{originalTitleRecordedBy || "—"}</InfoField>
+          <InfoField label="Current physical title location">
+            {originalTitlePhysicalLocation ? formatCustodyLocation(originalTitlePhysicalLocation, titleOpsBundle?.vehicle.physical_location_type, titleOpsBundle?.vehicle.physical_location_details) : "Not recorded"}
+          </InfoField>
+          <InfoField label="Current custodian">{originalTitleCustodian || "Not recorded"}</InfoField>
+          <InfoField label="Related title transaction">{originalTitleTransactionLabel || "—"}</InfoField>
+          <InfoField label="Verification state">
+            <Badge tone={originalTitleVerified ? "green" : "slate"}>{originalTitleVerified ? "Physical location verified" : "Physical location not verified"}</Badge>
+            <span className="block text-[11px] text-slate-500">Uploading a document does not verify the physical title location.</span>
+          </InfoField>
+        </dl>
+        {originalTitleDocument && !originalTitleReceiptConfirmed && canEditTitleOps ? (
+          <div className="mt-3" data-original-title-confirm-prompt="1">
+            <p className="mb-2 text-xs text-amber-900">
+              A scan is uploaded. Confirm physical receipt only when the original paper title is actually in custody.
+            </p>
+            <OriginalTitleReceiptConfirm vehicleId={vehicle.id} attachmentId={originalTitleDocument.id} />
+          </div>
+        ) : null}
+        <div className="mt-3 flex flex-wrap gap-2">
+          {originalTitleDocument ? (
+            <>
+              <Link href={`?tab=documents#document-${originalTitleDocument.id}`} className="btn-secondary btn-sm">View Original Title</Link>
+              <a href={`/api/attachments/${originalTitleDocument.id}/file?download=1`} className="btn-secondary btn-sm">Download Original Title</a>
+              <Link href={`?tab=documents&upload=original_title#vehicle-document-library`} className="btn-secondary btn-sm">Replace Original Title</Link>
+            </>
+          ) : (
+            <Link href={`?tab=documents&upload=original_title#vehicle-document-library`} className="btn-primary btn-sm">Upload Original Title</Link>
+          )}
+          <Link href={`?tab=overview#title-custody-transfer`} className="btn-secondary btn-sm">Update Physical Location</Link>
+        </div>
+      </section>
+
+      <section className="card p-4" data-vehicle-document-summary="1">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h2 className="text-base font-bold tracking-tight text-slate-900">Document Summary</h2>
+            <p className="mt-0.5 text-xs text-slate-500">Important vehicle documents are one click away.</p>
+          </div>
+          <Badge tone={documentLibrary.attention.length > 0 ? "yellow" : "green"}>{documentLibrary.total_current} document(s)</Badge>
+        </div>
+        <dl className="mt-3 grid grid-cols-1 gap-x-5 gap-y-3 min-[380px]:grid-cols-2 lg:grid-cols-4">
+          <InfoField label="Original title status">
+            {originalTitleReceiptConfirmed
+              ? `Physically received · v${originalTitleDocument?.version ?? 1}`
+              : originalTitleDocument
+                ? `Scan uploaded · v${originalTitleDocument.version ?? 1} · receipt pending`
+                : "Not uploaded"}
+          </InfoField>
+          <InfoField label="Latest uploaded document">
+            {documentLibrary.latest_document ? (
+              <Link href={`?tab=documents#document-${documentLibrary.latest_document.id}`} className="font-semibold text-brand-700 hover:underline">
+                {documentLibrary.latest_document.original_filename}
+              </Link>
+            ) : (
+              "No documents yet"
+            )}
+          </InfoField>
+          <InfoField label="Documents needing attention">
+            {documentLibrary.attention.length > 0 ? documentLibrary.attention.join(" ") : "None"}
+          </InfoField>
+          <InfoField label="Physical title custody">{originalTitlePhysicalLocation || "Not recorded"}</InfoField>
+        </dl>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <Link href={`?tab=documents#vehicle-document-library`} className="btn-secondary btn-sm">View All Documents</Link>
+          {canUploadDocuments ? <Link href={`?tab=documents#original-title-upload`} className="btn-secondary btn-sm">Upload Document</Link> : null}
+          {canUploadDocuments ? <Link href={`?tab=documents&upload=original_title#vehicle-document-library`} className="btn-primary btn-sm">Upload Original Title</Link> : null}
+          <Link href={`?tab=overview#title-custody-transfer`} className="btn-secondary btn-sm">Update Physical Title Location</Link>
+        </div>
+      </section>
+
       <section className="card p-4" data-title-summary="1">
         <h2 className="text-base font-bold tracking-tight text-slate-900">Current Title Summary</h2>
         {titleRecord && titleOpsBundle ? (
           <>
+          <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50/60 p-3" data-title-summary-original-title="1">
+            <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Original Title</h3>
+            <dl className="mt-2 grid grid-cols-1 gap-x-5 gap-y-3 min-[380px]:grid-cols-2 lg:grid-cols-4">
+              <InfoField label="Original title">{originalTitleStatusLabel}</InfoField>
+              <InfoField label="Original title document">
+                {originalTitleDocument ? (
+                  <a href={`/api/attachments/${originalTitleDocument.id}/file`} target="_blank" rel="noopener noreferrer" className="font-semibold text-brand-700 hover:underline">
+                    {originalTitleDocument.original_filename}
+                  </a>
+                ) : (
+                  "Not uploaded"
+                )}
+              </InfoField>
+              <InfoField label="Upload date">{originalTitleDocument ? formatDateTime(originalTitleDocument.created_at) : "—"}</InfoField>
+              <InfoField label="Physical receipt date">
+                {originalTitleReceiptConfirmed ? (originalTitleReceiptDate ? formatDate(originalTitleReceiptDate) : "Recorded") : "Pending"}
+              </InfoField>
+              <InfoField label="Recorded by">{originalTitleRecordedBy || "—"}</InfoField>
+              <InfoField label="Physical title location">
+                {originalTitlePhysicalLocation ? formatCustodyLocation(originalTitlePhysicalLocation, titleOpsBundle.vehicle.physical_location_type, titleOpsBundle.vehicle.physical_location_details) : "Not recorded"}
+              </InfoField>
+              <InfoField label="Custodian">{originalTitleCustodian || "Not recorded"}</InfoField>
+              <InfoField label="Verification state">
+                <Badge tone={originalTitleVerified ? "green" : "slate"}>{originalTitleVerified ? "Verified" : "Not verified"}</Badge>
+                <span className="block text-[11px] text-slate-500">Physical location verification is separate from receipt.</span>
+              </InfoField>
+            </dl>
+            {originalTitleReceiptConfirmed && !originalTitleVerified ? (
+              <p className="mt-2 rounded border border-amber-200 bg-amber-50 px-2.5 py-2 text-xs font-medium text-amber-900" data-original-title-location-warning="1">
+                Location warning: original title physical receipt is recorded, but the physical title location is unknown or unverified. Verify the location separately.
+              </p>
+            ) : null}
+          </div>
           <dl className="mt-3 grid grid-cols-1 gap-x-5 gap-y-3 min-[380px]:grid-cols-2 lg:grid-cols-4">
             <InfoField label="Processing status">
               <Badge tone={TITLE_PROCESSING_STATUSES.tone(titleOpsBundle.vehicle.processing_status)}>
@@ -538,11 +732,18 @@ export default async function VehicleDetailPage({
         transactions={workspaceTransactions}
         canEdit={canEditTitleOps}
         canViewEarnings={canSeeTitleCompensation}
+        canGenerateForms={canUploadDocuments}
         initialTransactionId={pageParams.tx}
         defaultInsuranceCompany={null}
         employees={titleOpsBundle?.employees ?? []}
         dealNumber={titleRecord?.deal_number || vehicle.deal_number || null}
         submissions={(titleOpsBundle?.submissions ?? []) as Array<Record<string, unknown>>}
+        vehicleDocuments={documentLibrary.documents}
+        originalTitleReceipt={
+          originalTitleDocument
+            ? { attachmentId: originalTitleDocument.id, confirmed: originalTitleReceiptConfirmed, receiptDate: originalTitleReceiptDate }
+            : null
+        }
       />
 
       <details
@@ -577,6 +778,7 @@ export default async function VehicleDetailPage({
                       dealershipLocation={vehicle.dealership_location}
                       latestBmvLocation={latestBmvLocation}
                       defaultActivityOpen={false}
+                      canQuickUpdate={canEditTitleOps}
                     />
                   </div>
                 ) : (
@@ -609,26 +811,43 @@ export default async function VehicleDetailPage({
               BMV workflows associated with this vehicle and VIN. Open a workflow to upload documents, add notes and track submission.
             </p>
           </div>
-          <Link href={`/bmv-documents/workflows/new?vehicleId=${vehicle.id}`} className="btn-primary w-full sm:w-auto">
-            + Start BMV Workflow
-          </Link>
+          <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
+            <SmartFormGenerator
+              vehicleId={vehicle.id}
+              triggerLabel="Generate Form"
+              triggerClassName="btn-secondary w-full sm:w-auto"
+              canGenerate={canUploadDocuments}
+            />
+            <Link href={`/bmv-documents/workflows/new?vehicleId=${vehicle.id}`} className="btn-primary w-full sm:w-auto">
+              + Start BMV Workflow
+            </Link>
+          </div>
         </div>
         <BmvWorkflowSummaryList workflows={bmvWorkflows} emptyText="No BMV workflows are associated with this vehicle yet." />
       </section>
 
-      <section className="card p-4 sm:p-5" data-documents-upload="1">
-        <h2 className="text-base font-bold uppercase tracking-wide text-slate-900">Uploaded Documents</h2>
-        <p className="mt-1 text-xs text-slate-500">
-          Original titles, required documents, BMV forms, submission receipts and other vehicle files. Files use the existing private document storage and stay linked to this vehicle and its title transactions.
-        </p>
-        <AttachmentManager
-          entityType="vehicle"
-          entityId={vehicle.id}
-          initial={attachments}
-          defaultCategory="title"
-          autoRefresh={false}
-          canDeletePermanent={isAdminRole(user.role)}
-        />
+      <section id="vehicle-document-library" className="card scroll-mt-24 p-4 sm:p-5" data-documents-upload="1">
+        <div className="flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between">
+          <div>
+            <h2 className="text-base font-bold uppercase tracking-wide text-slate-900">Vehicle Document Library</h2>
+            <p className="mt-1 text-xs text-slate-500">
+              One central library for every document stored for this vehicle, including title-transaction uploads and linked shared files. Files are stored once in private storage.
+            </p>
+          </div>
+          <span className="text-xs text-slate-500">{documentLibrary.total_current} current document(s)</span>
+        </div>
+        <div className="mt-3">
+          <VehicleDocumentLibrary
+            vehicleId={vehicle.id}
+            initialLibrary={documentLibrary}
+            transactions={titleDocumentOptions}
+            canEdit={canUploadDocuments}
+            canDelete={canDeleteDocuments}
+            initialUploadCategory={pageParams.upload === "original_title" ? "original_title" : undefined}
+            originalTitleReceiptConfirmed={originalTitleReceiptConfirmed}
+            canConfirmOriginalTitleReceipt={canEditTitleOps}
+          />
+        </div>
         {receiptFiles.length > 0 ? (
           <div className="mt-4 border-t border-slate-100 pt-3">
             <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Submission receipts</h3>
@@ -1074,6 +1293,14 @@ export default async function VehicleDetailPage({
                 )}
               </div>
               <div className="flex w-full flex-col gap-2 min-[420px]:flex-row min-[420px]:flex-wrap lg:justify-end">
+                {!archived ? (
+                  <SmartFormGenerator
+                    vehicleId={vehicle.id}
+                    triggerLabel="Generate Form"
+                    triggerClassName="btn-secondary w-full min-[420px]:w-auto"
+                    canGenerate={canUploadDocuments}
+                  />
+                ) : null}
                 {!archived ? <NewTitleTransactionForm {...newTransactionFormProps} disabled={!canEditTitleOps || !titleOpsBundle} dataAttr="header" /> : null}
                 {canEditVehicle ? <VehicleEditButton vehicle={vehicle} locations={locations} /> : null}
                 <VehicleManagementMenu
@@ -1102,6 +1329,7 @@ export default async function VehicleDetailPage({
                     canMerge: canMergeVehicleRecords(user.role) && accessHas(access, "vehicles:edit"),
                     canPermanentDelete: canPermanentlyDeleteVehicleRecord(user.role),
                     canReviewMergeHistory: canReviewVehicleMergeHistory(user.role),
+                    canPrintDealJacket: accessHas(access, "vehicles:view") && !archived,
                   }}
                 />
               </div>

@@ -33,6 +33,7 @@ export type VehicleManagementMenuProps = {
     canMerge: boolean;
     canPermanentDelete: boolean;
     canReviewMergeHistory: boolean;
+    canPrintDealJacket?: boolean;
   };
 };
 
@@ -57,7 +58,7 @@ export function VehicleManagementMenu(props: VehicleManagementMenuProps) {
 
   const { permissions: can, archived } = props;
   const hasMenu =
-    can.canArchive || can.canRestore || can.canMerge || can.canPermanentDelete || can.canReviewMergeHistory;
+    can.canPrintDealJacket || can.canArchive || can.canRestore || can.canMerge || can.canPermanentDelete || can.canReviewMergeHistory;
   if (!hasMenu) return null;
 
   function open(mode: DialogMode) {
@@ -199,6 +200,15 @@ export function VehicleManagementMenu(props: VehicleManagementMenuProps) {
       <details className="relative" data-vehicle-management-menu>
         <summary className="btn-secondary w-full cursor-pointer list-none min-[420px]:w-auto">More Actions</summary>
         <div className="absolute right-0 z-40 mt-1 w-64 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl">
+          {can.canPrintDealJacket ? (
+            <Link
+              href={`/vehicles/${props.vehicleId}/deal-jacket`}
+              className="flex min-h-[42px] items-center rounded-lg px-3 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              data-vehicle-action="print-deal-jacket"
+            >
+              Print Deal Jacket
+            </Link>
+          ) : null}
           {!archived && can.canMerge ? (
             <Link
               href={`/vehicles/merge?primary=${props.vehicleId}`}

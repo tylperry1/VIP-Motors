@@ -12,7 +12,19 @@ import { FormCard } from "@/components/FormSection";
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Add Vehicle" };
 
-type SearchParams = Promise<{ customerId?: string }>;
+type SearchParams = Promise<{
+  customerId?: string;
+  vin?: string;
+  year?: string;
+  make?: string;
+  model?: string;
+  title_number?: string;
+  title_state?: string;
+  owner_name?: string;
+  dealer_name?: string;
+  issue_date?: string;
+  from_scan?: string;
+}>;
 
 export default async function NewVehiclePage({ searchParams }: { searchParams: SearchParams }) {
   const user = await requirePageUser();
@@ -45,6 +57,21 @@ export default async function NewVehiclePage({ searchParams }: { searchParams: S
                   id: customer.id,
                   name: customer.name,
                   dealership_location: customer.dealership_location,
+                }
+              : null
+          }
+          prefill={
+            params.from_scan === "1"
+              ? {
+                  vin: (params.vin ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 17),
+                  year: (params.year ?? "").replace(/\D/g, "").slice(0, 4),
+                  make: (params.make ?? "").slice(0, 60),
+                  model: (params.model ?? "").slice(0, 60),
+                  title_number: (params.title_number ?? "").slice(0, 60),
+                  title_state: (params.title_state ?? "").toUpperCase().slice(0, 2),
+                  owner_name: (params.owner_name ?? "").slice(0, 160),
+                  dealer_name: (params.dealer_name ?? "").slice(0, 160),
+                  issue_date: (params.issue_date ?? "").slice(0, 20),
                 }
               : null
           }

@@ -75,6 +75,8 @@ export type NextActionInput = {
   transactionType?: string | null;
   titleTransactionType?: string | null;
   processingStatus: string | null | undefined;
+  originalTitleScanUploaded?: boolean;
+  originalTitleReceiptConfirmed?: boolean;
   waitingOn?: string | null;
   waitingReason?: string | null;
   missingDocuments?: string[];
@@ -147,6 +149,8 @@ export function recommendNextAction(input: NextActionInput): NextActionRecommend
   const isInsurance = input.titleTransactionType === "insurance_total_loss" || Boolean(input.insurance);
   const insurance = input.insurance ?? null;
   const effectiveStatus = clean(insurance?.stage || input.processingStatus) || "awaiting_original_title";
+  const scanUploaded = input.originalTitleScanUploaded === true;
+  const receiptConfirmed = input.originalTitleReceiptConfirmed === true;
   const overrideAction = clean(input.overrideAction || insurance?.nextRequiredAction);
   const overrideReason = clean(input.overrideReason) || null;
   const location = insurance?.titleLocation || input.titleLocation;
@@ -155,6 +159,16 @@ export function recommendNextAction(input: NextActionInput): NextActionRecommend
     .map(clean)
     .filter(Boolean);
   const uniqueMissing = Array.from(new Set(missing));
+  const actionableMissing = receiptConfirmed
+    ? uniqueMissing.filter((name) => !/original\s+title/i.test(name))
+    : uniqueMissing;
+  const scanNeedsConfirmation =
+    scanUploaded &&
+    !receiptConfirmed &&
+    (uniqueMissing.some((name) => /original\s+title/i.test(name)) ||
+      ["awaiting_original_title", "title_documents_requested", "disposition_confirmed", "awaiting_documents"].includes(effectiveStatus));
+  const receiptConfirmedInPreReceiptStatus =
+    receiptConfirmed && ["awaiting_original_title", "title_documents_requested"].includes(effectiveStatus);
   const openException = openExceptionBlocker(input.exceptions ?? []);
   const waitingOn = clean(input.waitingOn) || null;
   const waitingReason = clean(input.waitingReason) || null;
@@ -179,18 +193,27 @@ export function recommendNextAction(input: NextActionInput): NextActionRecommend
     recommendedAction = "Correct BMV rejection";
     reason = "The BMV rejected the submission. Review the rejection reason and correct it.";
   } else {
-    const docAction = missingDocumentAction(uniqueMissing, isInsurance);
+    const docAction = missingDocumentAction(actionableMissing, isInsurance);
     const originalTitleMissing =
       isInsurance &&
+      !receiptConfirmed &&
       (originalTitle.includes("missing") ||
         originalTitle.includes("not received") ||
         originalTitle.includes("unavailable") ||
         originalTitle.includes("requested") ||
         originalTitle.includes("awaiting"));
 
-    if (docAction) {
+    if (scanNeedsConfirmation) {
+      recommendedAction = "Original title scan uploaded — confirm physical receipt";
+      reason = "An original title scan is uploaded, but physical receipt of the original paper title is not confirmed.";
+    } else if (docAction) {
       recommendedAction = docAction;
-      reason = `Required documents are outstanding: ${uniqueMissing.join(", ")}.`;
+      reason = `Required documents are outstanding: ${actionableMissing.join(", ")}.`;
+    } else if (receiptConfirmedInPreReceiptStatus) {
+      recommendedAction = unknownLocation ? "Verify physical title location" : "Prepare BMV submission";
+      reason = unknownLocation
+        ? "The original title receipt is confirmed, but the physical title location is unknown or unverified."
+        : "The original title receipt is confirmed and the physical title location is verified.";
     } else if (originalTitleMissing && !originalTitle.includes("received") && !originalTitle.includes("in hand") && !originalTitle.includes("available")) {
       recommendedAction = "Obtain original title";
       reason = `The original title status is ${clean(insurance?.originalTitleStatus) || "not recorded"}.`;
@@ -272,8 +295,9 @@ export function recommendNextAction(input: NextActionInput): NextActionRecommend
 
   let blocker: string | null = null;
   if (completed) blocker = null;
+  else if (scanNeedsConfirmation) blocker = "Physical receipt of the original title is not confirmed";
   else if (openException) blocker = clean(openException.description) || clean(openException.next_action) || "Open exception";
-  else if (uniqueMissing.length > 0) blocker = `Missing documents: ${uniqueMissing.join(", ")}`;
+  else if (actionableMissing.length > 0) blocker = `Missing documents: ${actionableMissing.join(", ")}`;
   else if (input.hasRejectedBmv || effectiveStatus === "bmv_rejected") blocker = "BMV rejection needs correction";
   else if (isInsurance && ["settlement_pending", "under_review", "pending"].includes(settlementStatus) && stage !== "completion") blocker = "Insurance settlement is pending";
   else if (isInsurance && !disposition && !["completed", "filed_stored"].includes(effectiveStatus)) blocker = "Vehicle disposition is not confirmed";

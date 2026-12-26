@@ -99,6 +99,8 @@ export type BmvDocument = {
   uploaded_by: string | null;
   uploaded_by_name?: string | null;
   created_at: string;
+  vehicle_id?: string | null;
+  document_type?: string | null;
 };
 
 export type BmvRequirementNote = {
@@ -2299,13 +2301,49 @@ export async function uploadBmvRequirementDocument(
     const attachment = await withTransaction(async (client) => {
       const { workflow, requirement } = await loadRequirementForMutation(client, workflowId, requirementId, locationScope, true);
       if (workflow.archived_at) throw new ApiError(409, "This workflow is archived. Restore it before uploading documents.");
-      const inserted = await client.query<BmvDocument>(
-        `INSERT INTO attachments
-           (entity_type, entity_id, original_filename, storage_path, category, mime_type, file_size, uploaded_by)
-         VALUES ('bmv_requirement', $1, $2, $3, 'bmv_document', $4, $5, $6)
-         RETURNING *`,
-        [requirement.id, stored.originalFilename, stored.pathname, stored.mimeType, file.size, actor.id],
-      );
+      const isOriginalTitleRequirement = /original\s+title/i.test(requirement.name);
+      let originalTitleVersion = 1;
+      let supersedeOriginalTitleIds: string[] = [];
+      if (isOriginalTitleRequirement && workflow.vehicle_id) {
+        const currentRows = await client.query<{ id: string }>(
+          `SELECT id FROM attachments
+            WHERE vehicle_id = $1 AND deleted_at IS NULL AND superseded_at IS NULL
+              AND (category = 'original_title' OR document_type = 'original_title' OR category IN ('title','title_document'))`,
+          [workflow.vehicle_id],
+        );
+        supersedeOriginalTitleIds = currentRows.rows.map((row) => row.id);
+        const maxRows = await client.query<{ max_version: number }>(
+          `SELECT COALESCE(MAX(version), 0)::int AS max_version FROM attachments
+            WHERE vehicle_id = $1 AND deleted_at IS NULL
+              AND (category = 'original_title' OR document_type = 'original_title' OR category IN ('title','title_document'))`,
+          [workflow.vehicle_id],
+        );
+        originalTitleVersion = Number(maxRows.rows[0]?.max_version ?? 0) + 1;
+      }
+      const inserted = isOriginalTitleRequirement && workflow.vehicle_id
+        ? await client.query<BmvDocument>(
+            `INSERT INTO attachments
+               (entity_type, entity_id, original_filename, storage_path, category, mime_type, file_size, uploaded_by,
+                document_type, version, vehicle_id)
+             VALUES ('bmv_requirement', $1, $2, $3, 'original_title', $4, $5, $6, 'original_title', $7, $8)
+             RETURNING *`,
+            [requirement.id, stored.originalFilename, stored.pathname, stored.mimeType, file.size, actor.id, originalTitleVersion, workflow.vehicle_id],
+          )
+        : await client.query<BmvDocument>(
+            `INSERT INTO attachments
+               (entity_type, entity_id, original_filename, storage_path, category, mime_type, file_size, uploaded_by)
+             VALUES ('bmv_requirement', $1, $2, $3, 'bmv_document', $4, $5, $6)
+             RETURNING *`,
+            [requirement.id, stored.originalFilename, stored.pathname, stored.mimeType, file.size, actor.id],
+          );
+      if (isOriginalTitleRequirement && workflow.vehicle_id && supersedeOriginalTitleIds.length > 0) {
+        await client.query(
+          `UPDATE attachments
+              SET superseded_at = now(), superseded_by_attachment_id = $2, replaced_at = now(), replaced_by = $3
+            WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL AND superseded_at IS NULL`,
+          [supersedeOriginalTitleIds, inserted.rows[0].id, actor.id],
+        );
+      }
       if (requirement.not_applicable) {
         await client.query(
           `UPDATE bmv_workflow_requirements

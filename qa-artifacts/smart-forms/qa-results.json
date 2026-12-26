@@ -1,0 +1,1416 @@
+{
+  "generated_at": "2026-12-24T18:09:32.469Z",
+  "passed": 352,
+  "failed": 0,
+  "results": [
+    {
+      "name": "admin template list status",
+      "ok": true
+    },
+    {
+      "name": "admin list can_manage true",
+      "ok": true
+    },
+    {
+      "name": "seeded IN 39530 template exists",
+      "ok": true
+    },
+    {
+      "name": "seeded OH 4334 template exists",
+      "ok": true
+    },
+    {
+      "name": "IN seeded revision",
+      "ok": true
+    },
+    {
+      "name": "IN seeded PDF has 34 AcroForm fields",
+      "ok": true
+    },
+    {
+      "name": "IN mapping has 34 fields",
+      "ok": true
+    },
+    {
+      "name": "IN template active",
+      "ok": true
+    },
+    {
+      "name": "IN template category",
+      "ok": true
+    },
+    {
+      "name": "IN template source hash recorded",
+      "ok": true
+    },
+    {
+      "name": "OH seeded revision",
+      "ok": true
+    },
+    {
+      "name": "OH seeded PDF has 14 AcroForm fields",
+      "ok": true
+    },
+    {
+      "name": "OH mapping has overlay + AcroForm fields",
+      "ok": true
+    },
+    {
+      "name": "OH template active",
+      "ok": true
+    },
+    {
+      "name": "OH dealer name overlay coordinates",
+      "ok": true
+    },
+    {
+      "name": "OH inspector position overlay coordinates",
+      "ok": true
+    },
+    {
+      "name": "admin list exposes version history",
+      "ok": true
+    },
+    {
+      "name": "IN mapping source owner_name",
+      "ok": true
+    },
+    {
+      "name": "IN mapping source dealer number",
+      "ok": true
+    },
+    {
+      "name": "admin can read seeded IN template file",
+      "ok": true
+    },
+    {
+      "name": "seeded IN template file matches stored SHA-256",
+      "ok": true
+    },
+    {
+      "name": "seeded IN template file is a PDF",
+      "ok": true
+    },
+    {
+      "name": "admin can read seeded OH template file",
+      "ok": true
+    },
+    {
+      "name": "seeded OH template file matches stored SHA-256",
+      "ok": true
+    },
+    {
+      "name": "staff template list status",
+      "ok": true
+    },
+    {
+      "name": "staff list can_manage false",
+      "ok": true
+    },
+    {
+      "name": "public list excludes inactive when none inactive",
+      "ok": true
+    },
+    {
+      "name": "IN prepare status",
+      "ok": true
+    },
+    {
+      "name": "IN prepare complete false before manual input",
+      "ok": true
+    },
+    {
+      "name": "IN prepare issues empty for correctly linked dealer/location",
+      "ok": true
+    },
+    {
+      "name": "IN missing fields",
+      "ok": true
+    },
+    {
+      "name": "IN owner name auto-populated",
+      "ok": true
+    },
+    {
+      "name": "IN owner address auto-populated",
+      "ok": true
+    },
+    {
+      "name": "IN owner city auto-populated",
+      "ok": true
+    },
+    {
+      "name": "IN owner state auto-populated",
+      "ok": true
+    },
+    {
+      "name": "IN owner ZIP auto-populated",
+      "ok": true
+    },
+    {
+      "name": "IN owner name read-only auto field",
+      "ok": true
+    },
+    {
+      "name": "IN owner name read_only",
+      "ok": true
+    },
+    {
+      "name": "IN VIN auto-populated",
+      "ok": true
+    },
+    {
+      "name": "IN vehicle year auto-populated",
+      "ok": true
+    },
+    {
+      "name": "IN vehicle make auto-populated",
+      "ok": true
+    },
+    {
+      "name": "IN vehicle model auto-populated",
+      "ok": true
+    },
+    {
+      "name": "IN vehicle type auto-populated",
+      "ok": true
+    },
+    {
+      "name": "IN plate blank because schema has no plate field",
+      "ok": true
+    },
+    {
+      "name": "IN dealer name auto-populated",
+      "ok": true
+    },
+    {
+      "name": "IN dealer number auto-populated",
+      "ok": true
+    },
+    {
+      "name": "IN dealer city auto-populated",
+      "ok": true
+    },
+    {
+      "name": "IN dealer state auto-populated",
+      "ok": true
+    },
+    {
+      "name": "IN dealer ZIP auto-populated",
+      "ok": true
+    },
+    {
+      "name": "IN dealer phone auto-populated",
+      "ok": true
+    },
+    {
+      "name": "IN dealer email auto-populated",
+      "ok": true
+    },
+    {
+      "name": "IN inspector name auto-populated from employee profile",
+      "ok": true
+    },
+    {
+      "name": "IN inspector title blank when profile job_title is null",
+      "ok": true
+    },
+    {
+      "name": "IN inspection date is blank (never auto)",
+      "ok": true
+    },
+    {
+      "name": "IN inspection date not auto",
+      "ok": true
+    },
+    {
+      "name": "IN ID verification is not auto-checked",
+      "ok": true
+    },
+    {
+      "name": "IN ID verification is never auto",
+      "ok": true
+    },
+    {
+      "name": "IN certification is not auto-confirmed",
+      "ok": true
+    },
+    {
+      "name": "IN signature is blank (never auto)",
+      "ok": true
+    },
+    {
+      "name": "IN prepared location matches vehicle location",
+      "ok": true
+    },
+    {
+      "name": "IN prepared dealer id",
+      "ok": true
+    },
+    {
+      "name": "IN prepared customer id",
+      "ok": true
+    },
+    {
+      "name": "IN prepared offers linked title transaction",
+      "ok": true
+    },
+    {
+      "name": "IN data fields report pdf_mapped and confirmations do not",
+      "ok": true
+    },
+    {
+      "name": "IN signature field requires authorized input help",
+      "ok": true
+    },
+    {
+      "name": "OH prepare status",
+      "ok": true
+    },
+    {
+      "name": "OH prepare complete false before manual input",
+      "ok": true
+    },
+    {
+      "name": "OH prepare issues empty for correctly linked dealer/location",
+      "ok": true
+    },
+    {
+      "name": "OH missing fields",
+      "ok": true
+    },
+    {
+      "name": "OH VIN auto-populated",
+      "ok": true
+    },
+    {
+      "name": "OH make auto-populated",
+      "ok": true
+    },
+    {
+      "name": "OH model auto-populated",
+      "ok": true
+    },
+    {
+      "name": "OH body type auto-populated",
+      "ok": true
+    },
+    {
+      "name": "OH mileage blank because schema has no mileage field",
+      "ok": true
+    },
+    {
+      "name": "OH owner name auto-populated",
+      "ok": true
+    },
+    {
+      "name": "OH owner ID blank when unavailable",
+      "ok": true
+    },
+    {
+      "name": "OH owner ID marked sensitive",
+      "ok": true
+    },
+    {
+      "name": "OH owner address auto-populated",
+      "ok": true
+    },
+    {
+      "name": "OH owner city auto-populated",
+      "ok": true
+    },
+    {
+      "name": "OH owner state auto-populated",
+      "ok": true
+    },
+    {
+      "name": "OH owner ZIP auto-populated",
+      "ok": true
+    },
+    {
+      "name": "OH dealer legal name from selected OH location",
+      "ok": true
+    },
+    {
+      "name": "OH dealer permit number from selected OH location",
+      "ok": true
+    },
+    {
+      "name": "OH dealer street address from selected OH location",
+      "ok": true
+    },
+    {
+      "name": "OH dealer city from selected OH location",
+      "ok": true
+    },
+    {
+      "name": "OH dealer state from selected OH location",
+      "ok": true
+    },
+    {
+      "name": "OH dealer ZIP from selected OH location",
+      "ok": true
+    },
+    {
+      "name": "OH prepared dealer id is selected dealership, not another store",
+      "ok": true
+    },
+    {
+      "name": "OH prepared location id is vehicle location",
+      "ok": true
+    },
+    {
+      "name": "OH prepared dealer is not the Cincy default",
+      "ok": true
+    },
+    {
+      "name": "OH inspector name auto-populated",
+      "ok": true
+    },
+    {
+      "name": "OH inspector position blank without employee job title",
+      "ok": true
+    },
+    {
+      "name": "OH inspection date blank (never auto)",
+      "ok": true
+    },
+    {
+      "name": "OH licensed location confirmation false",
+      "ok": true
+    },
+    {
+      "name": "OH certification false",
+      "ok": true
+    },
+    {
+      "name": "OH signature blank (never auto)",
+      "ok": true
+    },
+    {
+      "name": "OH prepared offers linked BMV workflow",
+      "ok": true
+    },
+    {
+      "name": "OH prepared customer id",
+      "ok": true
+    },
+    {
+      "name": "IN generate with missing required fields returns 422",
+      "ok": true
+    },
+    {
+      "name": "IN 422 lists missing fields",
+      "ok": true
+    },
+    {
+      "name": "IN 422 does not create any attachment",
+      "ok": true
+    },
+    {
+      "name": "OH generate with missing required fields returns 422",
+      "ok": true
+    },
+    {
+      "name": "OH 422 lists missing fields",
+      "ok": true
+    },
+    {
+      "name": "IN unchecked ID verification cannot generate",
+      "ok": true
+    },
+    {
+      "name": "IN unchecked ID verification reported missing",
+      "ok": true
+    },
+    {
+      "name": "IN invalid inspection date returns 422",
+      "ok": true
+    },
+    {
+      "name": "IN invalid date reported on inspection_date",
+      "ok": true
+    },
+    {
+      "name": "state/location mismatch prepare returns 200 with issues",
+      "ok": true
+    },
+    {
+      "name": "state/location mismatch adds blocking issue",
+      "ok": true
+    },
+    {
+      "name": "state/location mismatch not complete",
+      "ok": true
+    },
+    {
+      "name": "state/location mismatch generate blocked 422",
+      "ok": true
+    },
+    {
+      "name": "state/location mismatch error mentions licensed state/location",
+      "ok": true
+    },
+    {
+      "name": "IN generate status",
+      "ok": true
+    },
+    {
+      "name": "IN generate content type PDF",
+      "ok": true
+    },
+    {
+      "name": "IN generated page count header",
+      "ok": true
+    },
+    {
+      "name": "IN generated PDF starts with %PDF",
+      "ok": true
+    },
+    {
+      "name": "IN generated PDF contains one page",
+      "ok": true
+    },
+    {
+      "name": "IN filename uses state/form/VIN/date",
+      "ok": true
+    },
+    {
+      "name": "IN PDF raw bytes do not retain stale Tyler Perry",
+      "ok": true
+    },
+    {
+      "name": "IN PDF raw bytes do not retain stale tysales26",
+      "ok": true
+    },
+    {
+      "name": "IN PDF raw bytes do not retain stale 283-219-5935",
+      "ok": true
+    },
+    {
+      "name": "IN PDF raw bytes do not retain stale 2450014",
+      "ok": true
+    },
+    {
+      "name": "IN download status",
+      "ok": true
+    },
+    {
+      "name": "IN download sends attachment disposition",
+      "ok": true
+    },
+    {
+      "name": "IN download file size matches preview",
+      "ok": true
+    },
+    {
+      "name": "OH generate status",
+      "ok": true
+    },
+    {
+      "name": "OH generated page count header",
+      "ok": true
+    },
+    {
+      "name": "OH generated PDF contains one page",
+      "ok": true
+    },
+    {
+      "name": "OH generated PDF official page size 607x791",
+      "ok": true
+    },
+    {
+      "name": "OH download sends attachment disposition",
+      "ok": true
+    },
+    {
+      "name": "OH PDF text extraction available",
+      "ok": true
+    },
+    {
+      "name": "OH PDF rendered one page",
+      "ok": true
+    },
+    {
+      "name": "OH PDF text contains 1FTFW1ET5DFC10312",
+      "ok": true
+    },
+    {
+      "name": "OH PDF text contains Ford",
+      "ok": true
+    },
+    {
+      "name": "OH PDF text contains F-150",
+      "ok": true
+    },
+    {
+      "name": "OH PDF text contains Pickup",
+      "ok": true
+    },
+    {
+      "name": "OH PDF text contains 45210",
+      "ok": true
+    },
+    {
+      "name": "OH PDF text contains Jordan QAOwner",
+      "ok": true
+    },
+    {
+      "name": "OH PDF text contains QA-ID-123456",
+      "ok": true
+    },
+    {
+      "name": "OH PDF text contains 789 Corrected Street",
+      "ok": true
+    },
+    {
+      "name": "OH PDF text contains Indianapolis",
+      "ok": true
+    },
+    {
+      "name": "OH PDF text contains IN",
+      "ok": true
+    },
+    {
+      "name": "OH PDF text contains 46204",
+      "ok": true
+    },
+    {
+      "name": "OH PDF text contains VIP Motors OH, LLC",
+      "ok": true
+    },
+    {
+      "name": "OH PDF text contains UD025747",
+      "ok": true
+    },
+    {
+      "name": "OH PDF text contains 2701 Dixie Hwy",
+      "ok": true
+    },
+    {
+      "name": "OH PDF text contains Hamilton",
+      "ok": true
+    },
+    {
+      "name": "OH PDF text contains OH",
+      "ok": true
+    },
+    {
+      "name": "OH PDF text contains 45015",
+      "ok": true
+    },
+    {
+      "name": "OH PDF text contains QA Admin",
+      "ok": true
+    },
+    {
+      "name": "OH PDF text contains Title Clerk",
+      "ok": true
+    },
+    {
+      "name": "OH PDF text contains 12/24/2026",
+      "ok": true
+    },
+    {
+      "name": "OH PDF uses corrected owner address, not original",
+      "ok": true
+    },
+    {
+      "name": "OH PDF stale value removed: Tyler Perry",
+      "ok": true
+    },
+    {
+      "name": "OH PDF stale value removed: VIP MOTORS OHIO LLC",
+      "ok": true
+    },
+    {
+      "name": "OH PDF stale value removed: DIXIE HIGHWAY",
+      "ok": true
+    },
+    {
+      "name": "OH PDF stale value removed: 45417",
+      "ok": true
+    },
+    {
+      "name": "OH PDF stale value removed: AGENT",
+      "ok": true
+    },
+    {
+      "name": "OH PDF does not use Cincy location",
+      "ok": true
+    },
+    {
+      "name": "OH PDF does not use IN dealer",
+      "ok": true
+    },
+    {
+      "name": "OH PDF raw bytes do not retain stale Tyler Perry",
+      "ok": true
+    },
+    {
+      "name": "OH PDF raw bytes do not retain stale VIP MOTORS OHIO LLC",
+      "ok": true
+    },
+    {
+      "name": "OH PDF raw bytes do not retain stale DIXIE HIGHWAY",
+      "ok": true
+    },
+    {
+      "name": "OH PDF raw bytes do not retain stale 45417",
+      "ok": true
+    },
+    {
+      "name": "OH PDF raw bytes do not retain stale AGENT",
+      "ok": true
+    },
+    {
+      "name": "IN save status 201",
+      "ok": true
+    },
+    {
+      "name": "IN save duplicate false",
+      "ok": true
+    },
+    {
+      "name": "IN saved generation state/form",
+      "ok": true
+    },
+    {
+      "name": "IN saved attachment category",
+      "ok": true
+    },
+    {
+      "name": "IN saved generation linked to title transaction",
+      "ok": true
+    },
+    {
+      "name": "IN saved generation customer",
+      "ok": true
+    },
+    {
+      "name": "IN saved generation employee",
+      "ok": true
+    },
+    {
+      "name": "IN saved generation template revision",
+      "ok": true
+    },
+    {
+      "name": "IN saved attachment has id",
+      "ok": true
+    },
+    {
+      "name": "IN attachment stored on vehicle entity",
+      "ok": true
+    },
+    {
+      "name": "IN attachment vehicle_id set",
+      "ok": true
+    },
+    {
+      "name": "IN attachment SHA-256 stored",
+      "ok": true
+    },
+    {
+      "name": "IN attachment private storage file exists",
+      "ok": true
+    },
+    {
+      "name": "IN attachment linked to title transaction in link table",
+      "ok": true
+    },
+    {
+      "name": "vehicle documents API status",
+      "ok": true
+    },
+    {
+      "name": "saved IN form appears in vehicle BMV Forms documents",
+      "ok": true
+    },
+    {
+      "name": "IN vehicle document linked transaction surfaced",
+      "ok": true
+    },
+    {
+      "name": "IN vehicle document category smart_form",
+      "ok": true
+    },
+    {
+      "name": "admin downloads saved IN form from vehicle documents",
+      "ok": true
+    },
+    {
+      "name": "saved IN form file page count",
+      "ok": true
+    },
+    {
+      "name": "staff downloads saved IN form",
+      "ok": true
+    },
+    {
+      "name": "employee cannot download saved IN form",
+      "ok": true
+    },
+    {
+      "name": "anonymous cannot download saved IN form",
+      "ok": true
+    },
+    {
+      "name": "saved IN form download disposition attachment",
+      "ok": true
+    },
+    {
+      "name": "IN duplicate save returns 200",
+      "ok": true
+    },
+    {
+      "name": "IN duplicate save duplicate true",
+      "ok": true
+    },
+    {
+      "name": "IN duplicate save reuses same attachment id",
+      "ok": true
+    },
+    {
+      "name": "IN duplicate save reuses same generation id",
+      "ok": true
+    },
+    {
+      "name": "IN duplicate save left one generation row",
+      "ok": true
+    },
+    {
+      "name": "IN duplicate save left one smart_form attachment",
+      "ok": true
+    },
+    {
+      "name": "IN modified save returns 201",
+      "ok": true
+    },
+    {
+      "name": "IN modified save duplicate false",
+      "ok": true
+    },
+    {
+      "name": "IN modified save creates a new attachment",
+      "ok": true
+    },
+    {
+      "name": "IN modified save attachment version increments",
+      "ok": true
+    },
+    {
+      "name": "IN modified save preserves prior generation",
+      "ok": true
+    },
+    {
+      "name": "IN both versions remain in document library",
+      "ok": true
+    },
+    {
+      "name": "IN both generation records remain",
+      "ok": true
+    },
+    {
+      "name": "IN previous version file remains downloadable",
+      "ok": true
+    },
+    {
+      "name": "IN new version file remains downloadable",
+      "ok": true
+    },
+    {
+      "name": "IN two versions have different content hashes",
+      "ok": true
+    },
+    {
+      "name": "OH save status 201",
+      "ok": true
+    },
+    {
+      "name": "OH save duplicate false",
+      "ok": true
+    },
+    {
+      "name": "OH saved generation workflow link",
+      "ok": true
+    },
+    {
+      "name": "OH saved generation no title transaction link",
+      "ok": true
+    },
+    {
+      "name": "OH saved state/form",
+      "ok": true
+    },
+    {
+      "name": "OH saved attachment id exists",
+      "ok": true
+    },
+    {
+      "name": "OH vehicle documents API status",
+      "ok": true
+    },
+    {
+      "name": "saved OH form appears in vehicle BMV Forms documents",
+      "ok": true
+    },
+    {
+      "name": "OH saved form file page count",
+      "ok": true
+    },
+    {
+      "name": "history by transaction status",
+      "ok": true
+    },
+    {
+      "name": "history by transaction includes both IN versions",
+      "ok": true
+    },
+    {
+      "name": "history by workflow includes OH generation",
+      "ok": true
+    },
+    {
+      "name": "history by OH vehicle returns OH generation",
+      "ok": true
+    },
+    {
+      "name": "global history includes all 3 saved generations",
+      "ok": true
+    },
+    {
+      "name": "global history exposes customer name to authorized viewer",
+      "ok": true
+    },
+    {
+      "name": "Form Center page status",
+      "ok": true
+    },
+    {
+      "name": "Form Center has catalog",
+      "ok": true
+    },
+    {
+      "name": "Form Center has Indiana section",
+      "ok": true
+    },
+    {
+      "name": "Form Center has Ohio section",
+      "ok": true
+    },
+    {
+      "name": "Form Center lists IN Form 39530",
+      "ok": true
+    },
+    {
+      "name": "Form Center lists OH Form 4334",
+      "ok": true
+    },
+    {
+      "name": "Form Center shows Manage Forms link for admin",
+      "ok": true
+    },
+    {
+      "name": "Form Center history shows saved IN generation",
+      "ok": true
+    },
+    {
+      "name": "Form Center history shows saved OH generation",
+      "ok": true
+    },
+    {
+      "name": "Form Center shows Generate Form action",
+      "ok": true
+    },
+    {
+      "name": "staff Form Center page status",
+      "ok": true
+    },
+    {
+      "name": "staff Form Center does not show admin link",
+      "ok": true
+    },
+    {
+      "name": "employee Form Center redirects to dashboard",
+      "ok": true
+    },
+    {
+      "name": "Form admin page status",
+      "ok": true
+    },
+    {
+      "name": "Form admin page has upload form",
+      "ok": true
+    },
+    {
+      "name": "Form admin page has IN template card",
+      "ok": true
+    },
+    {
+      "name": "Form admin page has OH template card",
+      "ok": true
+    },
+    {
+      "name": "staff cannot open form admin page",
+      "ok": true
+    },
+    {
+      "name": "manager cannot open form admin page",
+      "ok": true
+    },
+    {
+      "name": "vehicle page IN status",
+      "ok": true
+    },
+    {
+      "name": "vehicle page has VIN",
+      "ok": true
+    },
+    {
+      "name": "vehicle page has Generate Form entry points",
+      "ok": true
+    },
+    {
+      "name": "vehicle page has vehicle document summary",
+      "ok": true
+    },
+    {
+      "name": "vehicle page has Title Transaction Documents Generate Form entry",
+      "ok": true
+    },
+    {
+      "name": "vehicle page OH status",
+      "ok": true
+    },
+    {
+      "name": "vehicle page OH has VIN",
+      "ok": true
+    },
+    {
+      "name": "vehicle page OH has Generate Form entry points",
+      "ok": true
+    },
+    {
+      "name": "BMV Documents page status",
+      "ok": true
+    },
+    {
+      "name": "BMV Documents has Generate Form action",
+      "ok": true
+    },
+    {
+      "name": "BMV Documents has Generated State Forms section",
+      "ok": true
+    },
+    {
+      "name": "BMV Documents shows saved OH generation",
+      "ok": true
+    },
+    {
+      "name": "BMV workflow page status",
+      "ok": true
+    },
+    {
+      "name": "BMV workflow page has Generate Form action",
+      "ok": true
+    },
+    {
+      "name": "BMV workflow page shows workflow number",
+      "ok": true
+    },
+    {
+      "name": "staff can prepare IN form",
+      "ok": true
+    },
+    {
+      "name": "staff can preview IN PDF",
+      "ok": true
+    },
+    {
+      "name": "staff save of same form dedupes instead of copying",
+      "ok": true
+    },
+    {
+      "name": "staff dedupe returned existing attachment",
+      "ok": true
+    },
+    {
+      "name": "staff cannot list inactive templates",
+      "ok": true
+    },
+    {
+      "name": "staff cannot read admin template detail",
+      "ok": true
+    },
+    {
+      "name": "staff cannot read template PDF endpoint",
+      "ok": true
+    },
+    {
+      "name": "staff cannot patch template",
+      "ok": true
+    },
+    {
+      "name": "manager cannot patch template",
+      "ok": true
+    },
+    {
+      "name": "manager cannot upload template",
+      "ok": true
+    },
+    {
+      "name": "IN template still active after denied patches",
+      "ok": true
+    },
+    {
+      "name": "employee template list denied 403",
+      "ok": true
+    },
+    {
+      "name": "employee prepare denied 403",
+      "ok": true
+    },
+    {
+      "name": "employee generate denied 403",
+      "ok": true
+    },
+    {
+      "name": "employee save denied 403",
+      "ok": true
+    },
+    {
+      "name": "employee history denied 403",
+      "ok": true
+    },
+    {
+      "name": "employee vehicle search denied 403",
+      "ok": true
+    },
+    {
+      "name": "anonymous template list denied 401",
+      "ok": true
+    },
+    {
+      "name": "anonymous prepare denied 401",
+      "ok": true
+    },
+    {
+      "name": "anonymous template PDF denied 401",
+      "ok": true
+    },
+    {
+      "name": "location-scoped staff can prepare IN vehicle",
+      "ok": true
+    },
+    {
+      "name": "location-scoped staff cannot prepare OH vehicle",
+      "ok": true
+    },
+    {
+      "name": "location-scoped staff cannot open OH vehicle page",
+      "ok": true
+    },
+    {
+      "name": "location-scoped staff cannot download OH form",
+      "ok": true
+    },
+    {
+      "name": "location-scoped staff cannot read OH form history",
+      "ok": true
+    },
+    {
+      "name": "role without customers:view can still prepare form",
+      "ok": true
+    },
+    {
+      "name": "role without customers:view gets no customer object",
+      "ok": true
+    },
+    {
+      "name": "role without customers:view flagged customer_info_restricted",
+      "ok": true
+    },
+    {
+      "name": "role without customers:view gets blank owner name",
+      "ok": true
+    },
+    {
+      "name": "role without customers:view cannot auto-populate owner",
+      "ok": true
+    },
+    {
+      "name": "role without customers:view sees owner fields missing",
+      "ok": true
+    },
+    {
+      "name": "restricted prepare does not leak customer name",
+      "ok": true
+    },
+    {
+      "name": "restricted prepare does not leak customer address",
+      "ok": true
+    },
+    {
+      "name": "admin upload template status 201",
+      "ok": true
+    },
+    {
+      "name": "uploaded test template created",
+      "ok": true
+    },
+    {
+      "name": "uploaded template state",
+      "ok": true
+    },
+    {
+      "name": "uploaded template form number",
+      "ok": true
+    },
+    {
+      "name": "uploaded template category",
+      "ok": true
+    },
+    {
+      "name": "uploaded template revision",
+      "ok": true
+    },
+    {
+      "name": "uploaded template effective date",
+      "ok": true
+    },
+    {
+      "name": "uploaded template field mapping length",
+      "ok": true
+    },
+    {
+      "name": "uploaded template detected PDF fields",
+      "ok": true
+    },
+    {
+      "name": "uploaded template version_count",
+      "ok": true
+    },
+    {
+      "name": "uploaded template appears in admin catalog",
+      "ok": true
+    },
+    {
+      "name": "uploaded template file readable",
+      "ok": true
+    },
+    {
+      "name": "uploaded template file hash matches",
+      "ok": true
+    },
+    {
+      "name": "sample test prepare for test template status",
+      "ok": true
+    },
+    {
+      "name": "sample test mapping owner auto value",
+      "ok": true
+    },
+    {
+      "name": "sample test mapping VIN auto value",
+      "ok": true
+    },
+    {
+      "name": "sample test complete with mapped data",
+      "ok": true
+    },
+    {
+      "name": "sample test issues empty",
+      "ok": true
+    },
+    {
+      "name": "sample test generate PDF status",
+      "ok": true
+    },
+    {
+      "name": "sample test PDF one page",
+      "ok": true
+    },
+    {
+      "name": "sample test PDF contains mapped owner",
+      "ok": true
+    },
+    {
+      "name": "sample test PDF contains mapped VIN",
+      "ok": true
+    },
+    {
+      "name": "sample test PDF cleared stale template text",
+      "ok": true
+    },
+    {
+      "name": "duplicate state/form upload rejected 409",
+      "ok": true
+    },
+    {
+      "name": "duplicate upload error mentions revised version option",
+      "ok": true
+    },
+    {
+      "name": "duplicate upload did not add template rows",
+      "ok": true
+    },
+    {
+      "name": "admin edits template metadata status",
+      "ok": true
+    },
+    {
+      "name": "admin template name edited",
+      "ok": true
+    },
+    {
+      "name": "admin template category edited",
+      "ok": true
+    },
+    {
+      "name": "admin updates current version mapping",
+      "ok": true
+    },
+    {
+      "name": "current version mapping now has 3 fields",
+      "ok": true
+    },
+    {
+      "name": "invalid mapping source rejected 400",
+      "ok": true
+    },
+    {
+      "name": "identical revision PDF rejected 409",
+      "ok": true
+    },
+    {
+      "name": "identical revision error says template not replaced",
+      "ok": true
+    },
+    {
+      "name": "template still has one version after identical upload",
+      "ok": true
+    },
+    {
+      "name": "admin revised version upload status 201",
+      "ok": true
+    },
+    {
+      "name": "revised version is current",
+      "ok": true
+    },
+    {
+      "name": "revised version effective date",
+      "ok": true
+    },
+    {
+      "name": "template version_count is 2",
+      "ok": true
+    },
+    {
+      "name": "admin response includes preserved versions",
+      "ok": true
+    },
+    {
+      "name": "previous version preserved and marked not current",
+      "ok": true
+    },
+    {
+      "name": "new version marked current",
+      "ok": true
+    },
+    {
+      "name": "previous version keeps its effective date",
+      "ok": true
+    },
+    {
+      "name": "previous version keeps its own mapping",
+      "ok": true
+    },
+    {
+      "name": "new version keeps its own mapping",
+      "ok": true
+    },
+    {
+      "name": "previous version PDF still downloadable",
+      "ok": true
+    },
+    {
+      "name": "previous version PDF bytes unchanged",
+      "ok": true
+    },
+    {
+      "name": "new version PDF downloadable",
+      "ok": true
+    },
+    {
+      "name": "new version PDF bytes match uploaded revision",
+      "ok": true
+    },
+    {
+      "name": "only one current version in DB",
+      "ok": true
+    },
+    {
+      "name": "old version file still exists in storage",
+      "ok": true
+    },
+    {
+      "name": "editing previous version mapping rejected 409",
+      "ok": true
+    },
+    {
+      "name": "new current version used for new prepare",
+      "ok": true
+    },
+    {
+      "name": "new current version mapping used for prepare",
+      "ok": true
+    },
+    {
+      "name": "new current version rows have pdf_mapped",
+      "ok": true
+    },
+    {
+      "name": "new current version generates PDF",
+      "ok": true
+    },
+    {
+      "name": "new current version generated PDF one page",
+      "ok": true
+    },
+    {
+      "name": "admin deactivates test template",
+      "ok": true
+    },
+    {
+      "name": "test template active false",
+      "ok": true
+    },
+    {
+      "name": "inactive template hidden from public catalog",
+      "ok": true
+    },
+    {
+      "name": "inactive template visible to admin catalog",
+      "ok": true
+    },
+    {
+      "name": "inactive template blocked from normal prepare 404",
+      "ok": true
+    },
+    {
+      "name": "admin with includeInactive can test inactive template",
+      "ok": true
+    },
+    {
+      "name": "admin reactivates test template",
+      "ok": true
+    },
+    {
+      "name": "reactivated template returns to catalog",
+      "ok": true
+    }
+  ],
+  "failures": []
+}

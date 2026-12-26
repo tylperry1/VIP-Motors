@@ -1,9 +1,9 @@
-import QRCode from "qrcode";
 import { ApiError, apiHandler } from "@/lib/api";
 import { requireAccess } from "@/lib/access";
 import { query } from "@/lib/db";
 import { requireVehicleInScope } from "@/lib/record-scope";
 import { isUuid } from "@/lib/validation";
+import { renderVehicleQrSvg, vehicleQrScanUrl } from "@/lib/vehicle-qr";
 
 export const dynamic = "force-dynamic";
 
@@ -48,10 +48,8 @@ export async function GET(request: Request, { params }: Params) {
     );
     const record = rows[0];
     if (!record) throw new ApiError(404, "Title record not found.");
-    const origin = (process.env.APP_URL || new URL(request.url).origin).replace(/\/$/, "");
-    const scanPath = `/vehicles/${id}?titleOps=1${transactionId ? `&transactionId=${encodeURIComponent(transactionId)}` : ""}#title-operations`;
-    const scanUrl = `${origin}${scanPath}`;
-    const qrSvg = await QRCode.toString(scanUrl, { type: "svg", margin: 1, width: 240, errorCorrectionLevel: "M" });
+    const scanUrl = vehicleQrScanUrl(request, id, transactionId);
+    const qrSvg = await renderVehicleQrSvg(scanUrl);
     const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Title Folder QR — ${escapeHtml(record.vin)}</title>
 <style>
 body{font-family:system-ui,-apple-system,sans-serif;margin:24px;color:#0f172a;background:#f8fafc}

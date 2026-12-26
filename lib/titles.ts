@@ -51,6 +51,12 @@ export type TitleRecord = {
   physical_location_verification_attachment_id?: string | null;
   previous_physical_location?: string | null;
   previous_physical_custodian?: string | null;
+  original_title_received?: boolean;
+  original_title_receipt_date?: string | null;
+  original_title_received_by?: string | null;
+  original_title_received_by_name?: string | null;
+  original_title_received_at?: string | null;
+  original_title_attachment_id?: string | null;
 };
 
 function processingStageForLegacyStatus(status: string): string {

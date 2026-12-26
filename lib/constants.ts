@@ -316,6 +316,19 @@ export const EXPENSE_REIMBURSEMENT_METHODS = optionList([
 /* ---------------------------------------------------------------- attachments */
 
 export const ATTACHMENT_CATEGORIES = optionList([
+  { value: "original_title", label: "Original Title" },
+  { value: "bmv_application", label: "BMV Application" },
+  { value: "title_application", label: "Title Application" },
+  { value: "reassignment_form", label: "Reassignment Form" },
+  { value: "odometer_disclosure", label: "Odometer Disclosure" },
+  { value: "vin_inspection", label: "VIN Inspection" },
+  { value: "power_of_attorney", label: "Power of Attorney" },
+  { value: "lien_release", label: "Lien Release" },
+  { value: "submission_receipt", label: "Submission Receipt" },
+  { value: "registration", label: "Registration" },
+  { value: "customer_paperwork", label: "Customer Paperwork" },
+  { value: "dealer_paperwork", label: "Dealer Paperwork" },
+  { value: "supporting_document", label: "Supporting Document" },
   { value: "customer_identification", label: "Customer Identification" },
   { value: "customer_agreement", label: "Customer Agreement" },
   { value: "deal_document", label: "Deal Document" },
@@ -332,6 +345,12 @@ export const ATTACHMENT_CATEGORIES = optionList([
   { value: "payment_proof", label: "Payment Proof" },
   { value: "temp_tag", label: "Temporary Tag Photo" },
   { value: "title_completion", label: "Title Completion Document" },
+  { value: "purchase_agreement", label: "Purchase Agreement" },
+  { value: "buyers_order", label: "Buyer's Order / Signed Contract" },
+  { value: "buyers_guide", label: "Buyer's Guide" },
+  { value: "tax_document", label: "State Tax Form / Tax Receipt" },
+  { value: "deal_jacket", label: "Deal Jacket" },
+  { value: "smart_form", label: "Smart State Form" },
   { value: "other", label: "Other" },
 ] as const);
 

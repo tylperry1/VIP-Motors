@@ -13,6 +13,7 @@ import {
   recordTitleMovement,
   recordTitleReturn,
   resolveTitleException,
+  resolveTitleLocation,
   updateSubmissionProof,
   updateTitleOperations,
   verifyTitleLocation,
@@ -90,6 +91,10 @@ export async function POST(request: Request, { params }: Params) {
     }
     if (action === "verify_location") {
       await verifyTitleLocation(id, user, body, scope);
+      return Response.json({ ok: true, bundle: await loadBundle() });
+    }
+    if (action === "resolve_location") {
+      await resolveTitleLocation(id, user, body, scope);
       return Response.json({ ok: true, bundle: await loadBundle() });
     }
     if (action === "exception") {

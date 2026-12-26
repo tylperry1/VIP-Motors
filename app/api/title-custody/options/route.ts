@@ -11,12 +11,15 @@ export const dynamic = "force-dynamic";
 export async function GET() {
   return apiHandler(async () => {
     const { user, access } = await requireAccess("titles:view", "You do not have permission to view title locations.");
-    const [dealershipRows, bmvRows, employeeRows, contactRows, dealerRows] = await Promise.all([
+    const [dealershipRows, bmvRows, custodyLocationRows, employeeRows, contactRows, dealerRows] = await Promise.all([
       query<{ id: string; name: string; active: boolean }>(
         "SELECT id, name, active FROM locations WHERE active = true ORDER BY CASE WHEN lower(name) = 'vip motors in' THEN 0 WHEN lower(name) IN ('vip motors oh', 'vip motors ohio') THEN 1 WHEN lower(name) IN ('vip cincy', 'vip motors cincy') THEN 2 ELSE 3 END, lower(name)",
       ),
       query<{ id: string; name: string; state: string | null; street_address: string | null; city: string | null; zip: string | null; phone: string | null }>(
         "SELECT id, name, state, street_address, city, zip, phone FROM bmv_locations WHERE active = true ORDER BY lower(name)",
+      ),
+      query<{ id: string; name: string; active: boolean }>(
+        "SELECT id, name, active FROM title_custody_locations WHERE active = true AND name !~* '(unknown|needs verification)' ORDER BY sort_order ASC, lower(name) ASC",
       ),
       query<{ id: string; name: string }>("SELECT id, name FROM users WHERE is_active = true ORDER BY lower(name) LIMIT 500"),
       query<{ id: string; first_name: string | null; last_name: string | null; business_name: string | null; phone: string | null }>(
@@ -71,6 +74,7 @@ export async function GET() {
         label: custodyLocationLabel(row.name),
         active: row.active,
       })),
+      custodyLocations: custodyLocationRows.map((row) => ({ id: row.id, name: row.name, active: row.active })),
       bmvOffices: bmvRows.map((row) => ({
         id: row.id,
         name: row.name,

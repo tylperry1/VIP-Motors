@@ -135,6 +135,7 @@ export function NewTitleTransactionForm({
   const [customerName, setCustomerName] = useState(vehicle.customerName ?? "");
   const [dealerId, setDealerId] = useState("");
   const [dealerName, setDealerName] = useState("");
+  const [selectedDealer, setSelectedDealer] = useState<Dealer | null>(null);
   const [form, setForm] = useState<FormState>(() => ({
     guidedType: "",
     transactionDate: todayIso(),
@@ -580,6 +581,7 @@ export function NewTitleTransactionForm({
                     onChange={(dealer: Dealer | null) => {
                       setDealerId(dealer?.id ?? "");
                       setDealerName(dealer?.name ?? "");
+                      setSelectedDealer(dealer);
                       setErrors((current) => {
                         if (!current.dealer) return current;
                         const next = { ...current };
@@ -589,6 +591,19 @@ export function NewTitleTransactionForm({
                     }}
                     placeholder="Search dealers or auctions…"
                   />
+                  {selectedDealer ? (
+                    <div className="mt-2 grid grid-cols-1 gap-x-4 gap-y-1 text-xs text-slate-600 sm:grid-cols-2">
+                      <span>Dealer number: {selectedDealer.dealer_number ?? selectedDealer.license_number ?? "—"}</span>
+                      <span>FI number: {selectedDealer.fi_number || "—"}</span>
+                      <span>Vendor number: {selectedDealer.vendor_number || "—"}</span>
+                      <span>
+                        Address:{" "}
+                        {[selectedDealer.address, selectedDealer.city, selectedDealer.state, selectedDealer.zip]
+                          .filter(Boolean)
+                          .join(", ") || "—"}
+                      </span>
+                    </div>
+                  ) : null}
                   {errors.dealer ? <p className="mt-1 text-xs text-red-600">{errors.dealer}</p> : null}
                 </div>
               ) : null}

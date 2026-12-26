@@ -1,0 +1,127 @@
+PASS QA admin login works
+PASS Two dealership locations available
+PASS Upload purchase agreement to selected deal
+PASS Upload second purchase/bill document to vehicle
+PASS Upload original title scan to complete vehicle
+PASS Upload insurance tied only to deal 2
+PASS Upload original title scan to inventory vehicle
+PASS GET complete deal jacket data
+PASS Complete deal PDF generates (200 application/pdf)
+PASS PDF keeps official header and section labels
+PASS Preview page route renders
+PASS GET inventory vehicle-only jacket data
+PASS Inventory vehicle has no deal and no buyer
+PASS Inventory vehicle keeps its own vehicle info
+PASS Inventory vehicle-only PDF generates
+PASS Vehicle-only PDF does not expose an unrelated customer
+PASS Vehicle-only PDF has blank buyer fields (no invented buyer)
+PASS Sold vehicle status is retained
+PASS Sold date maps from deal sale date
+PASS Sold jacket includes sale date in PDF text
+PASS Vehicle with multiple deals returns both deals
+PASS Multiple deals without selection does not auto-pick a deal
+PASS POST without deal selection is rejected with 400
+PASS Selecting deal 2 maps buyer B and deal 2
+PASS Deal not linked to the vehicle is rejected
+PASS Vehicle year/make/model/VIN/color map
+PASS Vehicle location maps
+PASS Dealership/location maps
+PASS Acquisition seller and dates map
+PASS Title number maps from title record
+PASS Deal number and salesperson map
+PASS Buyer full name maps from selected deal customer
+PASS Buyer address/city/state/ZIP map
+PASS Buyer phone and email map
+PASS Unavailable buyer fields stay blank (co-buyer/DOB/county/business phone)
+PASS PDF contains mapped buyer name and email
+PASS No payment source records exist: payment fields remain blank instead of fabricated
+PASS Printout-only payment corrections render in the PDF
+PASS Payment overrides are not persisted to deal data
+PASS State submitted maps
+PASS Submission date maps
+PASS Submitted by maps from BMV submission
+PASS BMV/clerk receipt number maps
+PASS Receipt date maps
+PASS Title received maps with receipt date
+PASS Delivered/mailed maps from customer transfer
+PASS Mail/tracking number maps
+PASS Review checkboxes follow confirmed statuses
+PASS Checklist has all 12 template items
+PASS Purchase agreement present from associated deal/vehicle documents (multiple documents)
+PASS Buyer's order is not marked by a purchase agreement alone
+PASS Original title present only because physical receipt is confirmed
+PASS Proof of insurance is missing for deal 1 (document belongs only to deal 2)
+PASS Unrelated vehicle odometer document is not counted
+PASS Buyer ID, registration, lien release remain missing
+PASS Tax form and POA present from deal 1 documents
+PASS Deal 2 checklist finds insurance tied to deal 2
+PASS Deal 1-only documents do not mark deal 2 checklist (vehicle-level bill of sale still applies)
+PASS Original title scan without confirmed physical receipt is Needs review
+PASS Scan upload does not confirm physical original title receipt
+PASS N/A checklist override renders a dash mark in PDF stream
+PASS Missing fields are reported for the preview
+PASS Blank inventory buyer fields stay blank in generated PDF
+PASS No placeholder values are invented in stale blank fields
+PASS Long name/address PDF generates
+PASS Long name is fitted with truncation inside the field boundary
+PASS Long notes wrap and stay on one page
+PASS PDF has exactly one page
+PASS PDF is standard US Letter 612x792
+PASS Print CSS/iframe preview is present on the preview page
+PASS Existing title-folder QR label endpoint remains functional
+PASS Deal Jacket QR encodes the exact existing vehicle label URL
+PASS Deal Jacket QR opens the matching vehicle record with existing title navigation
+PASS Deal Jacket QR contains no customer or financial data
+PASS Deal Jacket PDF contains the exact caption SCAN TO VIEW VEHICLE
+PASS QR caption sits in the open right side of the notes section (no overlap)
+PASS QR decodes from rendered printed PDF at 100/150/200/300 DPI
+PASS QR render is vector-sharp one-page letter PDF with caption
+PASS Reprinted Deal Jacket keeps the same persistent QR (same payload and QR image)
+PASS Inventory vehicle Deal Jacket QR matches that vehicle and its existing QR label
+PASS Deal Jacket still gets a correct vehicle QR when no title record exists
+PASS Existing title-folder QR label still requires a title record (unchanged behavior)
+PASS Long notes keep the QR intact and the jacket on one page
+PASS Existing QR label route still requires authentication
+PASS Different vehicles get vehicle-specific QR codes
+PASS Scanning while signed out redirects to login and never shows vehicle data
+PASS Scanning while authenticated opens the correct vehicle record
+PASS PDF response supports inline preview and download filename
+PASS PDF response is private/no-store
+PASS Unauthenticated PDF request is rejected
+PASS Preview page server-renders the interactive preview shell
+PASS Vehicle page includes More Actions and overview Print Deal Jacket actions
+PASS Save generated jacket to vehicle documents
+PASS Saved document category/type is Deal Jacket
+PASS Saved document is associated with selected deal and vehicle
+PASS Saved document records generation user and date
+PASS Saved document stored privately (not a public URL)
+PASS Saved document downloads as the generated one-page PDF
+PASS Saved Deal Jacket PDF retains the same working vehicle QR
+PASS Saved document private download rejects unauthenticated request
+PASS Saving identical content avoids duplicate
+PASS Changed content creates a new version and preserves the previous jacket
+PASS Previous generated jacket remains intact as a historical version
+PASS Unified vehicle document library includes both generated jackets
+PASS Deal Jackets document filter returns generated jackets
+PASS Vehicle-only jacket saves under the vehicle (no deal)
+PASS Preview PDF renders corrected printout-only values
+PASS Underlying vehicle record is unchanged by preview edits
+PASS Underlying customer record is unchanged by preview edits
+PASS Underlying deal record is unchanged by preview edits
+PASS Underlying title record is unchanged by preview edits
+PASS Underlying title transaction is unchanged by preview edits
+PASS Original title receipt status/notes remain unchanged
+PASS Employee login works
+PASS Employee without vehicles:view cannot view deal jacket
+PASS Employee without vehicles:view cannot generate PDF
+PASS Employee page request is redirected away
+PASS Restricted QA user login works
+PASS Scanning a QR for a vehicle outside the user's dealership scope is denied (404)
+PASS User without customers:view can preview jacket with buyer details hidden
+PASS Restricted PDF omits customer name and email and shows restriction notice
+PASS Restricted user still sees vehicle and deal data
+PASS Vehicle outside user's dealership locations is hidden (404)
+PASS User with documents:create can save the restricted jacket
+PASS View-only QA user login works
+PASS User without documents:create cannot save generated jacket
+PASS Deal jacket page loads for mobile viewport (200 HTML shell)

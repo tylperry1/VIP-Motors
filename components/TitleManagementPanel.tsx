@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Badge } from "./Badge";
 import { PlusIcon, XIcon } from "./Icons";
+import { QuickLocationUpdate } from "./QuickLocationUpdate";
 import { TitleActivityForm } from "./TitleActivityForm";
 import { TitleRecordForm } from "./TitleRecordForm";
 import type { LocationOption } from "./LocationSelect";
@@ -29,6 +30,7 @@ export function TitleManagementPanel({
   dealershipLocation,
   latestBmvLocation = null,
   defaultActivityOpen = false,
+  canQuickUpdate = false,
 }: {
   vehicleId: string;
   record: TitleRecord;
@@ -38,6 +40,7 @@ export function TitleManagementPanel({
   dealershipLocation: string;
   latestBmvLocation?: { label: string; address?: string | null; phone?: string | null } | null;
   defaultActivityOpen?: boolean;
+  canQuickUpdate?: boolean;
 }) {
   const [activityOpen, setActivityOpen] = useState(defaultActivityOpen);
   const [editOpen, setEditOpen] = useState(false);
@@ -91,6 +94,15 @@ export function TitleManagementPanel({
         <button type="button" className="btn-secondary w-full sm:w-auto" data-title-edit-button onClick={() => setEditOpen(true)}>
           Edit title details
         </button>
+        {canQuickUpdate ? (
+          <QuickLocationUpdate
+            vehicleId={vehicleId}
+            titleRecordId={record.id}
+            currentLocation={record.physical_location || record.title_location}
+            currentCustodian={record.physical_custodian || record.title_holder}
+            className="btn-secondary w-full sm:w-auto"
+          />
+        ) : null}
         <p className="text-xs text-slate-500">
           Dealership, vehicle, title and BMV locations are independent. Each activity updates the title only when it
           moves it, and keeps the selected BMV office on that activity record.
