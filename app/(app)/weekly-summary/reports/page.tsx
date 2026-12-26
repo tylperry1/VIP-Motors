@@ -258,16 +258,16 @@ export default async function WeeklyReportHistoryPage({ searchParams }: { search
                   <span className="mt-1 block text-[11px] text-slate-400">v{revision.version}</span>
                 </div>
               </div>
-              <dl className="mt-3 grid grid-cols-3 gap-2 text-center">
-                <div className="rounded-lg bg-slate-50 px-2 py-2">
+              <dl className="mt-3 grid grid-cols-1 gap-2 min-[420px]:grid-cols-3 min-[420px]:text-center">
+                <div className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-2 py-2 min-[420px]:block">
                   <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Titles</dt>
                   <dd className="mt-0.5 text-base font-bold text-slate-900">{revision.titles_processed}</dd>
                 </div>
-                <div className="rounded-lg bg-slate-50 px-2 py-2">
+                <div className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-2 py-2 min-[420px]:block">
                   <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Hours</dt>
                   <dd className="mt-0.5 text-base font-bold text-slate-900">{formatHours(revision.hours_worked)}</dd>
                 </div>
-                <div className="rounded-lg bg-slate-50 px-2 py-2">
+                <div className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-2 py-2 min-[420px]:block">
                   <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Expenses</dt>
                   <dd className="mt-0.5 text-base font-bold text-slate-900">{formatMoney(revision.total_expenses)}</dd>
                 </div>

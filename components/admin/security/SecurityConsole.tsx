@@ -637,7 +637,7 @@ function ReauthDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="reauth-title"
-        className="w-full max-w-lg rounded-xl bg-white shadow-2xl"
+        className="max-h-[calc(100dvh-2rem)] w-full max-w-lg overflow-y-auto overscroll-contain rounded-xl bg-white shadow-2xl"
       >
         <div className="flex items-start justify-between border-b border-slate-200 px-5 py-4">
           <div>

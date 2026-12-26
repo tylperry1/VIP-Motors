@@ -454,7 +454,7 @@ export function PaymentHistoryList({
             role="dialog"
             aria-modal="true"
             aria-labelledby="void-payment-title"
-            className="relative z-10 w-full rounded-t-2xl bg-white p-5 shadow-2xl sm:max-w-md sm:rounded-2xl"
+            className="relative z-10 max-h-[92vh] w-full overflow-y-auto overscroll-contain rounded-t-2xl bg-white p-5 shadow-2xl sm:max-w-md sm:rounded-2xl"
           >
             <div className="flex items-start justify-between gap-3">
               <div>

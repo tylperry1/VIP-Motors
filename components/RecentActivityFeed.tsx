@@ -48,7 +48,7 @@ export function RecentActivityFeed({ events, defaultLimit = 5 }: { events: FeedE
                 type="button"
                 onClick={() => setFilter(item.key)}
                 aria-pressed={active}
-                className={`rounded-full border px-3 py-1 text-xs font-semibold transition-colors ${
+                className={`inline-flex min-h-[44px] items-center justify-center rounded-full border px-3 py-1 text-xs font-semibold transition-colors lg:min-h-0 ${
                   active
                     ? "border-brand-500 bg-brand-50 text-brand-800"
                     : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
@@ -76,8 +76,8 @@ export function RecentActivityFeed({ events, defaultLimit = 5 }: { events: FeedE
                     <Badge tone={toneFor(event.category)}>{categoryLabel(event.category)}</Badge>
                     {event.status ? <Badge tone="slate">{event.status}</Badge> : null}
                   </div>
-                  <p className="mt-0.5 truncate text-xs text-slate-700">{event.subject}</p>
-                  <p className="mt-0.5 truncate text-xs text-slate-500">
+                  <p className="mt-0.5 break-words text-xs text-slate-700">{event.subject}</p>
+                  <p className="mt-0.5 break-words text-xs text-slate-500">
                     {event.detail}
                     {event.actor ? ` · ${event.actor}` : ""}
                   </p>

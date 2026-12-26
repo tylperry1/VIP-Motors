@@ -903,7 +903,7 @@ export function UsersPermissionsConsole({
       {/* Role change dialog */}
       {roleDialog ? (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/40 sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-label={`Change role for ${roleDialog.user.name}`}>
-          <div className="w-full rounded-t-2xl bg-white p-4 shadow-xl sm:max-w-md sm:rounded-2xl sm:p-5">
+          <div className="max-h-[90dvh] w-full overflow-y-auto overscroll-contain rounded-t-2xl bg-white p-4 shadow-xl sm:max-w-md sm:rounded-2xl sm:p-5">
             <h2 className="text-base font-bold text-slate-900">Change Role</h2>
             <p className="mt-1 text-xs text-slate-500">{roleDialog.user.name} · {roleDialog.user.email}</p>
             <label className="label mt-3" htmlFor="change-role">Role</label>
@@ -935,7 +935,7 @@ export function UsersPermissionsConsole({
       {/* Locations dialog */}
       {locationsDialog ? (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/40 sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-label={`Manage locations for ${locationsDialog.user.name}`}>
-          <div className="w-full rounded-t-2xl bg-white p-4 shadow-xl sm:max-w-lg sm:rounded-2xl sm:p-5">
+          <div className="max-h-[90dvh] w-full overflow-y-auto overscroll-contain rounded-t-2xl bg-white p-4 shadow-xl sm:max-w-lg sm:rounded-2xl sm:p-5">
             <h2 className="text-base font-bold text-slate-900">Manage Locations</h2>
             <p className="mt-1 text-xs text-slate-500">{locationsDialog.user.name} · {locationsDialog.user.email}</p>
             <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -1022,7 +1022,7 @@ export function UsersPermissionsConsole({
       {/* Confirmation dialog */}
       {confirm ? (
         <div className="fixed inset-0 z-[70] flex items-end justify-center bg-slate-900/40 sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-label={confirm.title}>
-          <div className="w-full rounded-t-2xl bg-white p-4 shadow-xl sm:max-w-md sm:rounded-2xl sm:p-5">
+          <div className="max-h-[90dvh] w-full overflow-y-auto overscroll-contain rounded-t-2xl bg-white p-4 shadow-xl sm:max-w-md sm:rounded-2xl sm:p-5">
             <h2 className="text-base font-bold text-slate-900">{confirm.title}</h2>
             <p className="mt-2 text-sm text-slate-600">{confirm.message}</p>
             <div className="mt-4 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">

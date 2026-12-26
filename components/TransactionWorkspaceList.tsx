@@ -911,7 +911,7 @@ export function TransactionWorkspaceList({
           if (event.target === event.currentTarget) closeTransaction();
         }}
       >
-        <div className="flex h-full w-full max-w-3xl flex-col overflow-hidden bg-white shadow-2xl sm:rounded-xl" style={{ maxWidth: "48rem", flexWrap: "nowrap" }} onClick={(event) => event.stopPropagation()}>
+        <div className="flex h-dvh w-full max-w-3xl flex-col overflow-hidden bg-white shadow-2xl sm:h-full sm:rounded-xl" style={{ maxWidth: "48rem", flexWrap: "nowrap" }} onClick={(event) => event.stopPropagation()}>
           <article
             className="flex h-full w-full min-h-0 min-w-0 flex-col"
             style={{ flexWrap: "nowrap" }}

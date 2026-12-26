@@ -328,9 +328,9 @@ export default async function VehiclesPage({ searchParams }: { searchParams: Sea
             ) : (
               transactionResult.transactions.map((tx) => (
                 <article key={tx.id} className="card p-4">
-                  <div className="flex items-start justify-between gap-2">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <Link href={`/vehicles/${tx.vehicle_id}?tab=title-transactions&tx=${tx.id}`} className="text-base font-bold leading-snug text-slate-900 hover:text-brand-700">
+                      <Link href={`/vehicles/${tx.vehicle_id}?tab=title-transactions&tx=${tx.id}`} className="break-words text-base font-bold leading-snug text-slate-900 hover:text-brand-700">
                         {tx.vehicle_label}
                       </Link>
                       <p className="mt-0.5 break-all font-mono text-xs text-slate-600">VIN {tx.vin}</p>

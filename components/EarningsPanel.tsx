@@ -188,7 +188,8 @@ export function EarningsPanel({
       <div className="mt-5 grid grid-cols-1 gap-4 lg:grid-cols-2">
         <div className="rounded-xl border border-slate-200 bg-white p-4">
           <h3 className="text-sm font-semibold text-slate-900">Earnings Summary</h3>
-          <table className="mt-3 w-full text-left text-sm">
+          <div className="mt-3 overflow-x-auto">
+          <table className="w-full min-w-[240px] text-left text-sm">
             <thead>
               <tr className="border-b border-slate-200 text-[11px] uppercase tracking-wide text-slate-500">
                 <th className="py-2 pr-2 font-semibold">Category</th>
@@ -220,6 +221,7 @@ export function EarningsPanel({
               </tr>
             </tbody>
           </table>
+          </div>
         </div>
 
         <div className="rounded-xl border border-slate-200 bg-white p-4">

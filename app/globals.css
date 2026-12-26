@@ -199,6 +199,14 @@
     max-width: 100%;
     overflow-x: hidden;
     overflow-x: clip;
+    /* Anchor links land below the sticky app header. */
+    scroll-padding-top: calc(10rem + env(safe-area-inset-top));
+  }
+
+  @media (min-width: 1024px) {
+    html {
+      scroll-padding-top: calc(5.25rem + env(safe-area-inset-top));
+    }
   }
 
   body {
@@ -368,7 +376,7 @@
   /* Every form control fills its parent and can shrink. This keeps padding,
      borders and internal icons inside the field on narrow screens. */
   main input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="range"]):not([type="file"]),
-  main select:not([multiple]),
+  main select:not([multiple]):not(.w-auto),
   main textarea {
     width: 100%;
     max-width: 100%;
@@ -1360,9 +1368,9 @@ button.dropdown-control.has-clear {
   }
 
   .dropdown-clear {
-    right: 26px;
-    width: 40px;
-    height: 40px;
+    right: 24px;
+    width: 44px;
+    height: 44px;
   }
 
   button.dropdown-control.has-clear {

@@ -48,26 +48,26 @@ export function CustomerMoreActions({
   }
 
   return (
-    <details className="relative" data-customer-more-actions>
-      <summary className="btn-secondary cursor-pointer list-none select-none">
+    <details className="relative w-full min-[420px]:w-auto" data-customer-more-actions>
+      <summary className="btn-secondary w-full cursor-pointer list-none select-none min-[420px]:w-auto">
         More Actions
       </summary>
-      <div className="absolute right-0 z-40 mt-1 w-60 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl">
+      <div className="absolute left-0 z-40 mt-1 w-60 max-w-[calc(100vw-1.5rem)] rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl sm:left-auto sm:right-0">
         {dealerId ? (
-          <Link href={`/dealers/${dealerId}`} className="block rounded-lg px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">
+          <Link href={`/dealers/${dealerId}`} className="flex min-h-[44px] items-center rounded-lg px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">
             Open Dealer Profile
           </Link>
         ) : null}
         <Link
           href={`/customers/${customerId}?tab=overview#contact-record`}
-          className="block rounded-lg px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+          className="flex min-h-[44px] items-center rounded-lg px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
         >
           Review Contact Roles
         </Link>
         {canEdit ? (
           <button
             type="button"
-            className={`block w-full rounded-lg px-3 py-2 text-left text-sm font-medium hover:bg-slate-50 ${
+            className={`flex min-h-[44px] w-full items-center rounded-lg px-3 py-2 text-left text-sm font-medium hover:bg-slate-50 ${
               archived ? "text-slate-700" : "text-red-700"
             }`}
             onClick={() => void toggleArchive()}

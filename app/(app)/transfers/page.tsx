@@ -142,7 +142,7 @@ export default async function TransfersPage({ searchParams }: { searchParams: Se
         ) : (
           transfers.map((transfer) => (
             <article key={transfer.id} className="card p-4">
-              <div className="flex items-start justify-between gap-3">
+              <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="flex min-w-0 items-start gap-1">
                   <BulkSelectCheckbox
                     id={transfer.id}
@@ -151,7 +151,7 @@ export default async function TransfersPage({ searchParams }: { searchParams: Se
                   <div className="min-w-0">
                   <Link
                     href={`/transfers/${transfer.id}`}
-                    className="inline-flex min-h-[44px] items-center text-base font-bold leading-snug text-slate-900 hover:text-brand-700"
+                    className="inline-flex min-h-[44px] min-w-0 items-center break-words text-base font-bold leading-snug text-slate-900 hover:text-brand-700"
                   >
                     {transfer.customer_name || transfer.linked_customer_name || "—"}
                   </Link>

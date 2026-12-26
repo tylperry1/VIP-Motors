@@ -407,7 +407,7 @@ export default async function DashboardPage() {
                             href={member.employeeId ? `/vehicles?assignedEmployeeId=${member.employeeId}` : "/vehicles"}
                             className="flex min-h-[44px] items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs hover:border-brand-300 hover:bg-white"
                           >
-                            <span className="min-w-0 truncate font-semibold text-slate-800">{member.employeeName}</span>
+                            <span className="min-w-0 break-words font-semibold text-slate-800">{member.employeeName}</span>
                             <span className="shrink-0 text-right text-[11px] text-slate-500">
                               <strong className="text-slate-900">{member.openTitles}</strong> open
                               {member.overdueFollowUps > 0 ? ` · ${member.overdueFollowUps} overdue` : ""}

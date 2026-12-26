@@ -104,7 +104,7 @@ export function HeaderSearch({ className = "" }: { className?: string }) {
             if (term.length >= 2) setOpen(true);
           }}
           placeholder="Search VIN, title #, customer, employee, dealer…"
-          className="input h-10 w-full pl-9 pr-8 text-sm"
+          className="input h-10 w-full pl-9 pr-11 text-sm sm:pr-8"
           autoComplete="off"
           autoCapitalize="characters"
           enterKeyHint="search"
@@ -113,7 +113,7 @@ export function HeaderSearch({ className = "" }: { className?: string }) {
           <button
             type="button"
             aria-label="Clear search"
-            className="absolute right-1.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+            className="absolute right-1 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700 sm:h-7 sm:w-7"
             onClick={() => {
               setQuery("");
               setGroups([]);

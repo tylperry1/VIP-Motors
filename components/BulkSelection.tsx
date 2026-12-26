@@ -454,7 +454,7 @@ export function BulkActionBar() {
     const mergeHref = `/vehicles/merge?ids=${encodeURIComponent(selectedIds.join(","))}`;
     return (
       <div
-        className="sticky top-[calc(3.75rem+env(safe-area-inset-top))] z-30 mt-4 rounded-xl border border-brand-200 bg-white/95 p-3 shadow-lg backdrop-blur"
+        className="z-30 mt-4 rounded-xl border border-brand-200 bg-white/95 p-3 shadow-lg backdrop-blur lg:sticky lg:top-[calc(4.5rem+env(safe-area-inset-top))]"
         role="region"
         aria-label="Vehicle bulk actions"
       >
@@ -518,7 +518,7 @@ export function BulkActionBar() {
 
   return (
     <div
-      className="sticky top-[calc(3.75rem+env(safe-area-inset-top))] z-30 mt-4 rounded-xl border border-brand-200 bg-white/95 p-3 shadow-lg backdrop-blur"
+      className="z-30 mt-4 rounded-xl border border-brand-200 bg-white/95 p-3 shadow-lg backdrop-blur lg:sticky lg:top-[calc(4.5rem+env(safe-area-inset-top))]"
       role="region"
       aria-label="Bulk actions"
     >

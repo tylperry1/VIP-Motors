@@ -142,7 +142,7 @@ function buildDocumentItems(
 function SummaryIndicator({ label, value, tone = "slate" }: { label: string; value: string | number; tone?: "slate" | "blue" | "yellow" | "green" | "red" }) {
   return (
     <div className="min-w-0 rounded-lg border border-slate-200 bg-white px-3 py-2" data-customer-summary-item>
-      <p className="truncate text-[10px] font-semibold uppercase tracking-wide text-slate-400">{label}</p>
+      <p className="break-words text-[10px] font-semibold uppercase leading-tight tracking-wide text-slate-400">{label}</p>
       <p className={`mt-0.5 text-base font-extrabold ${tone === "red" ? "text-red-700" : tone === "green" ? "text-emerald-700" : tone === "yellow" ? "text-amber-700" : "text-slate-900"}`}>{value}</p>
     </div>
   );
@@ -223,16 +223,16 @@ export default async function CustomerProfilePage({ params, searchParams }: { pa
             </p>
           </div>
 
-          <div className="flex w-full flex-wrap items-center gap-1.5 lg:w-auto lg:justify-end [&>a]:flex-1 [&>button]:flex-1 lg:[&>a]:flex-none lg:[&>button]:flex-none" data-customer-header-actions>
+          <div className="flex w-full flex-col gap-2 min-[420px]:flex-row min-[420px]:flex-wrap min-[420px]:items-center lg:w-auto lg:justify-end" data-customer-header-actions>
             {canEditCustomer ? <CustomerEditButton customer={customer} locations={locations} /> : null}
             {canEditDeals ? (
-              <Link href={`/customers/${customer.id}?tab=deals&newDeal=1`} className="btn-primary btn-sm" data-add-deal-number="1">
+              <Link href={`/customers/${customer.id}?tab=deals&newDeal=1`} className="btn-primary btn-sm w-full min-[420px]:w-auto" data-add-deal-number="1">
                 Add Deal Number
               </Link>
             ) : null}
-            {canAddVehicle ? <Link href={`/vehicles/new?customerId=${customer.id}`} className="btn-secondary btn-sm">Add Vehicle</Link> : null}
-            {canCreateTransfer ? <Link href={`/transfers/new?customerId=${customer.id}`} className="btn-secondary btn-sm">New Customer Transfer</Link> : null}
-            {canCreateExpense ? <Link href={`/expenses/new?customerId=${customer.id}`} className="btn-secondary btn-sm">Add Expense</Link> : null}
+            {canAddVehicle ? <Link href={`/vehicles/new?customerId=${customer.id}`} className="btn-secondary btn-sm w-full min-[420px]:w-auto">Add Vehicle</Link> : null}
+            {canCreateTransfer ? <Link href={`/transfers/new?customerId=${customer.id}`} className="btn-secondary btn-sm w-full min-[420px]:w-auto">New Customer Transfer</Link> : null}
+            {canCreateExpense ? <Link href={`/expenses/new?customerId=${customer.id}`} className="btn-secondary btn-sm w-full min-[420px]:w-auto">Add Expense</Link> : null}
             <CustomerMoreActions
               customerId={customer.id}
               customerName={customer.name || customer.customer_number}

@@ -175,7 +175,7 @@ export default async function CustomersPage({ searchParams }: { searchParams: Se
                 </option>
               ))}
             </select>
-            <select name="order" defaultValue={filters.order} aria-label="Sort direction" className="input w-24 flex-none" style={{ width: "6rem", flex: "0 0 6rem" }}>
+            <select name="order" defaultValue={filters.order} aria-label="Sort direction" className="input w-auto flex-none">
               <option value="asc">A–Z ↑</option>
               <option value="desc">Z–A ↓</option>
             </select>

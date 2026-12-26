@@ -523,16 +523,16 @@ export default async function EarningsPage({ searchParams }: { searchParams: Sea
                   </div>
                   <Badge tone={paymentStatusTone(week.status)}>{week.status_label}</Badge>
                 </div>
-                <div className="mt-3 grid grid-cols-3 gap-2 text-sm">
-                  <div className="rounded-lg bg-slate-50 px-3 py-2">
+                <div className="mt-3 grid grid-cols-1 gap-2 text-sm min-[420px]:grid-cols-3">
+                  <div className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2 min-[420px]:block">
                     <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Expected</p>
                     <p className="mt-0.5 font-bold text-slate-900">{formatMoney(week.expected)}</p>
                   </div>
-                  <div className="rounded-lg bg-slate-50 px-3 py-2">
+                  <div className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2 min-[420px]:block">
                     <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Received</p>
                     <p className="mt-0.5 font-bold text-slate-900">{formatMoney(week.received)}</p>
                   </div>
-                  <div className="rounded-lg bg-slate-50 px-3 py-2">
+                  <div className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2 min-[420px]:block">
                     <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Remaining</p>
                     <p className="mt-0.5 font-bold text-slate-900">{formatMoney(week.remaining)}</p>
                   </div>

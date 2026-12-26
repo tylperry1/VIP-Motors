@@ -150,7 +150,7 @@ export function CustomerOverview({
               {vehicles.slice(0, 5).map((vehicle) => (
                 <li key={vehicle.id} className="flex items-center justify-between gap-3 py-2 text-sm">
                   <div className="min-w-0">
-                    <Link href={`/vehicles/${vehicle.id}`} className="block truncate font-semibold text-slate-900 hover:text-brand-700">
+                    <Link href={`/vehicles/${vehicle.id}`} className="block break-words font-semibold leading-snug text-slate-900 hover:text-brand-700">
                       {vehicle.year} {vehicle.make} {vehicle.model}
                     </Link>
                     <p className="truncate font-mono text-xs text-slate-500">{vehicle.vin}</p>

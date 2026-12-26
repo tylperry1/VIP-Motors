@@ -48,7 +48,7 @@ export function VehicleWorkspaceTabs({
       <nav
         role="tablist"
         aria-label="Vehicle workspace sections"
-        className="sticky top-0 z-20 -mx-1 mt-3 flex gap-1 overflow-x-auto border-b border-slate-200 bg-slate-50/95 px-1 py-2 backdrop-blur"
+        className="z-10 -mx-1 mt-3 flex gap-1 overflow-x-auto border-b border-slate-200 bg-slate-50/95 px-1 py-2 backdrop-blur lg:sticky lg:top-[calc(4rem+1px+env(safe-area-inset-top))]"
       >
         {VEHICLE_WORKSPACE_TABS.map((tab) => {
           const selected = active === tab.key;
@@ -62,7 +62,7 @@ export function VehicleWorkspaceTabs({
               aria-controls={`vehicle-tab-${tab.key}`}
               onClick={() => selectTab(tab.key)}
               data-vehicle-tab={tab.key}
-              className={`min-h-[40px] shrink-0 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
+              className={`min-h-[44px] shrink-0 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors lg:min-h-[40px] ${
                 selected
                   ? "border-brand-300 bg-white text-brand-800 shadow-sm"
                   : "border-transparent text-slate-600 hover:bg-white hover:text-slate-900"

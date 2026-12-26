@@ -202,7 +202,7 @@ export function VehicleManagementMenu(props: VehicleManagementMenuProps) {
           {!archived && can.canMerge ? (
             <Link
               href={`/vehicles/merge?primary=${props.vehicleId}`}
-              className="flex min-h-[42px] items-center rounded-lg px-3 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              className="flex min-h-[44px] items-center rounded-lg px-3 text-sm font-medium text-slate-700 hover:bg-slate-50"
               data-vehicle-action="merge"
             >
               Merge Duplicate Vehicles
@@ -212,7 +212,7 @@ export function VehicleManagementMenu(props: VehicleManagementMenuProps) {
             <button
               type="button"
               onClick={() => open("archive")}
-              className="flex min-h-[42px] w-full items-center rounded-lg px-3 text-left text-sm font-medium text-slate-700 hover:bg-slate-50"
+              className="flex min-h-[44px] w-full items-center rounded-lg px-3 text-left text-sm font-medium text-slate-700 hover:bg-slate-50"
               data-vehicle-action="archive"
             >
               Archive Vehicle
@@ -222,7 +222,7 @@ export function VehicleManagementMenu(props: VehicleManagementMenuProps) {
             <button
               type="button"
               onClick={() => open("restore")}
-              className="flex min-h-[42px] w-full items-center rounded-lg px-3 text-left text-sm font-medium text-slate-700 hover:bg-slate-50"
+              className="flex min-h-[44px] w-full items-center rounded-lg px-3 text-left text-sm font-medium text-slate-700 hover:bg-slate-50"
               data-vehicle-action="restore"
             >
               Restore Vehicle
@@ -232,7 +232,7 @@ export function VehicleManagementMenu(props: VehicleManagementMenuProps) {
             <button
               type="button"
               onClick={() => open("permanent")}
-              className="flex min-h-[42px] w-full items-center rounded-lg px-3 text-left text-sm font-medium text-red-700 hover:bg-red-50"
+              className="flex min-h-[44px] w-full items-center rounded-lg px-3 text-left text-sm font-medium text-red-700 hover:bg-red-50"
               data-vehicle-action="permanent-delete"
             >
               Permanently Delete Vehicle
@@ -241,7 +241,7 @@ export function VehicleManagementMenu(props: VehicleManagementMenuProps) {
           {can.canReviewMergeHistory ? (
             <Link
               href="/vehicles/merges"
-              className="flex min-h-[42px] items-center rounded-lg px-3 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              className="flex min-h-[44px] items-center rounded-lg px-3 text-sm font-medium text-slate-700 hover:bg-slate-50"
             >
               Review Merge History
             </Link>
@@ -262,7 +262,7 @@ export function VehicleManagementMenu(props: VehicleManagementMenuProps) {
             aria-label={
               dialog === "archive" ? "Archive vehicle" : dialog === "restore" ? "Restore vehicle" : "Permanently delete vehicle"
             }
-            className="relative my-auto w-full max-w-lg rounded-xl border border-slate-200 bg-white p-4 shadow-xl sm:p-6"
+            className="relative my-auto max-h-[calc(100dvh-2rem)] w-full max-w-lg overflow-y-auto overscroll-contain rounded-xl border border-slate-200 bg-white p-4 shadow-xl sm:p-6"
             data-vehicle-management-dialog={dialog}
           >
             <div className="flex items-start justify-between gap-3">
