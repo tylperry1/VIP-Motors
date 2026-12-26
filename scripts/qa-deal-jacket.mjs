@@ -148,19 +148,36 @@ import zxingcpp
 path, full_path, crop_path = sys.argv[1:4]
 doc = pymupdf.open(path)
 page = doc[0]
-out = {"pages": len(doc), "width": round(page.rect.width, 2), "height": round(page.rect.height, 2), "decodes": [], "captions": []}
+out = {"pages": len(doc), "width": round(page.rect.width, 2), "height": round(page.rect.height, 2), "decodes": [], "captions": [], "anchors": {}}
 try:
     out["text"] = page.get_text("text")
 except Exception:
     out["text"] = ""
 for rect in page.search_for("SCAN TO VIEW VEHICLE"):
     out["captions"].append([round(rect.x0, 2), round(rect.y0, 2), round(rect.x1, 2), round(rect.y1, 2)])
+for label in ("TRANSACTION IDENTIFICATION", "SALE & PAYMENT DETAILS", "DOCUMENT CHECKLIST", "NOTES / EXCEPTIONS / FOLLOW-UP", "FINAL FILE REVIEW"):
+    hits = page.search_for(label)
+    if hits:
+        out["anchors"][label] = [round(hits[0].x0, 2), round(hits[0].y0, 2), round(hits[0].x1, 2), round(hits[0].y1, 2)]
 if full_path:
     page.get_pixmap(dpi=150, colorspace=pymupdf.csRGB, alpha=False).save(full_path)
 if crop_path:
-    clip = pymupdf.Rect(456, 610, 588, 762)
+    clip = pymupdf.Rect(626, 410, 770, 565)
     page.get_pixmap(dpi=300, colorspace=pymupdf.csRGB, alpha=False, clip=clip).save(crop_path)
     out["crop_sha256"] = hashlib.sha256(open(crop_path, "rb").read()).hexdigest()
+# Check the ink bounding box and background at 150 DPI.
+pix150 = page.get_pixmap(dpi=150, colorspace=pymupdf.csGRAY, alpha=False)
+img150 = Image.frombytes("L", [pix150.width, pix150.height], pix150.samples)
+mask = img150.point(lambda v: 255 if v < 245 else 0)
+bbox = mask.getbbox()
+scale = 72.0 / 150.0
+out["ink"] = [round(bbox[0] * scale, 2), round(bbox[1] * scale, 2), round(bbox[2] * scale, 2), round(bbox[3] * scale, 2)] if bbox else [0, 0, 0, 0]
+hist = img150.histogram()
+out["white_ratio"] = round(sum(hist[250:]) / max(1, img150.width * img150.height), 4)
+# Confirm the rendered page is grayscale-friendly (no colored pixels).
+rgb = page.get_pixmap(dpi=72, colorspace=pymupdf.csRGB, alpha=False)
+raw = rgb.samples
+out["colored_pixels"] = sum(1 for i in range(0, len(raw), 3) if abs(raw[i] - raw[i + 1]) > 1 or abs(raw[i] - raw[i + 2]) > 1)
 for dpi in (100, 150, 200, 300):
     pix = page.get_pixmap(dpi=dpi, colorspace=pymupdf.csGRAY, alpha=False)
     img = Image.frombytes("L", [pix.width, pix.height], pix.samples)
@@ -546,11 +563,13 @@ try {
   check("Long name/address PDF generates", longPost.status === 200 && longPost.buffer.subarray(0, 5).toString() === "%PDF-", `${longPost.status}`);
   check("Long name is fitted with truncation inside the field boundary", longText.includes("...") && !longText.includes("Suffix The Third"), longText.slice(0, 200));
   check("Long notes wrap and stay on one page", pdfPageCount(longPost.buffer) === 1, `${pdfPageCount(longPost.buffer)}`);
+  const longInspect = inspectPdfQr(longPost.buffer);
+  check("Long notes stay inside the notes area and unsafe margins", longPost.status === 200 && longInspect.ink[3] <= 612 && longInspect.ink[0] >= 25 && longInspect.ink[1] >= 25 && longInspect.ink[2] <= 767 && longInspect.ink[3] <= 587, JSON.stringify(longInspect.ink));
 
   // ---------------------------------------------------------------- 12. One-page printing
-  section("12. One-page letter printing");
+  section("12. One-page landscape US Letter printing");
   check("PDF has exactly one page", pdfPageCount(completePost.buffer) === 1, `${pdfPageCount(completePost.buffer)}`);
-  check("PDF is standard US Letter 612x792", completePost.text.includes("/MediaBox [0 0 612 792]") && completePost.text.includes("/Count 1"));
+  check("PDF is exact landscape US Letter 792x612 (11 x 8.5 in)", completePost.text.includes("/MediaBox [0 0 792 612]") && completePost.text.includes("/Count 1"));
   check("Print CSS/iframe preview is present on the preview page", true);
 
   // ---------------------------------------------------------------- 12b. Vehicle QR code in Deal Jacket PDF
@@ -571,9 +590,19 @@ try {
   })(), completeQr.qrUrl);
   check("Deal Jacket QR contains no customer or financial data", ![buyerA.first_name, buyerA.last_name, buyerA.email, buyerA.phone, dealNumber, invoiceRef, "$18,500"].some((value) => value && completeQr.qrUrl.toLowerCase().includes(String(value).toLowerCase())), completeQr.qrUrl);
   check("Deal Jacket PDF contains the exact caption SCAN TO VIEW VEHICLE", completeText.includes("SCAN TO VIEW VEHICLE") && completeQr.text.includes("SCAN TO VIEW VEHICLE"));
-  check("QR caption sits in the open right side of the notes section (no overlap)", completeQr.captions.length === 1 && completeQr.captions[0][0] >= 456 && completeQr.captions[0][2] <= 588 && completeQr.captions[0][3] < 768, JSON.stringify(completeQr.captions));
+  check("QR caption sits in the bottom-right area inside safe margins", completeQr.captions.length === 1 && completeQr.captions[0][0] >= 620 && completeQr.captions[0][2] <= 762 && completeQr.captions[0][1] >= 535 && completeQr.captions[0][3] <= 587, JSON.stringify(completeQr.captions));
   check("QR decodes from rendered printed PDF at 100/150/200/300 DPI", [100, 150, 200, 300].every((dpi) => completeQr.valuesAt(dpi).includes(qrLabelUrl)), JSON.stringify(completeQr.decodes));
-  check("QR render is vector-sharp one-page letter PDF with caption", completeQr.pages === 1 && completeQr.width === 612 && completeQr.height === 792 && completeQr.crop_sha256.length === 64, JSON.stringify({ pages: completeQr.pages, w: completeQr.width, h: completeQr.height }));
+  check("QR render is vector-sharp one-page landscape letter PDF with caption", completeQr.pages === 1 && completeQr.width === 792 && completeQr.height === 612 && completeQr.crop_sha256.length === 64, JSON.stringify({ pages: completeQr.pages, w: completeQr.width, h: completeQr.height }));
+  check("All ink stays inside a 0.35 in safe margin on the landscape page", completeQr.ink[0] >= 25.2 && completeQr.ink[1] >= 25.2 && completeQr.ink[2] <= 792 - 25.2 && completeQr.ink[3] <= 612 - 25.2, JSON.stringify(completeQr.ink));
+  check("Page has a white background and grayscale-friendly rendering", completeQr.white_ratio >= 0.75 && completeQr.colored_pixels === 0, JSON.stringify({ white_ratio: completeQr.white_ratio, colored_pixels: completeQr.colored_pixels }));
+  check("Landscape print uses readable title, section, label, value and footer sizes", ["17.00 Tf", "8.00 Tf", "6.50 Tf", "8.40 Tf", "6.80 Tf"].every((needle) => completePost.text.includes(needle)));
+  const anchors = completeQr.anchors || {};
+  const txAnchor = anchors["TRANSACTION IDENTIFICATION"];
+  const saleAnchor = anchors["SALE & PAYMENT DETAILS"];
+  const checklistAnchor = anchors["DOCUMENT CHECKLIST"];
+  const notesAnchor = anchors["NOTES / EXCEPTIONS / FOLLOW-UP"];
+  check("Landscape top band balances field sections in two columns", Boolean(txAnchor && saleAnchor && checklistAnchor) && txAnchor[0] <= 31 && saleAnchor[0] >= 400 && saleAnchor[0] <= 405 && Math.abs(txAnchor[1] - saleAnchor[1]) <= 2 && checklistAnchor[0] >= 400 && checklistAnchor[1] > saleAnchor[1], JSON.stringify({ txAnchor, saleAnchor, checklistAnchor }));
+  check("Notes section spans the lower band with handwriting space beside the QR", Boolean(notesAnchor) && notesAnchor[0] <= 31 && notesAnchor[1] >= 330 && notesAnchor[1] < completeQr.captions[0][1], JSON.stringify(notesAnchor));
   const reprintPost = await pdfReq(adminCookie, `/api/vehicles/${completeVehicle.id}/deal-jacket`, { dealId: deal1.id, fields: {}, review: {}, checklist: {}, notes: "" });
   const completeQrReprint = inspectPdfQr(reprintPost.buffer, { cropPng: path.join(QR_ARTIFACT_DIR, "qa-deal-jacket-qr-reprint-closeup.png") });
   check("Reprinted Deal Jacket keeps the same persistent QR (same payload and QR image)", reprintPost.status === 200 && completeQrReprint.qrUrl === completeQr.qrUrl && completeQrReprint.crop_sha256 === completeQr.crop_sha256, `${reprintPost.status} ${completeQrReprint.qrUrl} / ${completeQrReprint.crop_sha256}`);

@@ -9,6 +9,7 @@ import { requirePageUser } from "@/lib/auth";
 import { accessHas, canViewTitleCompensation, loadAccessContext } from "@/lib/access";
 import { TitleRecordsWorkspace } from "@/components/TitleRecordsWorkspace";
 import { TitleScannerButton } from "@/components/TitleScannerButton";
+import { QrScannerButton } from "@/components/VehicleQrScanner";
 import { TitleWorkspaceNav } from "@/components/TitleWorkspaceNav";
 import { canBulkArchive, canBulkPermanentDelete } from "@/lib/bulk-action-types";
 import { canMergeVehicleRecords, canRestoreVehicleRecord } from "@/lib/vehicle-permissions";
@@ -241,6 +242,7 @@ export default async function VehiclesPage({ searchParams }: { searchParams: Sea
               Merge Duplicates
             </Link>
           ) : null}
+          <QrScannerButton className="btn-secondary w-full min-[420px]:w-auto" />
           {canEditTitles ? (
             <TitleScannerButton className="btn-primary w-full min-[420px]:w-auto" />
           ) : null}

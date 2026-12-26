@@ -1,11 +1,14 @@
 /**
- * VIP Motors one-page deal jacket PDF.
+ * VIP Motors one-page landscape deal jacket PDF.
  *
- * The uploaded template text supplied the exact labels, section order and
- * one-page layout. This renderer keeps the official VIP Motors structure,
- * draws the template background and lays populated values and checkbox
- * overlays inside each field boundary. It uses the project's existing
- * dependency-free Helvetica PDF approach.
+ * Designed for standard US Letter paper (8.5 x 11 in) in landscape
+ * orientation: exactly one 11 x 8.5 in (792 x 612 pt) page with 0.42 in
+ * margins, a white background, grayscale-friendly rules and text, and the
+ * existing vehicle QR code in the bottom-right area.
+ *
+ * Field keys, section order, checklist logic, review logic, notes and the
+ * QR URL all come from the existing deal-jacket data model. This file only
+ * controls print layout.
  */
 import type { DealJacketChecklistStatus, DealJacketData } from "./deal-jacket-shared";
 import { DEAL_JACKET_REVIEW_ITEMS } from "./deal-jacket-shared";
@@ -13,37 +16,73 @@ import { buildVehicleQrMatrix, type VehicleQrMatrix } from "./vehicle-qr";
 
 type RGB = [number, number, number];
 
-const W = 612;
-const H = 792;
-const M = 24;
+// US Letter landscape: 11 x 8.5 inches = 792 x 612 PDF points.
+const W = 792;
+const H = 612;
+
+// Safe printer margin: ~0.42 in. All content stays inside this boundary.
+const M = 30;
+
 const CONTENT_W = W - M * 2;
-const ROW_H = 26;
-const SECTION_GAP = 4;
-const CHECKLIST_ROW_H = 12;
+const COL_GAP = 14;
+const COL_W = (CONTENT_W - COL_GAP) / 2;
+const LEFT_X = M;
+const RIGHT_X = M + COL_W + COL_GAP;
+
+const BODY_TOP = 67;
+const SECTION_HEADER_H = 12;
+const ROW_H = 22;
+const SECTION_GAP = 4.5;
+const CHECKLIST_ROW_H = 15.5;
+const REVIEW_HEADER_H = 11;
+const REVIEW_ROW_H = 22;
+
+const NOTES_SECTION_TOP = 382;
+const NOTES_TOP = NOTES_SECTION_TOP + SECTION_HEADER_H;
+const NOTES_BOTTOM = 558;
+const NOTES_BOX_H = NOTES_BOTTOM - NOTES_TOP;
+
+const QR_SIZE = 128;
+const QR_GAP = 14;
+const QR_BLOCK_H = QR_SIZE + 11;
+
+const FOOTER_LINE_Y = 571;
+const FOOTER_BASELINE = 580;
 
 const BLACK: RGB = [0.06, 0.06, 0.06];
-const GOLD: RGB = [0.7, 0.55, 0.25];
 const MUTED: RGB = [0.36, 0.36, 0.36];
-const LIGHT: RGB = [0.955, 0.95, 0.93];
-const LINE: RGB = [0.78, 0.78, 0.78];
+const LINE: RGB = [0.72, 0.72, 0.72];
 const WHITE: RGB = [1, 1, 1];
 const QR_BLACK: RGB = [0, 0, 0];
 
 function pdfText(value: string): string {
   return String(value ?? "")
-    .replace(/[\u2018\u2019]/g, "'")
-    .replace(/[\u201C\u201D]/g, '"')
-    .replace(/[\u2013\u2014]/g, "-")
-    .replace(/\u2022/g, "-")
-    .replace(/\u00B7/g, "-")
-    .replace(/[^\x20-\x7E]/g, "?")
+    .replace(/\u2018\u2019/g, "'")
+    .replace(/\u201C\u201D/g, '"')
+    .replace(/\u2014/g, "\x97") // WinAnsi em dash
+    .replace(/\u2013/g, "\x96") // WinAnsi en dash
+    .replace(/\u2022/g, "\x95")
+    .replace(/\u00B7/g, "\xB7")
+    .replace(/[^\x20-\x7E\x95-\x97\xB7]/g, "?")
     .replace(/\\/g, "\\\\")
     .replace(/\(/g, "\\(")
     .replace(/\)/g, "\\)");
 }
 
+function charWidthUnits(ch: string, bold: boolean): number {
+  if (ch === " ") return 0.278;
+  if (ch >= "A" && ch <= "Z") return bold ? 0.72 : 0.68;
+  if (ch >= "a" && ch <= "z") return bold ? 0.58 : 0.52;
+  if (ch >= "0" && ch <= "9") return 0.56;
+  return 0.36;
+}
+
+// Conservative text width measurement using Helvetica-like character classes.
+// It prevents right-aligned or fitted text from crossing field or page margins.
 function approxWidth(text: string, size: number, bold: boolean): number {
-  return text.length * size * (bold ? 0.56 : 0.5);
+  let units = 0;
+  for (const ch of text) units += charWidthUnits(ch, bold);
+  return units * size;
 }
 
 class Canvas {
@@ -78,17 +117,22 @@ class Canvas {
     const source = pdfText(text);
     if (!source) return;
     const bold = options.bold ?? false;
-    const minSize = options.minSize ?? 4.8;
+    const minSize = options.minSize ?? 5.2;
     let size = options.size;
     let value = source;
-    const charWidth = bold ? 0.56 : 0.5;
     if (approxWidth(value, size, bold) > maxWidth) {
-      const maxChars = Math.max(1, Math.floor(maxWidth / (charWidth * size)));
-      if (maxChars > 1) {
-        value = `${source.slice(0, Math.max(1, maxChars - 2))}...`;
+      if (maxWidth >= approxWidth("...", size, bold) + 1) {
+        let keep = source.length;
+        while (keep > 1 && approxWidth(`${source.slice(0, keep)}...`, size, bold) > maxWidth) keep -= 1;
+        value = `${source.slice(0, Math.max(1, keep))}...`;
       }
       while (size > minSize && approxWidth(value, size, bold) > maxWidth) {
-        size = Math.max(minSize, size - 0.3);
+        size = Math.max(minSize, size - 0.25);
+      }
+      if (approxWidth(value, size, bold) > maxWidth) {
+        let keep = value.length;
+        while (keep > 1 && approxWidth(`${value.slice(0, keep)}...`, size, bold) > maxWidth) keep -= 1;
+        value = `${value.slice(0, Math.max(1, keep))}...`;
       }
     }
     const color = options.color ?? BLACK;
@@ -110,7 +154,6 @@ class Canvas {
   ) {
     const source = pdfText(text);
     if (!source.trim()) return;
-    const maxChars = Math.max(10, Math.floor(maxWidth / (options.size * 0.5)));
     const lines: string[] = [];
     for (const paragraph of source.split(/\r?\n/)) {
       const words = paragraph.split(/\s+/).filter(Boolean);
@@ -121,7 +164,7 @@ class Canvas {
       let line = "";
       for (const word of words) {
         const candidate = line ? `${line} ${word}` : word;
-        if (candidate.length > maxChars && line) {
+        if (approxWidth(candidate, options.size, false) > maxWidth && line) {
           lines.push(line);
           line = word;
         } else {
@@ -138,7 +181,8 @@ class Canvas {
     for (let i = 0; i < lines.length; i += 1) {
       let line = lines[i];
       if (clipped && i === lines.length - 1) {
-        line = `${line.slice(0, Math.max(1, maxChars - 3))}...`;
+        while (line.length > 1 && approxWidth(`${line}...`, options.size, false) > maxWidth) line = line.slice(0, -1);
+        line = `${line}...`;
       }
       this.fittedText(line, x, top + i * options.lineHeight, maxWidth, {
         size: options.size,
@@ -148,8 +192,8 @@ class Canvas {
   }
 
   qrCode(x: number, top: number, size: number, matrix: VehicleQrMatrix, quietModules = 4) {
-    // White background extends through the full quiet zone so no border, gradient or
-    // nearby text can reduce the contrast or scanning margin.
+    // White background extends through the full quiet zone so no border,
+    // fill or nearby text can reduce contrast or the scanning margin.
     this.rect(x, top, size, size, WHITE);
     const totalModules = matrix.size + quietModules * 2;
     const cell = size / totalModules;
@@ -175,14 +219,22 @@ class Canvas {
   }
 
   checkbox(x: number, top: number, size: number, mark: "checked" | "blank" | "review" | "na") {
-    this.rect(x, top, size, size, WHITE, BLACK, 0.6);
+    this.rect(x, top, size, size, WHITE, BLACK, 0.65);
     if (mark === "checked") {
-      this.line(x + 1.1, top + size / 2, x + size * 0.42, top + size - 1.2, BLACK, 0.9);
-      this.line(x + size * 0.42, top + size - 1.2, x + size - 1, top + 1.1, BLACK, 0.9);
+      // X = Present.
+      this.line(x + 1.2, top + 1.2, x + size - 1.2, top + size - 1.2, BLACK, 1.0);
+      this.line(x + size - 1.2, top + 1.2, x + 1.2, top + size - 1.2, BLACK, 1.0);
     } else if (mark === "na") {
+      // Horizontal dash = Not Applicable (same line style used by prior QA).
       this.line(x + 1.2, top + size / 2, x + size - 1.2, top + size / 2, MUTED, 0.8);
     } else if (mark === "review") {
-      this.fittedText("?", x + size / 2, top + size - 1.2, size, { size: size * 0.9, bold: true, color: MUTED, align: "center", minSize: 4 });
+      this.fittedText("?", x + size / 2, top + size - 1.4, size, {
+        size: size * 0.85,
+        bold: true,
+        color: MUTED,
+        align: "center",
+        minSize: 4,
+      });
     }
   }
 
@@ -214,120 +266,128 @@ class Canvas {
 
 type FieldCell = { key: string; label: string; fraction: number };
 type Row = FieldCell[];
+type ColumnSection = { title: string; rows: Row[] };
 
-const SECTION_ROWS: Array<{ title: string; rows: Row[] }> = [
-  {
-    title: "TRANSACTION IDENTIFICATION",
-    rows: [
-      [
-        { key: "dealNumber", label: "DEAL NO.", fraction: 0.18 },
-        { key: "stockNumber", label: "STOCK NO.", fraction: 0.14 },
-        { key: "dealershipLocation", label: "DEALERSHIP / LOCATION", fraction: 0.3 },
-        { key: "datePurchased", label: "DATE PURCHASED", fraction: 0.19 },
-        { key: "dateSold", label: "DATE SOLD", fraction: 0.19 },
-      ],
-      [
-        { key: "salesperson", label: "SALESPERSON", fraction: 0.5 },
-        { key: "dealType", label: "DEAL TYPE", fraction: 0.5 },
-      ],
+const TRANSACTION_SECTION: ColumnSection = {
+  title: "TRANSACTION IDENTIFICATION",
+  rows: [
+    [
+      { key: "dealNumber", label: "DEAL NO.", fraction: 0.36 },
+      { key: "stockNumber", label: "STOCK NO.", fraction: 0.2 },
+      { key: "dealershipLocation", label: "DEALERSHIP / LOCATION", fraction: 0.44 },
     ],
-  },
-  {
-    title: "VEHICLE & ACQUISITION",
-    rows: [
-      [
-        { key: "year", label: "YEAR", fraction: 0.1 },
-        { key: "make", label: "MAKE", fraction: 0.16 },
-        { key: "model", label: "MODEL", fraction: 0.22 },
-        { key: "vin", label: "VIN", fraction: 0.34 },
-        { key: "color", label: "COLOR", fraction: 0.18 },
-      ],
-      [
-        { key: "odometer", label: "ODOMETER", fraction: 0.15 },
-        { key: "modelNumber", label: "MODEL NO.", fraction: 0.15 },
-        { key: "motorNumber", label: "MOTOR NO.", fraction: 0.15 },
-        { key: "keyNumberFob", label: "KEY NO. / FOB", fraction: 0.17 },
-        { key: "titleNumber", label: "TITLE NO.", fraction: 0.19 },
-        { key: "licenseNumber", label: "LICENSE NO.", fraction: 0.19 },
-      ],
-      [
-        { key: "purchasedFromTradeIn", label: "PURCHASED FROM / TRADE-IN", fraction: 0.5 },
-        { key: "sellerAddress", label: "SELLER ADDRESS", fraction: 0.5 },
-      ],
-      [
-        { key: "sellerCity", label: "CITY", fraction: 0.24 },
-        { key: "sellerState", label: "STATE", fraction: 0.1 },
-        { key: "sellerZip", label: "ZIP", fraction: 0.14 },
-        { key: "acquisitionDate", label: "ACQUISITION DATE", fraction: 0.22 },
-        { key: "vehicleLocation", label: "VEHICLE LOCATION", fraction: 0.3 },
-      ],
+    [
+      { key: "datePurchased", label: "DATE PURCHASED", fraction: 0.21 },
+      { key: "dateSold", label: "DATE SOLD", fraction: 0.16 },
+      { key: "dealType", label: "DEAL TYPE", fraction: 0.34 },
+      { key: "salesperson", label: "SALESPERSON", fraction: 0.29 },
     ],
-  },
-  {
-    title: "BUYER INFORMATION",
-    rows: [
-      [
-        { key: "buyerFullName", label: "SOLD TO / BUYER FULL NAME", fraction: 0.48 },
-        { key: "coBuyer", label: "CO-BUYER", fraction: 0.34 },
-        { key: "coBuyerPhone", label: "CO-BUYER PHONE", fraction: 0.18 },
-      ],
-      [
-        { key: "buyerAddress", label: "ADDRESS", fraction: 0.6 },
-        { key: "buyerEmail", label: "EMAIL", fraction: 0.4 },
-      ],
-      [
-        { key: "buyerCity", label: "CITY", fraction: 0.24 },
-        { key: "buyerState", label: "STATE", fraction: 0.1 },
-        { key: "buyerZip", label: "ZIP", fraction: 0.14 },
-        { key: "county", label: "COUNTY", fraction: 0.22 },
-        { key: "dateOfBirth", label: "DATE OF BIRTH (IF REQUIRED)", fraction: 0.3 },
-      ],
-      [
-        { key: "residencePhone", label: "PHONE (RESIDENCE)", fraction: 0.5 },
-        { key: "businessMobilePhone", label: "PHONE (BUSINESS/MOBILE)", fraction: 0.5 },
-      ],
+  ],
+};
+
+const VEHICLE_SECTION: ColumnSection = {
+  title: "VEHICLE & ACQUISITION",
+  rows: [
+    [
+      { key: "year", label: "YEAR", fraction: 0.1 },
+      { key: "make", label: "MAKE", fraction: 0.14 },
+      { key: "model", label: "MODEL", fraction: 0.46 },
+      { key: "color", label: "COLOR", fraction: 0.3 },
     ],
-  },
-  {
-    title: "SALE & PAYMENT DETAILS",
-    rows: [
-      [
-        { key: "invoiceNumber", label: "INVOICE NO.", fraction: 0.16 },
-        { key: "internalRoNumber", label: "INTERNAL R.O. NO.", fraction: 0.17 },
-        { key: "salePrice", label: "SALE PRICE", fraction: 0.17 },
-        { key: "tradeAllowance", label: "TRADE ALLOWANCE", fraction: 0.17 },
-        { key: "downPayment", label: "DOWN PAYMENT", fraction: 0.17 },
-        { key: "amountFinanced", label: "AMOUNT FINANCED", fraction: 0.16 },
-      ],
-      [
-        { key: "taxCollected", label: "TAX COLLECTED", fraction: 0.17 },
-        { key: "titleFee", label: "TITLE FEE", fraction: 0.16 },
-        { key: "otherFees", label: "OTHER FEES", fraction: 0.17 },
-        { key: "paymentMethod", label: "PAYMENT METHOD", fraction: 0.25 },
-        { key: "receiptReferenceNumber", label: "RECEIPT / REF. NO.", fraction: 0.25 },
-      ],
+    [
+      { key: "vin", label: "VIN", fraction: 0.42 },
+      { key: "odometer", label: "ODOMETER", fraction: 0.18 },
+      { key: "modelNumber", label: "MODEL NO.", fraction: 0.2 },
+      { key: "motorNumber", label: "MOTOR NO.", fraction: 0.2 },
     ],
-  },
-  {
-    title: "TITLE PROCESSING & FINAL FILE REVIEW",
-    rows: [
-      [
-        { key: "stateSubmitted", label: "STATE SUBMITTED", fraction: 0.16 },
-        { key: "submissionDate", label: "SUBMISSION DATE", fraction: 0.16 },
-        { key: "submittedBy", label: "SUBMITTED BY", fraction: 0.2 },
-        { key: "submissionMethod", label: "SUBMISSION METHOD", fraction: 0.22 },
-        { key: "bmvClerkReceiptNumber", label: "BMV / CLERK RECEIPT NO.", fraction: 0.26 },
-      ],
-      [
-        { key: "receiptDate", label: "RECEIPT DATE", fraction: 0.16 },
-        { key: "expectedReturn", label: "EXPECTED RETURN", fraction: 0.16 },
-        { key: "titleReceived", label: "TITLE RECEIVED", fraction: 0.2 },
-        { key: "deliveredMailed", label: "DELIVERED / MAILED", fraction: 0.22 },
-        { key: "mailTrackingNumber", label: "MAIL / TRACKING NO.", fraction: 0.26 },
-      ],
+    [
+      { key: "keyNumberFob", label: "KEY NO. / FOB", fraction: 0.36 },
+      { key: "titleNumber", label: "TITLE NO.", fraction: 0.34 },
+      { key: "licenseNumber", label: "LICENSE NO.", fraction: 0.3 },
     ],
-  },
-];
+    [
+      { key: "purchasedFromTradeIn", label: "PURCHASED FROM / TRADE-IN", fraction: 0.5 },
+      { key: "sellerAddress", label: "SELLER ADDRESS", fraction: 0.5 },
+    ],
+    [
+      { key: "sellerCity", label: "CITY", fraction: 0.24 },
+      { key: "sellerState", label: "STATE", fraction: 0.1 },
+      { key: "sellerZip", label: "ZIP", fraction: 0.14 },
+      { key: "acquisitionDate", label: "ACQUISITION DATE", fraction: 0.22 },
+      { key: "vehicleLocation", label: "VEHICLE LOCATION", fraction: 0.3 },
+    ],
+  ],
+};
+
+const BUYER_SECTION: ColumnSection = {
+  title: "BUYER INFORMATION",
+  rows: [
+    [
+      { key: "buyerFullName", label: "SOLD TO / BUYER FULL NAME", fraction: 0.68 },
+      { key: "coBuyer", label: "CO-BUYER", fraction: 0.32 },
+    ],
+    [{ key: "buyerAddress", label: "ADDRESS", fraction: 1 }],
+    [
+      { key: "buyerCity", label: "CITY", fraction: 0.24 },
+      { key: "buyerState", label: "STATE", fraction: 0.1 },
+      { key: "buyerZip", label: "ZIP", fraction: 0.12 },
+      { key: "county", label: "COUNTY", fraction: 0.2 },
+      { key: "dateOfBirth", label: "DATE OF BIRTH (IF REQUIRED)", fraction: 0.34 },
+    ],
+    [
+      { key: "buyerEmail", label: "EMAIL", fraction: 0.64 },
+      { key: "coBuyerPhone", label: "CO-BUYER PHONE", fraction: 0.36 },
+    ],
+    [
+      { key: "residencePhone", label: "PHONE (RESIDENCE)", fraction: 0.5 },
+      { key: "businessMobilePhone", label: "PHONE (BUSINESS/MOBILE)", fraction: 0.5 },
+    ],
+  ],
+};
+
+const SALE_SECTION: ColumnSection = {
+  title: "SALE & PAYMENT DETAILS",
+  rows: [
+    [
+      { key: "invoiceNumber", label: "INVOICE NO.", fraction: 0.23 },
+      { key: "internalRoNumber", label: "INTERNAL R.O. NO.", fraction: 0.25 },
+      { key: "salePrice", label: "SALE PRICE", fraction: 0.24 },
+      { key: "tradeAllowance", label: "TRADE ALLOWANCE", fraction: 0.28 },
+    ],
+    [
+      { key: "downPayment", label: "DOWN PAYMENT", fraction: 0.25 },
+      { key: "amountFinanced", label: "AMOUNT FINANCED", fraction: 0.28 },
+      { key: "taxCollected", label: "TAX COLLECTED", fraction: 0.22 },
+      { key: "otherFees", label: "OTHER FEES", fraction: 0.25 },
+    ],
+    [
+      { key: "paymentMethod", label: "PAYMENT METHOD", fraction: 0.5 },
+      { key: "receiptReferenceNumber", label: "RECEIPT / REF. NO.", fraction: 0.5 },
+    ],
+  ],
+};
+
+const TITLE_SECTION: ColumnSection = {
+  title: "TITLE PROCESSING & FINAL FILE REVIEW",
+  rows: [
+    [
+      { key: "stateSubmitted", label: "STATE SUBMITTED", fraction: 0.24 },
+      { key: "submissionDate", label: "SUBMISSION DATE", fraction: 0.24 },
+      { key: "submittedBy", label: "SUBMITTED BY", fraction: 0.24 },
+      { key: "submissionMethod", label: "SUBMISSION METHOD", fraction: 0.28 },
+    ],
+    [
+      { key: "bmvClerkReceiptNumber", label: "BMV / CLERK RECEIPT NO.", fraction: 0.4 },
+      { key: "receiptDate", label: "RECEIPT DATE", fraction: 0.28 },
+      { key: "expectedReturn", label: "EXPECTED RETURN", fraction: 0.32 },
+    ],
+    [
+      { key: "titleReceived", label: "TITLE RECEIVED", fraction: 0.36 },
+      { key: "deliveredMailed", label: "DELIVERED / MAILED", fraction: 0.32 },
+      { key: "mailTrackingNumber", label: "MAIL / TRACKING NO.", fraction: 0.32 },
+    ],
+  ],
+};
 
 function checklistMark(status: DealJacketChecklistStatus): "checked" | "blank" | "review" | "na" {
   if (status === "present") return "checked";
@@ -343,139 +403,196 @@ export type DealJacketPdfOptions = {
 export function renderDealJacketPdf(data: DealJacketData, options: DealJacketPdfOptions = {}): Buffer {
   const c = new Canvas();
 
-  // Header and background template.
-  c.rect(0, 0, W, 36, BLACK);
-  c.rect(0, 36, W, 2.5, GOLD);
-  c.fittedText("VIP MOTORS", M, 24, 150, { size: 16, bold: true, color: WHITE, minSize: 10 });
-  c.fittedText("COMPLETE DEAL JACKET", M + 126, 17, 250, { size: 8.5, bold: true, color: GOLD, minSize: 6 });
-  c.fittedText("CUSTOMER - VEHICLE - DOCUMENTS - TITLE DEAL FILE", M + 126, 28, 290, { size: 5.6, color: WHITE, minSize: 4.8 });
-  c.fittedText("CONFIDENTIAL DEAL RECORD", W - M, 23, 160, { size: 6.4, bold: true, color: WHITE, align: "right", minSize: 4.8 });
+  // White page background, no bleed and no decorative fills.
+  c.rect(0, 0, W, H, WHITE);
 
-  let y = 48;
+  // Header inside the safe top margin.
+  c.fittedText("VIP MOTORS", M, 46, 125, { size: 17, bold: true, color: BLACK, minSize: 15 });
+  c.fittedText("COMPLETE DEAL JACKET", M + 128, 43, 240, { size: 9.5, bold: true, color: BLACK, minSize: 8 });
+  c.fittedText("CUSTOMER - VEHICLE - DOCUMENTS - TITLE DEAL FILE", M + 128, 53, 330, {
+    size: 7,
+    color: MUTED,
+    minSize: 6,
+  });
+  c.fittedText("CONFIDENTIAL DEAL RECORD", W - M, 43, 220, {
+    size: 7.2,
+    bold: true,
+    color: BLACK,
+    align: "right",
+    minSize: 6,
+  });
+  c.fittedText("US LETTER - LANDSCAPE - ONE PAGE", W - M, 53, 220, {
+    size: 6.5,
+    color: MUTED,
+    align: "right",
+    minSize: 5.4,
+  });
+  c.line(M, 59.5, W - M, 59.5, BLACK, 1.0);
 
-  const drawSectionHeader = (title: string, rightNote = "") => {
-    c.rect(M, y, CONTENT_W, 11, LIGHT);
-    c.rect(M, y, 2.4, 11, GOLD);
-    c.fittedText(title, M + 6, y + 8, CONTENT_W - 12, { size: 7.2, bold: true, color: BLACK, minSize: 5.2 });
+  const drawSectionHeader = (title: string, x: number, width: number, y: number, rightNote = "") => {
+    const noteWidth = rightNote ? width * 0.67 : 0;
+    c.fittedText(title, x, y + 8.2, rightNote ? width * 0.31 : width, {
+      size: 8,
+      bold: true,
+      color: BLACK,
+      minSize: 6.4,
+    });
     if (rightNote) {
-      c.fittedText(rightNote, W - M - 4, y + 8, 210, { size: 5.1, color: MUTED, align: "right", minSize: 4.2 });
+      c.fittedText(rightNote, x + width, y + 8.2, noteWidth, {
+        size: 6.0,
+        color: MUTED,
+        align: "right",
+        minSize: 5.0,
+      });
     }
-    y += 11;
+    c.line(x, y + 11.2, x + width, y + 11.2, BLACK, 0.7);
+    return y + SECTION_HEADER_H;
   };
 
-  const drawRows = (rows: Row[]) => {
+  const drawRows = (rows: Row[], x: number, width: number, y: number) => {
     for (const row of rows) {
-      let x = M;
+      let cellX = x;
       for (const cell of row) {
-        const width = CONTENT_W * cell.fraction;
-        c.rect(x, y, width, ROW_H, undefined, LINE, 0.45);
-        c.fittedText(cell.label, x + 3.2, y + 6.8, width - 6, { size: 5.1, color: MUTED, minSize: 3.9 });
+        const cellWidth = width * cell.fraction;
+        c.rect(cellX, y, cellWidth, ROW_H, undefined, LINE, 0.45);
+        c.fittedText(cell.label, cellX + 3.5, y + 7.8, cellWidth - 7, {
+          size: 6.5,
+          color: MUTED,
+          minSize: 5.2,
+        });
         const value = data.fields[cell.key] ?? "";
         if (value) {
-          c.fittedText(value, x + 3.2, y + 18.5, width - 6, { size: 7.4, bold: cell.key === "vin" || cell.key === "dealNumber", minSize: 4.8 });
+          c.fittedText(value, cellX + 3.5, y + 18.2, cellWidth - 7, {
+            size: 8.4,
+            bold: cell.key === "vin" || cell.key === "dealNumber",
+            minSize: 6.0,
+          });
         }
-        x += width;
+        cellX += cellWidth;
       }
       y += ROW_H;
     }
+    return y;
   };
 
-  // 1. Transaction identification.
-  drawSectionHeader(SECTION_ROWS[0].title);
-  drawRows(SECTION_ROWS[0].rows);
-  y += SECTION_GAP;
+  // Top band, left column: transaction, vehicle and buyer information.
+  let leftY = BODY_TOP;
+  leftY = drawSectionHeader(TRANSACTION_SECTION.title, LEFT_X, COL_W, leftY);
+  leftY = drawRows(TRANSACTION_SECTION.rows, LEFT_X, COL_W, leftY);
+  leftY += SECTION_GAP;
 
-  // 2. Vehicle & acquisition.
-  drawSectionHeader(SECTION_ROWS[1].title);
-  drawRows(SECTION_ROWS[1].rows);
-  y += SECTION_GAP;
+  leftY = drawSectionHeader(VEHICLE_SECTION.title, LEFT_X, COL_W, leftY);
+  leftY = drawRows(VEHICLE_SECTION.rows, LEFT_X, COL_W, leftY);
+  leftY += SECTION_GAP;
 
-  // 3. Buyer information.
-  drawSectionHeader(SECTION_ROWS[2].title);
-  drawRows(SECTION_ROWS[2].rows);
-  if (data.buyerInfoRestricted) {
-    c.fittedText("BUYER DETAILS HIDDEN BY USER PERMISSIONS", M + 4, y - 4, CONTENT_W - 8, { size: 5.2, bold: true, color: MUTED, minSize: 4.2 });
-  }
-  y += SECTION_GAP;
+  leftY = drawSectionHeader(
+    BUYER_SECTION.title,
+    LEFT_X,
+    COL_W,
+    leftY,
+    data.buyerInfoRestricted ? "BUYER DETAILS HIDDEN BY USER PERMISSIONS" : "",
+  );
+  leftY = drawRows(BUYER_SECTION.rows, LEFT_X, COL_W, leftY);
 
-  // 4. Sale & payment details.
-  drawSectionHeader(SECTION_ROWS[3].title);
-  drawRows(SECTION_ROWS[3].rows);
-  y += SECTION_GAP;
+  // Top band, right column: sale/payment, title processing, final review and checklist.
+  let rightY = BODY_TOP;
+  rightY = drawSectionHeader(SALE_SECTION.title, RIGHT_X, COL_W, rightY);
+  rightY = drawRows(SALE_SECTION.rows, RIGHT_X, COL_W, rightY);
+  rightY += SECTION_GAP;
 
-  // 5. Document checklist (two columns, six rows).
-  drawSectionHeader("DOCUMENT CHECKLIST", "X = Present  |  Blank = Missing  |  ? = Needs Review  |  - = N/A");
+  rightY = drawSectionHeader(TITLE_SECTION.title, RIGHT_X, COL_W, rightY);
+  rightY = drawRows(TITLE_SECTION.rows, RIGHT_X, COL_W, rightY);
+  rightY += SECTION_GAP;
+
+  // Final file review checkboxes.
+  c.fittedText("FINAL FILE REVIEW", RIGHT_X, rightY + 7.8, COL_W, { size: 7.2, bold: true, color: BLACK, minSize: 6 });
+  c.line(RIGHT_X, rightY + 10.5, RIGHT_X + COL_W, rightY + 10.5, LINE, 0.45);
+  rightY += REVIEW_HEADER_H;
+  c.rect(RIGHT_X, rightY, COL_W, REVIEW_ROW_H, undefined, LINE, 0.45);
+  const reviewFractions = [0.3, 0.37, 0.33];
+  let reviewWidth = 0;
+  DEAL_JACKET_REVIEW_ITEMS.forEach((item, index) => {
+    const cellWidth = COL_W * (reviewFractions[index] ?? 1 / DEAL_JACKET_REVIEW_ITEMS.length);
+    const cellX = RIGHT_X + reviewWidth;
+    if (index > 0) c.line(cellX, rightY, cellX, rightY + REVIEW_ROW_H, LINE, 0.4);
+    c.checkbox(cellX + 5, rightY + 6, 10, data.review[item.key] ? "checked" : "blank");
+    c.fittedText(item.label, cellX + 19, rightY + 13.8, cellWidth - 23, {
+      size: 7.0,
+      bold: true,
+      minSize: 5.4,
+    });
+    reviewWidth += cellWidth;
+  });
+  rightY += REVIEW_ROW_H + SECTION_GAP;
+
+  // Document checklist: two compact columns with hand-markable checkboxes.
+  rightY = drawSectionHeader(
+    "DOCUMENT CHECKLIST",
+    RIGHT_X,
+    COL_W,
+    rightY,
+    "X = Present  |  Blank = Missing  |  ? = Needs Review  |  — = Not Applicable",
+  );
   const checklistRows = Math.ceil(data.checklist.length / 2);
-  const columnWidth = CONTENT_W / 2;
+  const checklistColumnW = COL_W / 2;
   for (let index = 0; index < checklistRows; index += 1) {
     for (let column = 0; column < 2; column += 1) {
       const item = data.checklist[index + column * checklistRows];
       if (!item) continue;
-      const x = M + column * columnWidth;
-      const rowTop = y + index * CHECKLIST_ROW_H;
-      c.rect(x, rowTop, columnWidth, CHECKLIST_ROW_H, undefined, LINE, 0.35);
-      c.checkbox(x + 4, rowTop + 3, 6.2, checklistMark(item.status));
-      c.fittedText(item.label, x + 14, rowTop + 8.4, columnWidth - 18, { size: 6.3, minSize: 4.6 });
+      const cellX = RIGHT_X + column * checklistColumnW;
+      const rowTop = rightY + index * CHECKLIST_ROW_H;
+      c.rect(cellX, rowTop, checklistColumnW, CHECKLIST_ROW_H, undefined, LINE, 0.4);
+      c.checkbox(cellX + 4.5, rowTop + 3, 9.5, checklistMark(item.status));
+      c.fittedText(item.label, cellX + 17.5, rowTop + 10.6, checklistColumnW - 21, {
+        size: 6.9,
+        minSize: 5.5,
+      });
     }
   }
-  y += checklistRows * CHECKLIST_ROW_H + SECTION_GAP;
 
-  // 6. Title processing & final file review.
-  drawSectionHeader(SECTION_ROWS[4].title);
-  drawRows(SECTION_ROWS[4].rows);
-  const reviewRowHeight = 20;
-  c.rect(M, y, CONTENT_W, reviewRowHeight, undefined, LINE, 0.45);
-  const reviewWidth = CONTENT_W / DEAL_JACKET_REVIEW_ITEMS.length;
-  DEAL_JACKET_REVIEW_ITEMS.forEach((item, index) => {
-    const x = M + index * reviewWidth;
-    if (index > 0) c.line(x, y, x, y + reviewRowHeight, LINE, 0.4);
-    c.checkbox(x + 5, y + 6.5, 7, data.review[item.key] ? "checked" : "blank");
-    c.fittedText(item.label, x + 16, y + 12.3, reviewWidth - 20, { size: 6.5, bold: true, minSize: 4.8 });
-  });
-  y += reviewRowHeight + SECTION_GAP;
-
-  // 7. Notes / exceptions / follow-up, with the shared vehicle QR in its own
-  // open column on the right so it never covers notes, title or branding.
-  drawSectionHeader("NOTES / EXCEPTIONS / FOLLOW-UP");
-  const footerTop = 768;
-  const notesHeight = Math.max(36, footerTop - y - 2);
+  // Bottom band: wide handwritten notes area on the left, QR at bottom-right.
   const qrRequested = Boolean(options.qrUrl && data.vehicleId);
-  const qrSize = 132;
-  const qrColumnGap = 12;
-  const qrColumnWidth = qrRequested ? qrSize : 0;
-  const notesWidth = CONTENT_W - (qrRequested ? qrColumnWidth + qrColumnGap : 0);
-  c.rect(M, y, notesWidth, notesHeight, WHITE, LINE, 0.45);
+  const qrReserve = qrRequested ? QR_SIZE + QR_GAP : 0;
+  const notesWidth = CONTENT_W - qrReserve;
+
+  drawSectionHeader("NOTES / EXCEPTIONS / FOLLOW-UP", M, CONTENT_W, NOTES_SECTION_TOP);
+  c.rect(M, NOTES_TOP, notesWidth, NOTES_BOX_H, WHITE, LINE, 0.5);
   const notesText = data.notes || "No notes, exceptions or follow-up recorded.";
-  const maxLines = Math.max(1, Math.floor((notesHeight - 8) / 8.8));
-  c.wrappedText(notesText, M + 4, y + 11, notesWidth - 8, maxLines, {
-    size: 7.1,
-    lineHeight: 8.8,
+  const maxLines = Math.max(1, Math.floor((NOTES_BOX_H - 10) / 9));
+  c.wrappedText(notesText, M + 5, NOTES_TOP + 12, notesWidth - 10, maxLines, {
+    size: 7.6,
+    lineHeight: 9,
     color: data.notes ? BLACK : MUTED,
   });
+
   if (qrRequested && options.qrUrl) {
     const matrix = buildVehicleQrMatrix(options.qrUrl);
-    const qrX = W - M - qrSize;
-    const blockHeight = qrSize + 12;
-    const qrTop = y + Math.max(3, (notesHeight - blockHeight) / 2);
-    c.qrCode(qrX, qrTop, qrSize, matrix);
-    c.fittedText("SCAN TO VIEW VEHICLE", qrX + qrSize / 2, qrTop + qrSize + 8.5, qrSize, {
-      size: 6.4,
+    const qrX = W - M - QR_SIZE;
+    const qrTop = NOTES_BOTTOM - QR_BLOCK_H;
+    c.qrCode(qrX, qrTop, QR_SIZE, matrix);
+    c.fittedText("SCAN TO VIEW VEHICLE", qrX + QR_SIZE / 2, qrTop + QR_SIZE + 9, QR_SIZE, {
+      size: 6.8,
       bold: true,
       color: BLACK,
       align: "center",
-      minSize: 5.2,
+      minSize: 5.6,
     });
   }
 
-  // Footer.
-  c.line(M, 771, W - M, 771, LINE, 0.5);
-  c.fittedText("VIP MOTORS - CONFIDENTIAL DEAL RECORD - ONE PAGE", M, 780, 280, { size: 6.8, bold: true, color: MUTED, minSize: 5 });
+  // Footer inside the bottom safe margin.
+  c.line(M, FOOTER_LINE_Y, W - M, FOOTER_LINE_Y, LINE, 0.5);
+  c.fittedText("VIP MOTORS - CONFIDENTIAL DEAL RECORD - ONE PAGE", M, FOOTER_BASELINE, 360, {
+    size: 6.8,
+    bold: true,
+    color: MUTED,
+    minSize: 5.5,
+  });
   c.fittedText(
     `Generated ${new Date().toISOString().slice(0, 10)}${data.dealNumber ? ` - Deal ${data.dealNumber}` : ""}`,
     W - M,
-    780,
-    220,
-    { size: 6.2, color: MUTED, align: "right", minSize: 4.8 },
+    FOOTER_BASELINE,
+    300,
+    { size: 6.5, color: MUTED, align: "right", minSize: 5.2 },
   );
 
   return c.finalize();

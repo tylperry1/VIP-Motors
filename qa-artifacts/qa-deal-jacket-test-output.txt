@@ -65,17 +65,23 @@ PASS No placeholder values are invented in stale blank fields
 PASS Long name/address PDF generates
 PASS Long name is fitted with truncation inside the field boundary
 PASS Long notes wrap and stay on one page
+PASS Long notes stay inside the notes area and unsafe margins
 PASS PDF has exactly one page
-PASS PDF is standard US Letter 612x792
+PASS PDF is exact landscape US Letter 792x612 (11 x 8.5 in)
 PASS Print CSS/iframe preview is present on the preview page
 PASS Existing title-folder QR label endpoint remains functional
 PASS Deal Jacket QR encodes the exact existing vehicle label URL
 PASS Deal Jacket QR opens the matching vehicle record with existing title navigation
 PASS Deal Jacket QR contains no customer or financial data
 PASS Deal Jacket PDF contains the exact caption SCAN TO VIEW VEHICLE
-PASS QR caption sits in the open right side of the notes section (no overlap)
+PASS QR caption sits in the bottom-right area inside safe margins
 PASS QR decodes from rendered printed PDF at 100/150/200/300 DPI
-PASS QR render is vector-sharp one-page letter PDF with caption
+PASS QR render is vector-sharp one-page landscape letter PDF with caption
+PASS All ink stays inside a 0.35 in safe margin on the landscape page
+PASS Page has a white background and grayscale-friendly rendering
+PASS Landscape print uses readable title, section, label, value and footer sizes
+PASS Landscape top band balances field sections in two columns
+PASS Notes section spans the lower band with handwriting space beside the QR
 PASS Reprinted Deal Jacket keeps the same persistent QR (same payload and QR image)
 PASS Inventory vehicle Deal Jacket QR matches that vehicle and its existing QR label
 PASS Deal Jacket still gets a correct vehicle QR when no title record exists
