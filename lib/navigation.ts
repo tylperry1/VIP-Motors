@@ -14,7 +14,8 @@ export type NavIconKey =
   | "receipt"
   | "send"
   | "settings"
-  | "trash";
+  | "trash"
+  | "scan";
 
 export type NavItem = {
   href: string;
@@ -34,6 +35,7 @@ export type QuickAction = {
   label: string;
   href: string;
   icon: NavIconKey;
+  kind?: "scan";
 };
 
 function can(permissions: string[], key: string): boolean {
@@ -218,6 +220,9 @@ export function buildMobilePrimary(permissions: string[]): MobilePrimaryItem[] {
 export function buildQuickActions(permissions: string[]): QuickAction[] {
   const perms = permissions ?? [];
   const actions: Array<QuickAction | null> = [
+    can(perms, "vehicles:view")
+      ? { label: "Scan QR Code", href: "#scan-qr", icon: "scan" as const, kind: "scan" as const }
+      : null,
     can(perms, "vehicles:create")
       ? { label: "Add Vehicle", href: "/vehicles/new", icon: "car" as const }
       : null,

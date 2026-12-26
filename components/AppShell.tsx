@@ -7,6 +7,7 @@ import { GlobalLocationProvider, GlobalLocationSelector } from "./GlobalLocation
 import { InstallApp } from "./InstallApp";
 import { RefreshButton } from "./RefreshButton";
 import { HeaderSearch } from "./HeaderSearch";
+import { QrScannerButton } from "./VehicleQrScanner";
 import { Logo } from "./Logo";
 import { ThemeProvider, type ThemeMode } from "./ThemeProvider";
 import { ThemeSelector } from "./ThemeSelector";
@@ -20,6 +21,7 @@ import {
   MapPinIcon,
   MenuIcon,
   ReceiptIcon,
+  ScanIcon,
   SendIcon,
   SettingsIcon,
   TrashIcon,
@@ -58,6 +60,7 @@ const NAV_ICONS: Record<NavIconKey, ({ className }: { className?: string }) => R
   send: SendIcon,
   settings: SettingsIcon,
   trash: TrashIcon,
+  scan: ScanIcon,
 };
 
 const SIDEBAR_KEY = "vip-sidebar-collapsed";
@@ -151,6 +154,7 @@ export function AppShell({
   }
 
   const perms = user.permissions ?? [];
+  const canScan = perms.includes("*") || perms.includes("vehicles:view");
   const groups: NavGroup[] = buildNavigation(perms);
   const mobilePrimary = buildMobilePrimary(perms);
   const primaryHrefs = new Set(mobilePrimary.map((item) => item.href));
@@ -434,7 +438,7 @@ export function AppShell({
                 <span className="text-sm font-medium text-slate-500">VIP Motors</span>
               </div>
               <div className="hidden min-w-0 flex-1 justify-center px-2 lg:flex">
-                <HeaderSearch className="w-full max-w-xl" />
+                <HeaderSearch className="w-full max-w-xl" canScan={canScan} />
               </div>
               <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
                 <RefreshButton />
@@ -478,7 +482,7 @@ export function AppShell({
             </div>
 
             <div className="pb-2 lg:hidden">
-              <HeaderSearch className="w-full" />
+              <HeaderSearch className="w-full" canScan={canScan} />
             </div>
 
             <div className="flex items-center gap-2 pb-2 lg:hidden">
@@ -495,7 +499,7 @@ export function AppShell({
         </div>
 
         <nav aria-label="Mobile navigation" className="mobile-bottom-nav no-print fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white/95 pb-[env(safe-area-inset-bottom)] shadow-[0_-4px_18px_rgba(15,23,42,0.08)] backdrop-blur lg:hidden">
-          <div className="mx-auto grid max-w-2xl grid-cols-5">
+          <div className={`mx-auto grid max-w-2xl ${canScan ? "grid-cols-6" : "grid-cols-5"}`}>
             {mobilePrimary.map((item) => {
               const Icon = NAV_ICONS[item.icon];
               const active = isActive(item.href, item.exact);
@@ -514,6 +518,7 @@ export function AppShell({
                 </Link>
               );
             })}
+            {canScan ? <QrScannerButton variant="mobile-nav" /> : null}
             <button
               type="button"
               onClick={() => setMoreOpen(true)}

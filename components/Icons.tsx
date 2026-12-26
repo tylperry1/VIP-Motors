@@ -6,6 +6,18 @@ function base(className?: string) {
   return className ?? "h-4 w-4";
 }
 
+export function ScanIcon({ className }: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className={base(className)} aria-hidden="true">
+      <path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16" strokeLinecap="round" strokeLinejoin="round" />
+      <rect x="8" y="8" width="3" height="3" rx="0.5" />
+      <rect x="13" y="8" width="3" height="3" rx="0.5" />
+      <rect x="8" y="13" width="3" height="3" rx="0.5" />
+      <path d="M13 13h1.5v1.5H13zM16 13h.01M13 16h.01M16 16h.01" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
 export function DashboardIcon({ className }: IconProps) {
   return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" className={base(className)} aria-hidden="true">

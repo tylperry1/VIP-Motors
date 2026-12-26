@@ -1,4 +1,15 @@
 import QRCode from "qrcode";
+import { vehicleQrScanPath } from "./vehicle-qr-format";
+
+export {
+  isVehicleUuid,
+  parseVehicleQrPayload,
+  vehicleQrAllowedOrigins,
+  vehicleQrScanPath,
+  type VehicleQrParseFailure,
+  type VehicleQrParseResult,
+  type VehicleQrPayload,
+} from "./vehicle-qr-format";
 
 /**
  * Shared vehicle QR support. The encoded URL always points at the
@@ -6,10 +17,6 @@ import QRCode from "qrcode";
  * existing title-operations navigation parameters, never customer or deal
  * data.
  */
-export function vehicleQrScanPath(vehicleId: string, transactionId?: string | null): string {
-  return `/vehicles/${vehicleId}?titleOps=1${transactionId ? `&transactionId=${encodeURIComponent(transactionId)}` : ""}#title-operations`;
-}
-
 export function vehicleQrScanUrl(request: Request, vehicleId: string, transactionId?: string | null): string {
   const origin = (process.env.APP_URL || new URL(request.url).origin).replace(/\/$/, "");
   return `${origin}${vehicleQrScanPath(vehicleId, transactionId)}`;
