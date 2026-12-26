@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { SearchIcon, XIcon } from "./Icons";
+import { QrScannerButton } from "./VehicleQrScanner";
 
 type SearchResult = {
   id: string;
@@ -17,7 +18,7 @@ type SearchGroup = {
   results: SearchResult[];
 };
 
-export function HeaderSearch({ className = "" }: { className?: string }) {
+export function HeaderSearch({ className = "", canScan = false }: { className?: string; canScan?: boolean }) {
   const [query, setQuery] = useState("");
   const [groups, setGroups] = useState<SearchGroup[]>([]);
   const [open, setOpen] = useState(false);
@@ -80,9 +81,10 @@ export function HeaderSearch({ className = "" }: { className?: string }) {
 
   return (
     <div ref={rootRef} className={`relative min-w-0 ${className}`} data-global-search="1">
+      <div className="flex min-w-0 items-center gap-1.5">
       <form
         role="search"
-        className="relative"
+        className="relative min-w-0 flex-1"
         onSubmit={(event) => {
           event.preventDefault();
           setOpen(true);
@@ -124,6 +126,8 @@ export function HeaderSearch({ className = "" }: { className?: string }) {
           </button>
         ) : null}
       </form>
+      {canScan ? <QrScannerButton variant="icon" /> : null}
+      </div>
 
       {open && term.length >= 2 ? (
         <div

@@ -510,7 +510,7 @@ export function DealJacketPreview({
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div>
                       <h2 className="text-base font-bold text-slate-900">Official VIP Motors Preview</h2>
-                      <p className="mt-0.5 text-xs text-slate-500">One-page letter-size PDF. Preview updates after you edit fields.</p>
+                      <p className="mt-0.5 text-xs text-slate-500">One-page landscape US Letter PDF (11 × 8.5 in). Preview updates after you edit fields.</p>
                     </div>
                     <Badge tone={pdfLoading ? "blue" : pdfError ? "red" : "green"}>
                       {pdfLoading ? "Updating preview..." : pdfError ? "Preview error" : "Preview ready"}

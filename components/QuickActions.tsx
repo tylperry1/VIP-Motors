@@ -4,9 +4,11 @@ import {
   FileIcon,
   MapPinIcon,
   ReceiptIcon,
+  ScanIcon,
   SendIcon,
   UsersIcon,
 } from "./Icons";
+import { QrScannerButton } from "./VehicleQrScanner";
 import { buildQuickActions, type NavIconKey } from "@/lib/navigation";
 
 const ICONS: Record<NavIconKey, ({ className }: { className?: string }) => React.ReactNode> = {
@@ -21,6 +23,7 @@ const ICONS: Record<NavIconKey, ({ className }: { className?: string }) => React
   send: SendIcon,
   settings: FileIcon,
   trash: ReceiptIcon,
+  scan: ScanIcon,
 };
 
 /** Consistent quick-action toolbar shared by the dashboard and operational pages. */
@@ -33,6 +36,15 @@ export function QuickActions({ permissions, className = "" }: { permissions: str
         <span className="mr-1 text-xs font-semibold uppercase tracking-wide text-slate-500">Quick Actions</span>
         {actions.map((action, index) => {
           const Icon = ICONS[action.icon];
+          if (action.kind === "scan") {
+            return (
+              <QrScannerButton
+                key={action.label}
+                quickActionLabel={action.label}
+                className={`${index === 0 ? "btn-primary" : "btn-secondary"} btn-sm`}
+              />
+            );
+          }
           return (
             <Link
               key={action.label}

@@ -15,3 +15,10 @@ next-env.d.ts
 artifacts/
 .resource-store/
 backups/
+
+# Smart State Forms production data and local QA screenshots
+/qa-artifacts/smart-forms/production/
+/qa-artifacts/smart-forms/after-dealer-use-record-value.png
+/qa-artifacts/smart-forms/after-mileage-manual.png
+/qa-artifacts/smart-forms/before-mileage-missing.png
+/scripts/update-production-dealer-profiles.mjs
