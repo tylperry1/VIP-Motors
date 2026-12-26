@@ -190,14 +190,14 @@ export async function DirectoryListPage({
       </div>
 
       <nav aria-label="Directory record types" className="mt-4 flex flex-wrap gap-1.5">
-        <Link href="/directory" className={`rounded-full px-3 py-1.5 text-xs font-semibold ring-1 ring-inset ${!activeType ? "bg-navy-800 text-white ring-navy-800" : "bg-white text-slate-600 ring-slate-200 hover:bg-slate-50"}`}>
+        <Link href="/directory" className={`inline-flex min-h-[40px] items-center rounded-full px-3 py-1.5 text-xs font-semibold ring-1 ring-inset lg:min-h-0 ${!activeType ? "bg-navy-800 text-white ring-navy-800" : "bg-white text-slate-600 ring-slate-200 hover:bg-slate-50"}`}>
           All Records
         </Link>
         {DIRECTORY_TYPES.filter((type) => allowedTypes.includes(type)).map((type) => (
           <Link
             key={type}
             href={TYPE_PAGES[type]}
-            className={`rounded-full px-3 py-1.5 text-xs font-semibold ring-1 ring-inset ${activeType === type ? "bg-navy-800 text-white ring-navy-800" : "bg-white text-slate-600 ring-slate-200 hover:bg-slate-50"}`}
+            className={`inline-flex min-h-[40px] items-center rounded-full px-3 py-1.5 text-xs font-semibold ring-1 ring-inset lg:min-h-0 ${activeType === type ? "bg-navy-800 text-white ring-navy-800" : "bg-white text-slate-600 ring-slate-200 hover:bg-slate-50"}`}
           >
             {type === "bmv_office" ? "BMV Offices" : type === "customer" ? "Customers" : type === "contact" ? "Contacts" : type === "dealer" ? "Dealers" : "Locations"}
           </Link>

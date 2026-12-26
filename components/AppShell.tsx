@@ -509,12 +509,12 @@ export function AppShell({
                   href={item.href}
                   aria-label={item.label}
                   aria-current={active ? "page" : undefined}
-                  className={`flex min-h-[60px] min-w-0 flex-col items-center justify-center gap-1 px-1 py-2 text-center text-[11px] font-semibold leading-tight transition-colors ${
+                  className={`flex min-h-[60px] min-w-0 flex-col items-center justify-center gap-1 px-0.5 py-2 text-center text-[11px] font-semibold leading-tight transition-colors ${
                     active ? "bg-brand-50 text-brand-800" : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
                   }`}
                 >
                   <Icon className={`h-5 w-5 shrink-0 ${active ? "text-brand-700" : "text-slate-500"}`} />
-                  <span className="min-w-0 max-w-full break-words leading-[1.1] max-[359px]:text-[9px]">{item.shortLabel ?? item.label}</span>
+                  <span className="max-w-full whitespace-nowrap text-[10px] leading-[1.1] tracking-tight max-[359px]:text-[9px]">{item.shortLabel ?? item.label}</span>
                 </Link>
               );
             })}

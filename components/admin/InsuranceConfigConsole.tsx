@@ -120,8 +120,8 @@ export function InsuranceConfigConsole({ initialStages, initialRules }: { initia
           <div><label className="label">Stage key</label><input name="key" className="input" required pattern="[a-z0-9_]+" placeholder="e.g. lien_release_pending" /></div>
           <div><label className="label">Label</label><input name="label" className="input" required maxLength={140} /></div>
           <div><label className="label">Sort order</label><input name="sort_order" type="number" className="input" defaultValue={200} /></div>
-          <label className="flex items-center gap-2 self-end pb-2 text-xs font-medium text-slate-700"><input type="checkbox" name="active" defaultChecked /> Active</label>
-          <label className="flex items-center gap-2 self-end pb-2 text-xs font-medium text-slate-700"><input type="checkbox" name="insurance_stage" defaultChecked /> Insurance stage</label>
+          <label className="flex min-h-[44px] items-center gap-2 self-end pb-2 text-xs font-medium text-slate-700 lg:min-h-0"><input type="checkbox" name="active" defaultChecked /> Active</label>
+          <label className="flex min-h-[44px] items-center gap-2 self-end pb-2 text-xs font-medium text-slate-700 lg:min-h-0"><input type="checkbox" name="insurance_stage" defaultChecked /> Insurance stage</label>
           <div className="sm:col-span-2 lg:col-span-5"><button type="submit" className="btn-primary" disabled={busy}>{busy ? "Saving…" : "Add or Update Stage"}</button></div>
         </form>
       </div>
@@ -132,14 +132,14 @@ export function InsuranceConfigConsole({ initialStages, initialRules }: { initia
             <h2 className="text-sm font-semibold text-slate-900">{rule.state_name} ({rule.state_code})</h2>
             <p className="mt-1 text-[11px] text-slate-500">Starting configuration only. Verify branding and document requirements with the applicable state before relying on it.</p>
             <div className="mt-3 flex flex-wrap gap-3 text-xs">
-              <label className="flex items-center gap-2"><input type="checkbox" name="brand_required" defaultChecked={rule.brand_required} /> Brand required</label>
-              <label className="flex items-center gap-2"><input type="checkbox" name="active" defaultChecked={rule.active} /> Active</label>
+              <label className="flex min-h-[44px] items-center gap-2 lg:min-h-0"><input type="checkbox" name="brand_required" defaultChecked={rule.brand_required} /> Brand required</label>
+              <label className="flex min-h-[44px] items-center gap-2 lg:min-h-0"><input type="checkbox" name="active" defaultChecked={rule.active} /> Active</label>
             </div>
             <fieldset className="mt-3">
               <legend className="label">Required document checklist</legend>
               <div className="grid grid-cols-1 gap-1.5">
                 {INSURANCE_DOCUMENT_TYPES.items.map((docType) => (
-                  <label key={docType.value} className="flex items-center gap-2 text-xs text-slate-700">
+                  <label key={docType.value} className="flex min-h-[44px] items-center gap-2 text-xs text-slate-700 lg:min-h-0">
                     <input type="checkbox" name="document_checklist" value={docType.value} defaultChecked={rule.document_checklist.includes(docType.value)} />
                     {docType.label}
                   </label>

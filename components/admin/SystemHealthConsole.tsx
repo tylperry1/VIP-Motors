@@ -390,7 +390,7 @@ export function SystemHealthConsole({
           </div>
           {activeAlert ? (
             <form onSubmit={saveAlert} className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <label className="flex items-center gap-2 text-xs font-medium text-slate-700 sm:col-span-2">
+              <label className="flex min-h-[44px] items-center gap-2 text-xs font-medium text-slate-700 lg:min-h-0 sm:col-span-2">
                 <input type="checkbox" name="enabled" defaultChecked={activeAlert.enabled} /> Alerts enabled for {activeAlert.label}
               </label>
               <div>

@@ -283,7 +283,7 @@ export default async function DashboardPage() {
                       <h3 className="text-xs font-bold uppercase tracking-wide text-slate-500">Recent qualifying earnings</h3>
                       <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
                         <span>{formatMoney(earnings?.cards?.currentWeekReceived ?? 0)} paid this week</span>
-                        <Link href={`/earnings?userId=${user.id}#payments`} className="font-semibold text-brand-700 hover:underline">
+                        <Link href={`/earnings?userId=${user.id}#payments`} className="inline-flex min-h-[40px] items-center font-semibold text-brand-700 hover:underline lg:min-h-0">
                           View Payment History
                         </Link>
                       </div>

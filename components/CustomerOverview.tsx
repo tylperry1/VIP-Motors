@@ -108,7 +108,7 @@ export function CustomerOverview({
         <section className="card p-4 sm:p-5">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-sm font-bold uppercase tracking-wide text-slate-900">Recent Deals</h2>
-            <Link href={`/customers/${customer.id}?tab=deals`} className="text-xs font-semibold text-brand-700 hover:text-brand-600">
+            <Link href={`/customers/${customer.id}?tab=deals`} className="inline-flex min-h-[40px] items-center text-xs font-semibold text-brand-700 hover:text-brand-600 lg:min-h-0">
               Open Deal Numbers →
             </Link>
           </div>
@@ -126,7 +126,7 @@ export function CustomerOverview({
                     </p>
                   </div>
                   {deal.vehicle_id ? (
-                    <Link href={`/vehicles/${deal.vehicle_id}`} className="shrink-0 text-xs font-semibold text-brand-700 hover:text-brand-600">
+                    <Link href={`/vehicles/${deal.vehicle_id}`} className="inline-flex min-h-[40px] shrink-0 items-center text-xs font-semibold text-brand-700 hover:text-brand-600 lg:min-h-0">
                       Open vehicle
                     </Link>
                   ) : null}
@@ -139,7 +139,7 @@ export function CustomerOverview({
         <section className="card p-4 sm:p-5">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-sm font-bold uppercase tracking-wide text-slate-900">Recent Vehicles</h2>
-            <Link href={`/customers/${customer.id}?tab=vehicles`} className="text-xs font-semibold text-brand-700 hover:text-brand-600">
+            <Link href={`/customers/${customer.id}?tab=vehicles`} className="inline-flex min-h-[40px] items-center text-xs font-semibold text-brand-700 hover:text-brand-600 lg:min-h-0">
               Open Vehicles →
             </Link>
           </div>
@@ -150,7 +150,7 @@ export function CustomerOverview({
               {vehicles.slice(0, 5).map((vehicle) => (
                 <li key={vehicle.id} className="flex items-center justify-between gap-3 py-2 text-sm">
                   <div className="min-w-0">
-                    <Link href={`/vehicles/${vehicle.id}`} className="block break-words font-semibold leading-snug text-slate-900 hover:text-brand-700">
+                    <Link href={`/vehicles/${vehicle.id}`} className="block min-h-[40px] break-words font-semibold leading-snug text-slate-900 hover:text-brand-700 lg:min-h-0">
                       {vehicle.year} {vehicle.make} {vehicle.model}
                     </Link>
                     <p className="truncate font-mono text-xs text-slate-500">{vehicle.vin}</p>
@@ -172,7 +172,7 @@ export function CustomerOverview({
         <section className="card p-4 sm:p-5" data-overview-transfers>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-bold uppercase tracking-wide text-slate-900">Title Transfer Summary</h2>
-            <Link href={`/customers/${customer.id}?tab=transfers`} className="text-xs font-semibold text-brand-700 hover:text-brand-600">
+            <Link href={`/customers/${customer.id}?tab=transfers`} className="inline-flex min-h-[40px] items-center text-xs font-semibold text-brand-700 hover:text-brand-600 lg:min-h-0">
               Open Customer Title Transfers →
             </Link>
           </div>
@@ -192,7 +192,7 @@ export function CustomerOverview({
                 return (
                   <li key={transfer.id} className="rounded-lg border border-slate-200 px-3 py-2">
                     <div className="flex flex-wrap items-start justify-between gap-2">
-                      <Link href={`/transfers/${transfer.id}#deadline`} className="text-sm font-semibold text-brand-700 hover:text-brand-600">
+                      <Link href={`/transfers/${transfer.id}#deadline`} className="inline-flex min-h-[40px] items-center text-sm font-semibold text-brand-700 hover:text-brand-600 lg:min-h-0">
                         {transfer.vehicle_label}
                       </Link>
                       {deadline ? <DeadlinePriorityBadge priority={deadline.priority} size="sm" /> : <Badge tone={TRANSFER_STATUSES.tone(transfer.status)}>{TRANSFER_STATUSES.label(transfer.status)}</Badge>}
@@ -212,7 +212,7 @@ export function CustomerOverview({
         <section className="card p-4 sm:p-5">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-sm font-bold uppercase tracking-wide text-slate-900">Recent Activity</h2>
-            <Link href={`/customers/${customer.id}?tab=activity`} className="text-xs font-semibold text-brand-700 hover:text-brand-600">
+            <Link href={`/customers/${customer.id}?tab=activity`} className="inline-flex min-h-[40px] items-center text-xs font-semibold text-brand-700 hover:text-brand-600 lg:min-h-0">
               Open Activity →
             </Link>
           </div>
@@ -237,7 +237,7 @@ export function CustomerOverview({
         <span className="text-slate-600">
           Expenses total <strong className="text-slate-900">{formatMoney(totalExpenses)}</strong> across {expenses.length} record{expenses.length === 1 ? "" : "s"}.
         </span>
-        <Link href={`/customers/${customer.id}?tab=expenses`} className="text-xs font-semibold text-brand-700 hover:text-brand-600">
+        <Link href={`/customers/${customer.id}?tab=expenses`} className="inline-flex min-h-[40px] items-center text-xs font-semibold text-brand-700 hover:text-brand-600 lg:min-h-0">
           Open Expenses →
         </Link>
       </div>

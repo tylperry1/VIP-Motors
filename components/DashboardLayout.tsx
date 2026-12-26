@@ -112,7 +112,7 @@ export function DashboardSection({
       data-collapsed={isCollapsed ? "true" : "false"}
     >
       <div className="flex flex-wrap items-start justify-between gap-2 border-b border-slate-100 px-3 py-3 sm:px-4">
-        <div className="min-w-0 flex-1">
+        <div className="w-full min-w-0 sm:w-auto sm:flex-1">
           <h2 id={headingId} className="text-base font-bold tracking-tight text-slate-900">
             {title}
           </h2>

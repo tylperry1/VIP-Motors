@@ -452,7 +452,7 @@ export default async function VehicleDetailPage({
           <InfoField label="Current title status">{activeTitleStatus}</InfoField>
         </dl>
         <details className="mt-3 rounded-lg border border-slate-200 bg-slate-50/60 px-3 py-2">
-          <summary className="cursor-pointer text-xs font-semibold text-slate-700">More vehicle details</summary>
+          <summary className="flex min-h-[40px] cursor-pointer items-center text-xs font-semibold text-slate-700">More vehicle details</summary>
           <dl className="mt-3 grid grid-cols-1 gap-x-5 gap-y-3 min-[380px]:grid-cols-2 lg:grid-cols-4">
             <InfoField label="Customer phone">{vehicle.customer_phone || "—"}</InfoField>
             <InfoField label="Body style / exterior color">
@@ -650,7 +650,7 @@ export default async function VehicleDetailPage({
             />
           </div>
           <details className="mt-3 rounded-lg border border-slate-200 bg-slate-50/60 px-3 py-2">
-            <summary className="cursor-pointer text-xs font-semibold text-slate-700">More title details</summary>
+            <summary className="flex min-h-[40px] cursor-pointer items-center text-xs font-semibold text-slate-700">More title details</summary>
             <dl className="mt-3 grid grid-cols-1 gap-x-5 gap-y-3 min-[380px]:grid-cols-2 lg:grid-cols-4">
               <InfoField label="Legacy title status">
                 <Badge tone={TITLE_STATUSES.tone(titleRecord.title_status)}>{TITLE_STATUSES.label(titleRecord.title_status)}</Badge>

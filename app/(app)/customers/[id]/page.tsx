@@ -216,8 +216,8 @@ export default async function CustomerProfilePage({ params, searchParams }: { pa
             </div>
             <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-slate-600">
               <span>{customer.dealership_location || "No dealership location"}</span>
-              {customer.phone ? <><span aria-hidden="true">·</span><a href={`tel:${customer.phone}`} className="hover:text-brand-700">{customer.phone}</a></> : null}
-              {customer.email ? <><span aria-hidden="true">·</span><a href={`mailto:${customer.email}`} className="break-all hover:text-brand-700">{customer.email}</a></> : null}
+              {customer.phone ? <><span aria-hidden="true">·</span><a href={`tel:${customer.phone}`} className="inline-flex min-h-[40px] items-center hover:text-brand-700 lg:min-h-0">{customer.phone}</a></> : null}
+              {customer.email ? <><span aria-hidden="true">·</span><a href={`mailto:${customer.email}`} className="inline-flex min-h-[40px] items-center break-all hover:text-brand-700 lg:min-h-0">{customer.email}</a></> : null}
               <span aria-hidden="true">·</span>
               <span>Customer since {formatDate(customer.created_at)}</span>
             </p>

@@ -363,7 +363,7 @@ export function SmartFormAdmin({
                       </p>
                       {current?.pdf_field_names?.length ? (
                         <details className="mt-1.5 text-[11px] text-slate-500">
-                          <summary className="cursor-pointer font-semibold text-slate-600">PDF form fields ({current.pdf_field_names.length})</summary>
+                          <summary className="flex min-h-[40px] cursor-pointer items-center font-semibold text-slate-600">PDF form fields ({current.pdf_field_names.length})</summary>
                           <p className="mt-1 break-words rounded bg-slate-50 p-2 font-mono text-[10px] text-slate-600">{current.pdf_field_names.join(" | ")}</p>
                         </details>
                       ) : null}
@@ -479,7 +479,7 @@ export function SmartFormAdmin({
                       </div>
                       <div className="sm:col-span-2">
                         <label htmlFor={`version-file-${template.id}`} className="label">Revised official PDF</label>
-                        <input ref={versionFileRef} id={`version-file-${template.id}`} type="file" accept="application/pdf,.pdf" className="block w-full text-xs text-slate-600" data-smart-admin-version-file />
+                        <input ref={versionFileRef} id={`version-file-${template.id}`} type="file" accept="application/pdf,.pdf" className="block min-h-[44px] w-full py-2 text-xs text-slate-600 lg:min-h-0 lg:py-0" data-smart-admin-version-file />
                       </div>
                       <div className="sm:col-span-2">
                         <label htmlFor={`version-notes-${template.id}`} className="label">Version notes</label>
@@ -610,7 +610,7 @@ export function SmartFormAdmin({
           </div>
           <div className="sm:col-span-2">
             <label htmlFor="new-form-file" className="label">Official PDF template</label>
-            <input ref={newFileRef} id="new-form-file" type="file" accept="application/pdf,.pdf" className="block w-full text-xs text-slate-600" required data-smart-admin-create-file />
+            <input ref={newFileRef} id="new-form-file" type="file" accept="application/pdf,.pdf" className="block min-h-[44px] w-full py-2 text-xs text-slate-600 lg:min-h-0 lg:py-0" required data-smart-admin-create-file />
             <p className="mt-0.5 text-[11px] text-slate-500">PDF only, up to 25 MB. Stored privately. The uploaded PDF is used as the form background without redesign.</p>
           </div>
           <div className="sm:col-span-2">

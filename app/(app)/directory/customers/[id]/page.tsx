@@ -55,8 +55,8 @@ export default async function DirectoryCustomerProfilePage({ params }: { params:
             </div>
             <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-slate-600">
               <span>{customer.dealership_location || "No dealership location"}</span>
-              {customer.phone ? <><span aria-hidden="true">·</span><a href={`tel:${customer.phone}`} className="hover:text-brand-700">{customer.phone}</a></> : null}
-              {customer.email ? <><span aria-hidden="true">·</span><a href={`mailto:${customer.email}`} className="break-all hover:text-brand-700">{customer.email}</a></> : null}
+              {customer.phone ? <><span aria-hidden="true">·</span><a href={`tel:${customer.phone}`} className="inline-flex min-h-[40px] items-center hover:text-brand-700 lg:min-h-0">{customer.phone}</a></> : null}
+              {customer.email ? <><span aria-hidden="true">·</span><a href={`mailto:${customer.email}`} className="inline-flex min-h-[40px] items-center break-all hover:text-brand-700 lg:min-h-0">{customer.email}</a></> : null}
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -87,11 +87,11 @@ export default async function DirectoryCustomerProfilePage({ params }: { params:
             <>
               <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <Link href={`/directory/contacts/${contact.id}`} className="font-semibold text-brand-700 hover:text-brand-600">{contact.name}</Link>
+                  <Link href={`/directory/contacts/${contact.id}`} className="inline-flex min-h-[40px] items-center font-semibold text-brand-700 hover:text-brand-600 lg:min-h-0">{contact.name}</Link>
                   <span className="text-xs text-slate-500">{contact.contact_number}</span>
                 </div>
                 <p className="mt-1 text-xs text-slate-600">{[contact.job_title, contact.phone, contact.email, contact.preferred_contact_method ? `Prefers ${contact.preferred_contact_method}` : null].filter(Boolean).join(" · ") || "No contact details"}</p>
-                {contact.customer_profile_id ? <div className="mt-2"><Link href={`/directory/customers/${contact.customer_profile_id}`} className="text-xs font-semibold text-brand-700">Customer profile</Link></div> : null}
+                {contact.customer_profile_id ? <div className="mt-2"><Link href={`/directory/customers/${contact.customer_profile_id}`} className="inline-flex min-h-[40px] items-center text-xs font-semibold text-brand-700 lg:min-h-0">Customer profile</Link></div> : null}
               </div>
               {affiliations.length > 0 ? (
                 <div className="mt-3">
@@ -100,7 +100,7 @@ export default async function DirectoryCustomerProfilePage({ params }: { params:
                     {affiliations.map((affiliation) => (
                       <li key={affiliation.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm">
                         <span>
-                          {affiliation.dealer_id ? <Link href={`/directory/dealers/${affiliation.dealer_id}`} className="font-semibold text-brand-700">{affiliation.organization_name}</Link> : affiliation.bmv_office_id ? <Link href={`/directory/bmv-offices/${affiliation.bmv_office_id}`} className="font-semibold text-brand-700">{affiliation.organization_name}</Link> : <span className="font-semibold text-slate-900">{affiliation.organization_name}</span>}
+                          {affiliation.dealer_id ? <Link href={`/directory/dealers/${affiliation.dealer_id}`} className="inline-flex min-h-[40px] items-center font-semibold text-brand-700 lg:min-h-0">{affiliation.organization_name}</Link> : affiliation.bmv_office_id ? <Link href={`/directory/bmv-offices/${affiliation.bmv_office_id}`} className="inline-flex min-h-[40px] items-center font-semibold text-brand-700 lg:min-h-0">{affiliation.organization_name}</Link> : <span className="font-semibold text-slate-900">{affiliation.organization_name}</span>}
                           <span className="ml-2 text-xs text-slate-500">{[affiliation.job_title, affiliation.role_label].filter(Boolean).join(" · ")}</span>
                         </span>
                         {affiliation.is_primary ? <Badge tone="green">Primary</Badge> : null}
@@ -128,7 +128,7 @@ export default async function DirectoryCustomerProfilePage({ params }: { params:
             <ul className="divide-y divide-slate-100">
               {vehicles.slice(0, 25).map((vehicle) => (
                 <li key={vehicle.id} className="px-5 py-3 text-sm">
-                  <Link href={`/vehicles/${vehicle.id}`} className="font-semibold text-brand-700 hover:text-brand-600">{vehicle.year} {vehicle.make} {vehicle.model}</Link>
+                  <Link href={`/vehicles/${vehicle.id}`} className="inline-flex min-h-[40px] items-center font-semibold text-brand-700 hover:text-brand-600 lg:min-h-0">{vehicle.year} {vehicle.make} {vehicle.model}</Link>
                   <p className="mt-0.5 font-mono text-xs text-slate-500">{vehicle.vin}</p>
                   <p className="mt-0.5 text-xs text-slate-500">{vehicle.deal_number ? `Deal ${vehicle.deal_number} · ` : ""}{vehicle.dealership_location}</p>
                 </li>
@@ -157,13 +157,13 @@ export default async function DirectoryCustomerProfilePage({ params }: { params:
             <div className="divide-y divide-slate-100">
               {titleRecords.slice(0, 20).map((record) => (
                 <div key={record.id} className="px-5 py-3 text-sm">
-                  <Link href={`/vehicles/${record.vehicle_id}`} className="font-semibold text-brand-700 hover:text-brand-600">{record.vehicle_label || record.vin}</Link>
+                  <Link href={`/vehicles/${record.vehicle_id}`} className="inline-flex min-h-[40px] items-center font-semibold text-brand-700 hover:text-brand-600 lg:min-h-0">{record.vehicle_label || record.vin}</Link>
                   <p className="mt-0.5 text-xs text-slate-500">{record.vin} · {record.title_status}{record.title_number ? ` · Title ${record.title_number}` : ""}{record.deal_number ? ` · Deal ${record.deal_number}` : ""}</p>
                 </div>
               ))}
               {transfers.slice(0, 20).map((transfer) => (
                 <div key={transfer.id} className="px-5 py-3 text-sm">
-                  <Link href={`/transfers/${transfer.id}`} className="font-semibold text-brand-700 hover:text-brand-600">{transfer.vehicle_label || transfer.vin}</Link>
+                  <Link href={`/transfers/${transfer.id}`} className="inline-flex min-h-[40px] items-center font-semibold text-brand-700 hover:text-brand-600 lg:min-h-0">{transfer.vehicle_label || transfer.vin}</Link>
                   <p className="mt-0.5 text-xs text-slate-500">Transfer · {transfer.status} · requested {formatDate(transfer.date_requested)}</p>
                 </div>
               ))}

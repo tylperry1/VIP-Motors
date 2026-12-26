@@ -744,14 +744,14 @@ export function EmailAdminConsole({
               <tbody className="divide-y divide-slate-100">
                 {deliveries.map((delivery) => (
                   <tr key={s(delivery.id)}>
-                    <td className="whitespace-nowrap px-2 py-2 text-slate-500">{new Date(s(delivery.created_at)).toLocaleString()}</td>
-                    <td className="px-2 py-2 text-slate-800">{s(delivery.to_email)}</td>
-                    <td className="px-2 py-2 text-slate-600">{s(delivery.email_type)}</td>
-                    <td className="max-w-[220px] truncate px-2 py-2 text-slate-700" title={s(delivery.subject)}>{s(delivery.subject)}</td>
+                    <td className="px-2 py-2 text-slate-500">{new Date(s(delivery.created_at)).toLocaleString()}</td>
+                    <td className="max-w-[160px] break-all px-2 py-2 text-slate-800">{s(delivery.to_email)}</td>
+                    <td className="break-words px-2 py-2 text-slate-600">{s(delivery.email_type)}</td>
+                    <td className="max-w-[150px] truncate px-2 py-2 text-slate-700" title={s(delivery.subject)}>{s(delivery.subject)}</td>
                     <td className="px-2 py-2"><Badge tone={statusTone(s(delivery.status))}>{s(delivery.status)}</Badge></td>
                     <td className="px-2 py-2 text-slate-600">{s(delivery.retry_count)}/{s(delivery.max_retries)}</td>
-                    <td className="max-w-[140px] truncate px-2 py-2 font-mono text-[10px] text-slate-500" title={s(delivery.provider_message_id)}>{s(delivery.provider_message_id) || "—"}</td>
-                    <td className="max-w-[220px] truncate px-2 py-2 text-red-600" title={s(delivery.failure_reason)}>{s(delivery.failure_reason) || "—"}</td>
+                    <td className="max-w-[96px] truncate px-2 py-2 font-mono text-[10px] text-slate-500" title={s(delivery.provider_message_id)}>{s(delivery.provider_message_id) || "—"}</td>
+                    <td className="max-w-[150px] truncate px-2 py-2 text-red-600" title={s(delivery.failure_reason)}>{s(delivery.failure_reason) || "—"}</td>
                     <td className="px-2 py-2">
                       {canManage && ["failed", "queued", "suppressed"].includes(s(delivery.status)) ? (
                         <button type="button" className="btn-secondary" onClick={() => retryDelivery(s(delivery.id))} disabled={busy}>Retry</button>
