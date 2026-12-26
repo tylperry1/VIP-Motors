@@ -250,7 +250,7 @@ export function BmvTemplateBuilder({
               have already started.
             </p>
           </div>
-          <button type="button" className="btn-secondary w-full sm:w-auto" onClick={loadExample}>
+          <button type="button" className="btn-secondary btn-wrap w-full sm:w-auto" onClick={loadExample}>
             Load Indiana Repossession Title example
           </button>
         </div>

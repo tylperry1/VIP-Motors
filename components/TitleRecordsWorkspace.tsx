@@ -135,8 +135,8 @@ export async function TitleRecordsWorkspace({ searchParams }: { searchParams: Ti
           ) : (
             records.map((record) => (
               <article key={record.id} className="card p-4">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex min-w-0 items-start gap-1">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="flex min-w-0 flex-1 items-start gap-1">
                     <BulkSelectCheckbox id={record.id} label={record.vehicle_label} />
                     <div className="min-w-0">
                       <Link

@@ -383,7 +383,7 @@ export function SystemHealthConsole({
           <p className="mt-1 text-xs text-slate-500">Configure severity, recipient, frequency and escalation per service. Alerts use the centralized email service and require a configured provider.</p>
           <div className="mt-3 flex flex-wrap gap-1.5">
             {alertSettings.map((item) => (
-              <button key={item.service} type="button" onClick={() => setSelectedAlert(item.service)} className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold ${selectedAlert === item.service ? "border-brand-300 bg-brand-50 text-brand-800" : "border-slate-200 text-slate-600"}`}>
+              <button key={item.service} type="button" onClick={() => setSelectedAlert(item.service)} className={`inline-flex min-h-[44px] items-center rounded-full border px-3 py-1.5 text-xs font-semibold lg:min-h-[32px] lg:px-2.5 lg:py-1 lg:text-[11px] ${selectedAlert === item.service ? "border-brand-300 bg-brand-50 text-brand-800" : "border-slate-200 text-slate-600"}`}>
                 {item.label}
               </button>
             ))}
@@ -454,7 +454,25 @@ export function SystemHealthConsole({
             <button type="button" className="btn-secondary" onClick={() => loadHistory().catch((err) => setError(err instanceof Error ? err.message : "Could not load history."))}>Apply</button>
           </div>
         </div>
-        <div className="mt-3 max-h-[340px] overflow-auto">
+        <div className="mt-3 space-y-2 lg:hidden">
+          {history.length === 0 ? (
+            <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-4 text-center text-xs text-slate-500">No history rows match these filters.</p>
+          ) : (
+            history.map((row) => (
+              <article key={s(row.id)} className="rounded-lg border border-slate-200 p-3 text-xs">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <span className="font-semibold text-slate-900">{services.find((service) => service.key === s(row.service))?.label ?? s(row.service)}</span>
+                  <Badge tone={toneFor(s(row.status))}>{labelFor(s(row.status))}</Badge>
+                </div>
+                <p className="mt-1 break-words text-slate-700">{s(row.summary)}</p>
+                <p className="mt-1 text-[11px] text-slate-500">
+                  {when(row.checked_at)} · {s(row.duration_ms)} ms{row.error_category ? ` · ${s(row.error_category)}` : ""}
+                </p>
+              </article>
+            ))
+          )}
+        </div>
+        <div className="mt-3 hidden max-h-[340px] overflow-auto lg:block">
           <table className="min-w-full text-left text-xs">
             <thead className="border-b border-slate-200 text-[10px] uppercase tracking-wide text-slate-500">
               <tr><th className="px-2 py-2">Checked</th><th className="px-2 py-2">Service</th><th className="px-2 py-2">Status</th><th className="px-2 py-2">Result</th><th className="px-2 py-2">Error category</th><th className="px-2 py-2">Duration</th></tr>

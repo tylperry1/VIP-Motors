@@ -199,11 +199,11 @@ export function VehicleManagementMenu(props: VehicleManagementMenuProps) {
       ) : null}
       <details className="relative" data-vehicle-management-menu>
         <summary className="btn-secondary w-full cursor-pointer list-none min-[420px]:w-auto">More Actions</summary>
-        <div className="absolute right-0 z-40 mt-1 w-64 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl">
+        <div className="fixed inset-x-3 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-50 max-h-[70vh] overflow-y-auto overscroll-contain rounded-xl border border-slate-200 bg-white p-1.5 shadow-2xl lg:absolute lg:inset-x-auto lg:bottom-auto lg:right-0 lg:z-40 lg:mt-1 lg:max-h-none lg:w-64 lg:overflow-visible lg:shadow-xl">
           {can.canPrintDealJacket ? (
             <Link
               href={`/vehicles/${props.vehicleId}/deal-jacket`}
-              className="flex min-h-[42px] items-center rounded-lg px-3 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              className="flex min-h-[44px] items-center rounded-lg px-3 text-sm font-medium text-slate-700 hover:bg-slate-50"
               data-vehicle-action="print-deal-jacket"
             >
               Print Deal Jacket

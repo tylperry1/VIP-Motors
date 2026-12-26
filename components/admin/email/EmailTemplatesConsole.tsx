@@ -245,12 +245,12 @@ export function EmailTemplatesConsole() {
                           setPreviewMode("html");
                         }}
                         aria-current={active ? "true" : undefined}
-                        className={`flex w-full items-start justify-between gap-2 rounded-lg px-2.5 py-2 text-left transition-colors ${
+                        className={`flex min-h-[44px] w-full items-start justify-between gap-2 rounded-lg px-2.5 py-2.5 text-left transition-colors lg:min-h-0 lg:py-2 ${
                           active ? "bg-brand-50 text-brand-900" : "text-slate-700 hover:bg-slate-50"
                         }`}
                       >
                         <span className="min-w-0">
-                          <span className="block truncate text-xs font-semibold">{item.name}</span>
+                          <span className="block break-words text-xs font-semibold">{item.name}</span>
                           <span className="mt-0.5 block text-[10px] text-slate-500">v{item.version}</span>
                         </span>
                         <span
@@ -271,12 +271,12 @@ export function EmailTemplatesConsole() {
 
       <div className="min-w-0 space-y-4">
         {notice ? (
-          <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800">
+          <div role="status" className="break-words rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800">
             {notice}
           </div>
         ) : null}
         {error ? (
-          <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-800">
+          <div role="alert" className="break-words rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-800">
             {error}
           </div>
         ) : null}

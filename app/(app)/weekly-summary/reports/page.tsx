@@ -217,7 +217,24 @@ export default async function WeeklyReportHistoryPage({ searchParams }: { search
             <div className="rounded-lg border border-slate-200 p-2.5"><p className="text-slate-500">BMV rejection rate</p><p className="text-lg font-bold text-slate-900">{performance.metrics.bmv_rejection_rate}%</p></div>
             <div className="rounded-lg border border-slate-200 p-2.5"><p className="text-slate-500">Compensation generated</p><p className="text-lg font-bold text-slate-900">{formatMoney(performance.metrics.compensation_generated)}</p></div>
           </div>
-          <div className="mt-3 overflow-x-auto">
+          <div className="mt-3 space-y-2 sm:hidden">
+            {performance.metrics.titles_processed_per_employee.map((row) => (
+              <article key={row.employee_id ?? row.employee_name} className="rounded-lg border border-slate-200 p-3 text-xs">
+                <p className="font-semibold text-slate-900">{row.employee_name}</p>
+                <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1.5">
+                  <dt className="text-slate-500">Titles</dt>
+                  <dd className="text-right font-medium text-slate-800">{row.titles}</dd>
+                  <dt className="text-slate-500">Qualifying submissions</dt>
+                  <dd className="text-right font-medium text-slate-800">{row.qualifying_submissions}</dd>
+                  <dt className="text-slate-500">Compensation generated</dt>
+                  <dd className="text-right font-medium text-slate-800">{formatMoney(row.compensation_generated)}</dd>
+                  <dt className="text-slate-500">Rejection rate</dt>
+                  <dd className="text-right font-medium text-slate-800">{row.rejection_rate}%</dd>
+                </dl>
+              </article>
+            ))}
+          </div>
+          <div className="mt-3 hidden overflow-x-auto sm:block">
             <table className="w-full min-w-[520px] text-left text-xs">
               <thead><tr className="border-b border-slate-200 text-slate-500"><th className="py-1.5 pr-3">Employee</th><th className="py-1.5 pr-3">Titles</th><th className="py-1.5 pr-3">Qualifying submissions</th><th className="py-1.5 pr-3">Compensation generated</th><th className="py-1.5">Rejection rate</th></tr></thead>
               <tbody>

@@ -345,7 +345,7 @@
 
   /* iOS Safari zooms the page when a focused field is smaller than 16px, and
      the zoom survives blur, so keep mobile and tablet fields at 16px. */
-  @media (max-width: 1023px) {
+  @media (max-width: 1023px), (pointer: coarse) {
     .input,
     select,
     textarea,
@@ -1436,6 +1436,18 @@ body:has([aria-modal="true"]) {
   input[type="radio"] {
     width: 1.25rem;
     height: 1.25rem;
+  }
+
+  /* Keep 44px touch targets on phones, tablets and touch screens even when a
+     desktop utility class lowers the minimum. */
+  main [class~="min-h-[44px]"],
+  main :is(a, button, summary):is(
+    [class~="min-h-[40px]"],
+    [class~="min-h-[38px]"],
+    [class~="min-h-[36px]"],
+    [class~="min-h-[34px]"]
+  ) {
+    min-height: 44px;
   }
 }
 

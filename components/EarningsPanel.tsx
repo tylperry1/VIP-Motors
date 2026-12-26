@@ -148,7 +148,29 @@ export function EarningsPanel({
             No counted hours with a dealership location for this week.
           </p>
         ) : (
-          <div className="mt-3 overflow-x-auto">
+          <>
+          <div className="mt-3 space-y-2 sm:hidden">
+            {(earnings.location_breakdown ?? []).map((row) => (
+              <article key={row.location_id ?? "unassigned"} className="rounded-lg border border-slate-200 p-3 text-xs">
+                <p className="break-words font-semibold text-slate-900">{row.location_name}</p>
+                <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1.5">
+                  <dt className="text-slate-500">Hours</dt>
+                  <dd className="text-right font-medium text-slate-800">{formatHours(row.hours)}</dd>
+                  <dt className="text-slate-500">Hourly rate applied</dt>
+                  <dd className="text-right font-medium text-slate-800">
+                    {row.has_multiple_rates ? `${formatMoney(row.hourly_wage)}/hr weighted` : `${formatMoney(row.hourly_wage)}/hr`}
+                  </dd>
+                  <dt className="text-slate-500">Hourly earnings</dt>
+                  <dd className="text-right font-semibold text-slate-900">{formatMoney(row.hourly_earnings)}</dd>
+                </dl>
+              </article>
+            ))}
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2 text-sm font-semibold text-slate-900">
+              <span>All locations · {formatHours(earnings.total_hours)}</span>
+              <span>{formatMoney(earnings.hourly_earnings)}</span>
+            </div>
+          </div>
+          <div className="mt-3 hidden overflow-x-auto sm:block">
             <table className="w-full min-w-[560px] text-left text-sm">
               <thead>
                 <tr className="border-b border-slate-200 text-[11px] uppercase tracking-wide text-slate-500">
@@ -182,6 +204,7 @@ export function EarningsPanel({
               </tfoot>
             </table>
           </div>
+          </>
         )}
       </div>
 
@@ -189,7 +212,7 @@ export function EarningsPanel({
         <div className="rounded-xl border border-slate-200 bg-white p-4">
           <h3 className="text-sm font-semibold text-slate-900">Earnings Summary</h3>
           <div className="mt-3 overflow-x-auto">
-          <table className="w-full min-w-[240px] text-left text-sm">
+          <table className="w-full text-left text-sm">
             <thead>
               <tr className="border-b border-slate-200 text-[11px] uppercase tracking-wide text-slate-500">
                 <th className="py-2 pr-2 font-semibold">Category</th>

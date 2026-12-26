@@ -508,8 +508,8 @@ export function UsersPermissionsConsole({
             onClick={() => setTab(value)}
             className={
               tab === value
-                ? "inline-flex min-h-[38px] items-center rounded-lg border border-brand-300 bg-brand-50 px-3 py-1.5 text-xs font-semibold text-brand-800"
-                : "inline-flex min-h-[38px] items-center rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                ? "inline-flex min-h-[44px] items-center rounded-lg border border-brand-300 bg-brand-50 px-3.5 py-1.5 text-[13px] font-semibold text-brand-800 lg:min-h-[38px] lg:px-3 lg:text-xs"
+                : "inline-flex min-h-[44px] items-center rounded-lg border border-slate-200 bg-white px-3.5 py-1.5 text-[13px] font-semibold text-slate-600 hover:bg-slate-50 lg:min-h-[38px] lg:px-3 lg:text-xs"
             }
             aria-selected={tab === value}
           >
@@ -642,9 +642,9 @@ export function UsersPermissionsConsole({
                   </div>
                   <dl className="mt-2.5 grid grid-cols-2 gap-x-3 gap-y-1.5 border-t border-slate-100 pt-2.5 text-xs">
                     <dt className="text-slate-400">Job title</dt>
-                    <dd className="truncate text-slate-700">{user.job_title || "—"}</dd>
+                    <dd className="break-words text-slate-700">{user.job_title || "—"}</dd>
                     <dt className="text-slate-400">Locations</dt>
-                    <dd className="truncate text-slate-700" title={locationText(user)}>{locationText(user)}</dd>
+                    <dd className="break-words text-slate-700">{locationText(user)}</dd>
                     <dt className="text-slate-400">Last login</dt>
                     <dd className="text-slate-700">{user.last_login_at ? formatDateTime(user.last_login_at) : "Never"}</dd>
                     <dt className="text-slate-400">Date added</dt>
@@ -657,19 +657,19 @@ export function UsersPermissionsConsole({
           </ul>
 
           {/* Desktop / tablet table */}
-          <div className="hidden overflow-x-auto md:block">
+          <div className="relative hidden overflow-x-auto md:block">
             <table className="w-full min-w-[1120px] table-fixed text-left text-sm" data-employee-table="1">
               <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
                 <tr>
-                  <th className="w-[15%] px-3 py-2.5 font-semibold">Employee</th>
-                  <th className="w-[17%] px-3 py-2.5 font-semibold">Email</th>
-                  <th className="w-[12%] px-3 py-2.5 font-semibold">Job Title</th>
-                  <th className="w-[14%] px-3 py-2.5 font-semibold">Dealership Locations</th>
-                  <th className="w-[11%] px-3 py-2.5 font-semibold">Role</th>
+                  <th className="w-[13%] px-3 py-2.5 font-semibold">Employee</th>
+                  <th className="w-[15%] px-3 py-2.5 font-semibold">Email</th>
+                  <th className="w-[11%] px-3 py-2.5 font-semibold">Job Title</th>
+                  <th className="w-[13%] px-3 py-2.5 font-semibold">Dealership Locations</th>
+                  <th className="w-[15%] px-3 py-2.5 font-semibold">Role</th>
                   <th className="w-[11%] px-3 py-2.5 font-semibold">Account Status</th>
                   <th className="w-[10%] px-3 py-2.5 font-semibold">Last Login</th>
                   <th className="w-[7%] px-3 py-2.5 font-semibold">Date Added</th>
-                  <th className="w-[3%] px-2 py-2.5 text-right font-semibold"><span className="sr-only">Actions</span></th>
+                  <th className="w-[56px] px-2 py-2.5 text-right font-semibold"><span className="sr-only">Actions</span></th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -1292,7 +1292,7 @@ function EmployeeActionsMenu({
         aria-expanded={Boolean(pos)}
         disabled={busy}
         onClick={toggle}
-        className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-transparent text-slate-500 transition-colors hover:border-slate-200 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400 disabled:opacity-50"
+        className="icon-button shrink-0"
       >
         <svg viewBox="0 0 24 24" className="h-5 w-5" fill="currentColor" aria-hidden="true">
           <circle cx="5" cy="12" r="1.8" />
@@ -1318,7 +1318,7 @@ function EmployeeActionsMenu({
                 setPos(null);
                 item.onClick?.();
               }}
-              className={`flex min-h-[38px] w-full items-center rounded-lg px-2.5 py-1.5 text-left text-xs font-medium transition-colors disabled:opacity-50 ${
+              className={`flex min-h-[44px] w-full items-center rounded-lg px-2.5 py-1.5 text-left text-[13px] font-medium transition-colors disabled:opacity-50 ${
                 item.danger
                   ? "text-rose-700 hover:bg-rose-50"
                   : "text-slate-700 hover:bg-slate-100 hover:text-slate-900"

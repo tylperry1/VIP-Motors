@@ -86,7 +86,19 @@ export function InsuranceConfigConsole({ initialStages, initialRules }: { initia
       <div className="card p-4">
         <h2 className="text-sm font-semibold text-slate-900">Insurance Workflow Stages</h2>
         <p className="mt-1 text-xs text-slate-500">Stages are configurable and additive. Deactivating a stage hides it from new selections without rewriting historical records.</p>
-        <div className="mt-3 overflow-x-auto">
+        <div className="mt-3 space-y-2 sm:hidden">
+          {stages.map((stage) => (
+            <article key={stage.key} className="rounded-lg border border-slate-200 p-3 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-semibold text-slate-900">{stage.label}</span>
+                <span className="text-slate-500">{stage.active ? "Active" : "Inactive"}</span>
+              </div>
+              <p className="mt-1 break-all font-mono text-[11px] text-slate-600">{stage.key}</p>
+              <p className="mt-1 text-slate-500">Order {stage.sort_order} · Insurance stage: {stage.insurance_stage ? "Yes" : "No"}</p>
+            </article>
+          ))}
+        </div>
+        <div className="mt-3 hidden overflow-x-auto sm:block">
           <table className="min-w-full text-left text-xs">
             <thead className="border-b border-slate-200 text-[10px] uppercase tracking-wide text-slate-500">
               <tr><th className="px-2 py-2">Key</th><th className="px-2 py-2">Label</th><th className="px-2 py-2">Order</th><th className="px-2 py-2">Insurance stage</th><th className="px-2 py-2">Active</th></tr>

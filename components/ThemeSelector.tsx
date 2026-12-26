@@ -58,7 +58,7 @@ export function ThemeSelector({ variant = "menu" }: { variant?: "menu" | "panel"
               title={hint}
               onClick={() => setMode(value)}
               data-theme-option={value}
-              className={`flex min-h-[36px] items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-400 ${
+              className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-400 lg:min-h-[36px] ${
                 active
                   ? "bg-white font-semibold text-brand-700 shadow-sm ring-1 ring-inset ring-brand-400/60"
                   : "text-slate-500 hover:bg-white/70 hover:text-slate-800"

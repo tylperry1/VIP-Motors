@@ -423,16 +423,16 @@ export function EmailAdminConsole({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap gap-1.5">
+      <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Email and communications sections">
         {tabs.map(([key, label]) => (
-          <button key={key} type="button" onClick={() => setTab(key)} className={`inline-flex min-h-[38px] items-center rounded-full border px-3 text-xs font-semibold ${tab === key ? "border-brand-300 bg-brand-50 text-brand-800" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>
+          <button key={key} type="button" role="tab" aria-selected={tab === key} onClick={() => setTab(key)} className={`inline-flex min-h-[44px] items-center rounded-full border px-3.5 text-[13px] font-semibold lg:min-h-[38px] lg:px-3 lg:text-xs ${tab === key ? "border-brand-300 bg-brand-50 text-brand-800" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>
             {label}
           </button>
         ))}
       </div>
 
-      {error ? <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div> : null}
-      {notice ? <div role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{notice}</div> : null}
+      {error ? <div role="alert" className="break-words rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div> : null}
+      {notice ? <div role="status" className="break-words rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{notice}</div> : null}
 
       {tab === "overview" ? (
         <>
@@ -612,13 +612,13 @@ export function EmailAdminConsole({
 
       {tab === "templates" ? (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-[280px_minmax(0,1fr)]">
-          <div className="card max-h-[640px] overflow-y-auto p-2">
+          <div className="card max-h-[420px] overflow-y-auto p-2 lg:max-h-[640px]">
             {["Authentication", "Title Operations", "Employee Operations"].map((group) => (
               <div key={group} className="mb-2">
                 <p className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400">{group}</p>
                 {templates.filter((template) => template.group === group).map((template) => (
-                  <button key={template.type} type="button" onClick={() => { setSelectedType(template.type); setPreviewHtml(null); setPreviewText(null); }} className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-2 text-left text-xs ${selectedType === template.type ? "bg-brand-50 font-semibold text-brand-800" : "text-slate-700 hover:bg-slate-50"}`}>
-                    <span>{template.label}</span>
+                  <button key={template.type} type="button" onClick={() => { setSelectedType(template.type); setPreviewHtml(null); setPreviewText(null); }} className={`flex min-h-[44px] w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] lg:min-h-[36px] lg:px-2 lg:text-xs ${selectedType === template.type ? "bg-brand-50 font-semibold text-brand-800" : "text-slate-700 hover:bg-slate-50"}`}>
+                    <span className="min-w-0 break-words">{template.label}</span>
                     {template.critical ? <Badge tone="red">Required</Badge> : template.override ? <Badge tone="blue">Custom</Badge> : null}
                   </button>
                 ))}
@@ -665,28 +665,74 @@ export function EmailAdminConsole({
 
       {tab === "logs" ? (
         <div className="card p-4">
-          <div className="flex flex-wrap items-end gap-2">
-            <div>
+          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-end">
+            <div className="w-full sm:w-auto">
               <label htmlFor="log-status" className="label">Status</label>
               <select id="log-status" className="input" value={logStatus} onChange={(event) => setLogStatus(event.target.value)}>
                 <option value="">All statuses</option>
                 {["queued", "sending", "sent", "delivered", "bounced", "failed", "suppressed"].map((status) => <option key={status} value={status}>{status}</option>)}
               </select>
             </div>
-            <div>
+            <div className="w-full sm:w-auto">
               <label htmlFor="log-type" className="label">Email type</label>
               <select id="log-type" className="input" value={logType} onChange={(event) => setLogType(event.target.value)}>
                 <option value="">All types</option>
                 {templates.map((template) => <option key={template.type} value={template.type}>{template.label}</option>)}
               </select>
             </div>
-            <div className="min-w-[180px] flex-1">
+            <div className="w-full sm:min-w-[180px] sm:flex-1">
               <label htmlFor="log-search" className="label">Search recipient, subject or provider ID</label>
               <input id="log-search" className="input" value={logSearch} onChange={(event) => setLogSearch(event.target.value)} />
             </div>
-            <button type="button" className="btn-secondary" onClick={() => reload().catch((err) => setError(err instanceof Error ? err.message : "Could not load logs."))} disabled={busy}>Apply Filters</button>
+            <button type="button" className="btn-secondary w-full sm:w-auto" onClick={() => reload().catch((err) => setError(err instanceof Error ? err.message : "Could not load logs."))} disabled={busy}>Apply Filters</button>
           </div>
-          <div className="mt-4 overflow-x-auto">
+          <div className="mt-4 space-y-3 lg:hidden">
+            {deliveries.length === 0 ? (
+              <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-6 text-center text-sm text-slate-500">No email deliveries match these filters.</div>
+            ) : (
+              deliveries.map((delivery) => (
+                <article key={s(delivery.id)} className="rounded-lg border border-slate-200 p-3">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="break-all text-sm font-semibold text-slate-900">{s(delivery.to_email)}</p>
+                      <p className="mt-0.5 text-[11px] text-slate-500">{dateTime(delivery.created_at)}</p>
+                    </div>
+                    <Badge tone={statusTone(s(delivery.status))}>{s(delivery.status)}</Badge>
+                  </div>
+                  <dl className="mt-3 grid grid-cols-1 gap-x-3 gap-y-2 text-xs min-[420px]:grid-cols-2">
+                    <div className="min-w-0">
+                      <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Type</dt>
+                      <dd className="mt-0.5 break-words text-slate-700">{s(delivery.email_type)}</dd>
+                    </div>
+                    <div className="min-w-0">
+                      <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Retries</dt>
+                      <dd className="mt-0.5 text-slate-700">{s(delivery.retry_count)}/{s(delivery.max_retries)}</dd>
+                    </div>
+                    <div className="min-w-0 min-[420px]:col-span-2">
+                      <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Subject</dt>
+                      <dd className="mt-0.5 break-words text-slate-700">{s(delivery.subject) || "—"}</dd>
+                    </div>
+                    <div className="min-w-0">
+                      <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Provider ID</dt>
+                      <dd className="mt-0.5 break-all font-mono text-[11px] text-slate-600">{s(delivery.provider_message_id) || "—"}</dd>
+                    </div>
+                    {s(delivery.failure_reason) ? (
+                      <div className="min-w-0">
+                        <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Failure</dt>
+                        <dd className="mt-0.5 break-words text-red-600">{s(delivery.failure_reason)}</dd>
+                      </div>
+                    ) : null}
+                  </dl>
+                  {canManage && ["failed", "queued", "suppressed"].includes(s(delivery.status)) ? (
+                    <div className="mt-3 border-t border-slate-100 pt-3">
+                      <button type="button" className="btn-secondary w-full" onClick={() => retryDelivery(s(delivery.id))} disabled={busy}>Retry</button>
+                    </div>
+                  ) : null}
+                </article>
+              ))
+            )}
+          </div>
+          <div className="mt-4 hidden overflow-x-auto lg:block">
             <table className="min-w-full text-left text-xs">
               <thead className="border-b border-slate-200 text-[10px] uppercase tracking-wide text-slate-500">
                 <tr>

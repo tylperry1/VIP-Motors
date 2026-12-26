@@ -299,7 +299,34 @@ export default async function MasterPayrollOverviewPage({ searchParams }: { sear
               No employee earnings recorded for this payroll week.
             </p>
           ) : (
-            <div className="overflow-x-auto border-t border-slate-100">
+            <>
+            <div className="space-y-2 border-t border-slate-100 p-4 lg:hidden">
+              {earningsRows.map((row) => (
+                <article key={`${row.week_start}-${row.user_id}`} className="rounded-lg border border-slate-200 p-3 text-xs">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="break-words text-sm font-semibold text-slate-900">{row.user_name}</p>
+                      <p className="mt-0.5 text-[11px] text-slate-500">{formatDate(row.week_start)} – {formatDate(row.week_end)}</p>
+                    </div>
+                    <Badge tone={row.status === "paid" ? "green" : row.status === "partially_paid" ? "yellow" : "red"}>{row.status_label}</Badge>
+                  </div>
+                  <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1.5">
+                    <dt className="text-slate-500">Hours</dt>
+                    <dd className="text-right font-medium text-slate-800">{formatHours(row.hours)}</dd>
+                    <dt className="text-slate-500">Gross earnings</dt>
+                    <dd className="text-right font-medium text-slate-800">{formatMoney(row.expected)}</dd>
+                    <dt className="text-slate-500">Payments received</dt>
+                    <dd className="text-right font-medium text-slate-800">{formatMoney(row.received)}</dd>
+                    <dt className="text-slate-500">Outstanding wages</dt>
+                    <dd className="text-right font-semibold text-slate-900">{formatMoney(row.remaining)}</dd>
+                  </dl>
+                  <Link href={`/weekly-summary?week=${row.week_start}&userId=${row.user_id}`} className="btn-secondary btn-sm mt-3 w-full">
+                    Weekly summary
+                  </Link>
+                </article>
+              ))}
+            </div>
+            <div className="hidden overflow-x-auto border-t border-slate-100 lg:block">
               <table className="w-full min-w-[820px] text-left text-sm">
                 <thead>
                   <tr className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
@@ -342,6 +369,7 @@ export default async function MasterPayrollOverviewPage({ searchParams }: { sear
                 </tbody>
               </table>
             </div>
+            </>
           )}
         </section>
       ) : null}
@@ -395,7 +423,27 @@ export default async function MasterPayrollOverviewPage({ searchParams }: { sear
                 No pending expense approvals for the selected filters.
               </p>
             ) : (
-              <div className="mt-3 overflow-x-auto">
+              <>
+              <div className="mt-3 space-y-2 lg:hidden">
+                {extras.pendingExpenses.map((expense) => (
+                  <article key={expense.id} className="rounded-lg border border-slate-200 p-3 text-xs">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="break-words text-sm font-semibold text-slate-900">{expense.employee_name || "Employee"}</p>
+                        <p className="mt-0.5 text-[11px] text-slate-500">{formatDate(expense.expense_date)} · {expense.dealership_location || "—"}</p>
+                      </div>
+                      <Badge tone={EXPENSE_STATUSES.tone(expense.status)}>{EXPENSE_STATUSES.label(expense.status)}</Badge>
+                    </div>
+                    <p className="mt-2 break-words font-medium text-slate-900">{expense.description}</p>
+                    {expense.business_purpose ? <p className="mt-0.5 break-words text-slate-500">{expense.business_purpose}</p> : null}
+                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-sm font-semibold text-slate-900">{formatMoney(expense.amount)}</span>
+                      <Link href={`/expenses/${expense.id}`} className="btn-secondary btn-sm">Review</Link>
+                    </div>
+                  </article>
+                ))}
+              </div>
+              <div className="mt-3 hidden overflow-x-auto lg:block">
                 <table className="w-full min-w-[760px] text-left text-sm">
                   <thead>
                     <tr className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
@@ -436,6 +484,7 @@ export default async function MasterPayrollOverviewPage({ searchParams }: { sear
                   </tbody>
                 </table>
               </div>
+              </>
             )}
           </section>
 
@@ -460,7 +509,33 @@ export default async function MasterPayrollOverviewPage({ searchParams }: { sear
                 No employee expenses match these filters.
               </p>
             ) : (
-              <div className="overflow-x-auto border-t border-slate-100">
+              <>
+              <div className="space-y-2 border-t border-slate-100 p-4 lg:hidden">
+                {extras.expenses.items.map((expense) => (
+                  <article key={expense.id} className="rounded-lg border border-slate-200 p-3 text-xs">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="break-words text-sm font-semibold text-slate-900">{expense.employee_name || "Employee"}</p>
+                        <p className="mt-0.5 text-[11px] text-slate-500">{formatDate(expense.expense_date)} · {expense.dealership_location || "—"}</p>
+                      </div>
+                      <Badge tone={EXPENSE_STATUSES.tone(expense.status)}>{EXPENSE_STATUSES.label(expense.status)}</Badge>
+                    </div>
+                    <p className="mt-2 break-words font-medium text-slate-900">{expense.description}</p>
+                    {expense.business_purpose ? <p className="mt-0.5 break-words text-slate-500">{expense.business_purpose}</p> : null}
+                    <p className="mt-1 text-[11px] text-slate-500">{EXPENSE_CATEGORIES.label(expense.category)}</p>
+                    <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1.5">
+                      <dt className="text-slate-500">Amount</dt>
+                      <dd className="text-right font-semibold text-slate-900">{formatMoney(Number(expense.amount))}</dd>
+                      <dt className="text-slate-500">Reimbursed</dt>
+                      <dd className="text-right text-slate-700">{formatMoney(expense.reimbursed_amount)}</dd>
+                      <dt className="text-slate-500">Outstanding</dt>
+                      <dd className="text-right font-semibold text-slate-900">{formatMoney(expense.outstanding_amount)}</dd>
+                    </dl>
+                    <Link href={`/expenses/${expense.id}`} className="btn-secondary btn-sm mt-3 w-full">Open</Link>
+                  </article>
+                ))}
+              </div>
+              <div className="hidden overflow-x-auto border-t border-slate-100 lg:block">
                 <table className="w-full min-w-[980px] text-left text-sm">
                   <thead>
                     <tr className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
@@ -511,6 +586,7 @@ export default async function MasterPayrollOverviewPage({ searchParams }: { sear
                   </tbody>
                 </table>
               </div>
+              </>
             )}
           </section>
         </>
@@ -556,7 +632,32 @@ export default async function MasterPayrollOverviewPage({ searchParams }: { sear
               No reimbursement payments recorded in this payroll week for these filters.
             </p>
           ) : (
-            <div className="mt-4 overflow-x-auto">
+            <>
+            <div className="mt-4 space-y-2 lg:hidden">
+              {reimbursements.map((reimbursement) => (
+                <article key={reimbursement.id} className={`rounded-lg border border-slate-200 p-3 text-xs ${reimbursement.voided_at ? "bg-slate-50 text-slate-400" : ""}`}>
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="font-semibold text-slate-900">{reimbursement.reimbursement_number}</p>
+                      <p className="mt-0.5 text-[11px] text-slate-500">{formatDate(reimbursement.date_paid)} · {reimbursement.user_name || "Employee"}</p>
+                    </div>
+                    <span className="text-sm font-semibold text-slate-900">{formatMoney(reimbursement.amount)}</span>
+                  </div>
+                  <p className="mt-1 text-slate-600">{EXPENSE_REIMBURSEMENT_METHODS.label(reimbursement.payment_method)}</p>
+                  {reimbursement.allocations.map((allocation) => (
+                    <p key={allocation.id} className="mt-1 break-words">
+                      <Link href={`/expenses/${allocation.expense_id}`} className="font-medium text-brand-700 hover:underline">{allocation.description}</Link>{" "}· {formatMoney(allocation.amount)}
+                    </p>
+                  ))}
+                  {reimbursement.voided_at ? (
+                    <p className="mt-1 break-words font-semibold text-red-600">Voided{reimbursement.void_reason ? `: ${reimbursement.void_reason}` : ""}</p>
+                  ) : null}
+                  {reimbursement.reference_number ? <p className="mt-1 break-words text-slate-600">{reimbursement.reference_number}</p> : null}
+                  {reimbursement.notes ? <p className="mt-1 break-words text-slate-500">{reimbursement.notes}</p> : null}
+                </article>
+              ))}
+            </div>
+            <div className="mt-4 hidden overflow-x-auto lg:block">
               <table className="w-full min-w-[900px] text-left text-sm">
                 <thead>
                   <tr className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
@@ -607,6 +708,7 @@ export default async function MasterPayrollOverviewPage({ searchParams }: { sear
                 </tbody>
               </table>
             </div>
+            </>
           )}
         </section>
       ) : null}
