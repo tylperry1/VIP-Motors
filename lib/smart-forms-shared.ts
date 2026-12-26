@@ -116,12 +116,31 @@ export type SmartFormTemplateSummary = {
   generation_count?: number;
 };
 
+export type SmartFormFieldStatus = "auto" | "manual" | "override" | "missing";
+
+export const SMART_FORM_FIELD_STATUS_LABELS: Record<SmartFormFieldStatus, string> = {
+  auto: "AUTO",
+  manual: "MANUAL",
+  override: "OVERRIDE",
+  missing: "MISSING",
+};
+
+export const SMART_FORM_FIELD_STATUS_TONES: Record<SmartFormFieldStatus, "green" | "blue" | "purple" | "yellow"> = {
+  auto: "green",
+  manual: "blue",
+  override: "purple",
+  missing: "yellow",
+};
+
 export type SmartFormPreparedField = {
   key: string;
   label: string;
   type: SmartFormFieldType;
   value: string | boolean;
   source: string | null;
+  /** Latest saved value from the source record, before any form edit. */
+  source_value: string | null;
+  status: SmartFormFieldStatus;
   auto: boolean;
   read_only: boolean;
   required: boolean;
@@ -135,6 +154,20 @@ export type SmartFormPreparedField = {
   date_format: SmartFormFieldDef["dateFormat"] | null;
   max_length: number | null;
 };
+
+/** Separates the saved record value from the value currently shown on the form. */
+export function smartFormFieldStatus(
+  sourceValue: string | null | undefined,
+  currentValue: string | boolean | null | undefined,
+): SmartFormFieldStatus {
+  const source = String(sourceValue ?? "").trim();
+  const current = typeof currentValue === "boolean" ? (currentValue ? "true" : "") : String(currentValue ?? "").trim();
+  if (source) {
+    if (!current) return "missing";
+    return current === source ? "auto" : "override";
+  }
+  return current ? "manual" : "missing";
+}
 
 export type SmartFormMissingField = {
   key: string;

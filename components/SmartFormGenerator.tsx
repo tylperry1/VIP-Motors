@@ -5,9 +5,13 @@ import { useRouter } from "next/navigation";
 import { Badge } from "./Badge";
 import { AlertIcon, CheckCircleIcon } from "./Icons";
 import {
+  SMART_FORM_FIELD_STATUS_LABELS,
+  SMART_FORM_FIELD_STATUS_TONES,
   formatSmartFormDate,
   smartFormFieldIsMissing,
+  smartFormFieldStatus,
   type SmartFormCategory,
+  type SmartFormFieldStatus,
   type SmartFormMissingField,
   type SmartFormPreparedField,
   type SmartFormPrepareResponse,
@@ -71,7 +75,13 @@ export function SmartFormGenerator({
 
   const [prepared, setPrepared] = useState<SmartFormPrepareResponse | null>(null);
   const [values, setValues] = useState<Record<string, string | boolean>>({});
+  // Latest saved value from the source record for each field. Kept separate
+  // from the current form value so AUTO / MANUAL / OVERRIDE / MISSING stay
+  // accurate while the user types.
+  const [sourceValues, setSourceValues] = useState<Record<string, string | null>>({});
   const [overridden, setOverridden] = useState<Set<string>>(new Set());
+  const [recordLoadingKey, setRecordLoadingKey] = useState<string | null>(null);
+  const prepareSeqRef = useRef(0);
   const [preparing, setPreparing] = useState(false);
   const [prepError, setPrepError] = useState<string | null>(null);
 
@@ -86,7 +96,13 @@ export function SmartFormGenerator({
   const previewUrlRef = useRef<string | null>(null);
 
   useEffect(() => {
+    prepareSeqRef.current += 1;
     setVehicleId(fixedVehicleId ?? "");
+    setPrepared(null);
+    setValues({});
+    setSourceValues({});
+    setOverridden(new Set());
+    setRecordLoadingKey(null);
   }, [fixedVehicleId]);
   useEffect(() => {
     setTransactionId(fixedTransactionId ?? "");
@@ -222,6 +238,18 @@ export function SmartFormGenerator({
     setPreviewUrl(null);
   }, []);
 
+  const clearPreparedState = useCallback(() => {
+    prepareSeqRef.current += 1;
+    setPrepared(null);
+    setValues({});
+    setSourceValues({});
+    setOverridden(new Set());
+    setRecordLoadingKey(null);
+    setServerMissing(null);
+    setServerIssues([]);
+    resetPreview();
+  }, [resetPreview]);
+
   useEffect(() => {
     return () => {
       if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
@@ -229,11 +257,17 @@ export function SmartFormGenerator({
   }, []);
 
   const prepare = useCallback(async () => {
+    const seq = ++prepareSeqRef.current;
     if (!open || !vehicleId || !templateId) {
       setPrepared(null);
+      setValues({});
+      setSourceValues({});
+      setOverridden(new Set());
+      setPreparing(false);
       return;
     }
     setPreparing(true);
+    setRecordLoadingKey(null);
     setPrepError(null);
     setError(null);
     setNotice(null);
@@ -246,22 +280,29 @@ export function SmartFormGenerator({
       if (workflowId) query.set("workflowId", workflowId);
       const response = await fetch(`/api/forms/prepare?${query.toString()}`, { cache: "no-store" });
       const data = (await response.json().catch(() => ({}))) as SmartFormPrepareResponse & { error?: string };
+      if (seq !== prepareSeqRef.current) return;
       if (!response.ok) {
         setPrepared(null);
+        setValues({});
+        setSourceValues({});
         setPrepError(data.error ?? "Unable to prepare this form.");
         return;
       }
       resetPreview();
       setPrepared(data);
       setValues(Object.fromEntries(data.fields.map((field) => [field.key, field.value])));
+      setSourceValues(Object.fromEntries(data.fields.map((field) => [field.key, field.source_value ?? null])));
       setOverridden(new Set());
       if (!transactionId && data.transactions.length === 0) setTransactionId("");
       if (!workflowId && data.workflows.length === 0) setWorkflowId("");
     } catch {
+      if (seq !== prepareSeqRef.current) return;
       setPrepared(null);
+      setValues({});
+      setSourceValues({});
       setPrepError("Network error while loading form data.");
     } finally {
-      setPreparing(false);
+      if (seq === prepareSeqRef.current) setPreparing(false);
     }
   }, [open, vehicleId, templateId, transactionId, workflowId, resetPreview]);
 
@@ -299,10 +340,27 @@ export function SmartFormGenerator({
   const issuesNow = serverIssues.length > 0 ? serverIssues : prepared?.issues ?? [];
   const missingToShow = serverMissing && serverMissing.length > 0 ? serverMissing : missingNow;
   const blocked = !prepared || missingNow.length > 0 || issuesNow.length > 0;
-  const autoFields = useMemo(() => prepared?.fields.filter((field) => field.auto) ?? [], [prepared]);
-  const manualFields = useMemo(
-    () => prepared?.fields.filter((field) => !field.auto && field.type !== "checkbox" && field.type !== "confirm") ?? [],
+  const fieldStatus = useCallback((field: SmartFormPreparedField): SmartFormFieldStatus => {
+    if (field.type === "checkbox" || field.type === "confirm") {
+      return smartFormFieldStatus(null, values[field.key] ?? field.value);
+    }
+    const source = Object.prototype.hasOwnProperty.call(sourceValues, field.key)
+      ? sourceValues[field.key]
+      : field.source_value ?? null;
+    return smartFormFieldStatus(source, values[field.key] ?? field.value);
+  }, [sourceValues, values]);
+
+  const autoFields = useMemo(
+    () => prepared?.fields.filter((field) => field.type !== "checkbox" && field.type !== "confirm" && field.has_source_value) ?? [],
     [prepared],
+  );
+  const manualFields = useMemo(
+    () => prepared?.fields.filter((field) => !field.has_source_value && field.type !== "checkbox" && field.type !== "confirm") ?? [],
+    [prepared],
+  );
+  const autoPopulatedCount = useMemo(
+    () => prepared?.fields.filter((field) => fieldStatus(field) === "auto").length ?? 0,
+    [prepared, fieldStatus],
   );
   const confirmFields = useMemo(
     () => prepared?.fields.filter((field) => field.type === "checkbox" || field.type === "confirm") ?? [],
@@ -324,25 +382,26 @@ export function SmartFormGenerator({
     if (templateId && selectedTemplate?.state_code !== nextState) {
       const first = templates.find((template) => template.state_code === nextState);
       setTemplateId(first?.id ?? "");
+      clearPreparedState();
     }
   }
 
   function chooseTemplate(nextId: string) {
+    const changed = nextId !== templateId;
     setTemplateId(nextId);
     const found = templates.find((template) => template.id === nextId);
     if (found) setStateCode(found.state_code);
     setError(null);
-    setServerMissing(null);
-    setServerIssues([]);
-    setPreviewUrl(null);
+    // Re-selecting the current form must not cancel its in-flight load.
+    if (changed) clearPreparedState();
   }
 
   function chooseVehicle(nextId: string) {
     setVehicleId(nextId);
-    setPrepared(null);
     setError(null);
-    setPreviewUrl(null);
-    setValues({});
+    setNotice(null);
+    setPrepError(null);
+    clearPreparedState();
   }
 
   function setFieldValue(field: SmartFormPreparedField, nextValue: string | boolean) {
@@ -353,15 +412,57 @@ export function SmartFormGenerator({
     setServerIssues([]);
   }
 
+  async function useRecordValue(field: SmartFormPreparedField) {
+    if (!vehicleId || !templateId) return;
+    const seq = prepareSeqRef.current;
+    setRecordLoadingKey(field.key);
+    setError(null);
+    setNotice(null);
+    setServerMissing(null);
+    setServerIssues([]);
+    try {
+      const query = new URLSearchParams({ vehicleId, templateId });
+      if (transactionId) query.set("transactionId", transactionId);
+      if (workflowId) query.set("workflowId", workflowId);
+      const response = await fetch(`/api/forms/prepare?${query.toString()}`, { cache: "no-store" });
+      const data = (await response.json().catch(() => ({}))) as SmartFormPrepareResponse & { error?: string };
+      if (seq !== prepareSeqRef.current) return;
+      if (!response.ok) {
+        setError(data.error ?? "Unable to read the latest record value.");
+        return;
+      }
+      const freshField = data.fields.find((item) => item.key === field.key);
+      const freshSource = freshField?.source_value ?? null;
+      if (freshSource && String(freshSource).trim()) {
+        const nextValue = String(freshSource).trim();
+        setSourceValues((previous) => ({ ...previous, [field.key]: nextValue }));
+        setValues((previous) => ({ ...previous, [field.key]: nextValue }));
+        setOverridden((previous) => {
+          const next = new Set(previous);
+          next.delete(field.key);
+          return next;
+        });
+        setNotice(`${field.label} restored from the saved record value.`);
+      } else {
+        setSourceValues((previous) => ({ ...previous, [field.key]: null }));
+        const kept = String(values[field.key] ?? "").trim() !== "";
+        setNotice(`No saved value is available for ${field.label} in the current record.${kept ? " Your current value was kept." : ""}`);
+      }
+    } catch {
+      if (seq === prepareSeqRef.current) setError("Network error while reading the latest record value.");
+    } finally {
+      if (seq === prepareSeqRef.current) setRecordLoadingKey(null);
+    }
+  }
+
   function toggleOverride(field: SmartFormPreparedField) {
+    if (overridden.has(field.key)) {
+      void useRecordValue(field);
+      return;
+    }
     setOverridden((previous) => {
       const next = new Set(previous);
-      if (next.has(field.key)) {
-        next.delete(field.key);
-        setValues((current) => ({ ...current, [field.key]: prepared?.fields.find((item) => item.key === field.key)?.value ?? "" }));
-      } else {
-        next.add(field.key);
-      }
+      next.add(field.key);
       return next;
     });
   }
@@ -783,7 +884,7 @@ export function SmartFormGenerator({
                       </div>
                       <div className="min-w-0">
                         <dt className="font-semibold uppercase tracking-wide text-slate-400">Auto-populated fields</dt>
-                        <dd className="mt-0.5 font-medium text-slate-800">{autoFields.length} field{autoFields.length === 1 ? "" : "s"} from VIP Motors records</dd>
+                        <dd className="mt-0.5 font-medium text-slate-800">{autoPopulatedCount} field{autoPopulatedCount === 1 ? "" : "s"} from VIP Motors records</dd>
                         <dd className="text-[11px] text-slate-500">Inspection findings, dates, signatures and certifications are never auto-filled.</dd>
                       </div>
                     </dl>
@@ -823,17 +924,19 @@ export function SmartFormGenerator({
                       <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
                         {autoFields.map((field) => {
                           const isOverridden = overridden.has(field.key);
+                          const status = fieldStatus(field);
+                          const busy = recordLoadingKey === field.key;
                           return (
-                            <div key={field.key} className="min-w-0 rounded-lg border border-slate-200 bg-slate-50/70 p-2.5" data-smart-form-field={field.key} data-smart-form-auto="1">
+                            <div key={field.key} className="min-w-0 rounded-lg border border-slate-200 bg-slate-50/70 p-2.5" data-smart-form-field={field.key} data-smart-form-auto="1" data-smart-form-status={status}>
                               <div className="flex flex-wrap items-start justify-between gap-2">
                                 <label htmlFor={`smart-field-${field.key}`} className="text-xs font-semibold text-slate-700">
                                   {field.label}
                                   {field.required ? <span className="ml-0.5 text-red-600">*</span> : null}
                                 </label>
                                 <div className="flex items-center gap-1.5">
-                                  <Badge tone={isOverridden ? "purple" : "green"}>{isOverridden ? "Override" : "Auto"}</Badge>
-                                  <button type="button" className="min-h-[28px] rounded border border-slate-200 bg-white px-2 text-[11px] font-semibold text-brand-700 hover:bg-slate-50" onClick={() => toggleOverride(field)}>
-                                    {isOverridden ? "Use record value" : "Override"}
+                                  <Badge tone={SMART_FORM_FIELD_STATUS_TONES[status]}>{SMART_FORM_FIELD_STATUS_LABELS[status]}</Badge>
+                                  <button type="button" className="min-h-[28px] rounded border border-slate-200 bg-white px-2 text-[11px] font-semibold text-brand-700 hover:bg-slate-50 disabled:opacity-60" onClick={() => void toggleOverride(field)} disabled={busy}>
+                                    {busy ? "Checking…" : isOverridden ? "Use record value" : "Override"}
                                   </button>
                                 </div>
                               </div>
@@ -847,10 +950,12 @@ export function SmartFormGenerator({
                                 />
                               ) : (
                                 <p id={`smart-field-${field.key}`} className="mt-1.5 break-words rounded border border-slate-200 bg-white px-2.5 py-1.5 text-sm text-slate-800">
-                                  {String(field.value || "") || <span className="text-slate-400">—</span>}
+                                  {String(values[field.key] ?? field.value ?? "") || <span className="text-slate-400">—</span>}
                                 </p>
                               )}
-                              <p className="mt-1 break-words text-[10px] text-slate-400">Source: {field.source}</p>
+                              <p className="mt-1 break-words text-[10px] text-slate-400">
+                                Source: {field.source} · {status === "auto" ? "saved record value" : status === "override" ? "current value differs from the saved record value" : "no saved record value"}
+                              </p>
                               {field.help ? <p className="mt-0.5 text-[11px] text-slate-500">{field.help}</p> : null}
                             </div>
                           );
@@ -870,15 +975,13 @@ export function SmartFormGenerator({
                           const value = String(values[field.key] ?? "");
                           const missing = field.required && smartFormFieldIsMissing({ key: field.key, label: field.label, type: field.type, required: true }, value);
                           const dateInvalid = field.type === "date" && value.trim() !== "" && !formatSmartFormDate(value, field.date_format ?? "mmddyyyy");
+                          const status = fieldStatus(field);
+                          const busy = recordLoadingKey === field.key;
                           return (
-                            <div key={field.key} className="min-w-0" data-smart-form-field={field.key}>
+                            <div key={field.key} className="min-w-0" data-smart-form-field={field.key} data-smart-form-status={status}>
                               <label htmlFor={`smart-field-${field.key}`} className="label flex flex-wrap items-center gap-1.5">
                                 <span>{field.label}{field.required ? <span className="ml-0.5 text-red-600">*</span> : null}</span>
-                                {field.auto ? null : field.source ? (
-                                  <Badge tone={field.has_source_value ? "green" : "yellow"}>{field.has_source_value ? "Auto" : "No record value"}</Badge>
-                                ) : (
-                                  <Badge tone="slate">Manual</Badge>
-                                )}
+                                <Badge tone={SMART_FORM_FIELD_STATUS_TONES[status]}>{SMART_FORM_FIELD_STATUS_LABELS[status]}</Badge>
                                 {field.sensitive ? <Badge tone="purple">Sensitive</Badge> : null}
                               </label>
                               {field.type === "textarea" ? (
@@ -906,9 +1009,14 @@ export function SmartFormGenerator({
                               {dateInvalid ? <p className="mt-0.5 text-[11px] font-medium text-red-600">Enter a valid date.</p> : null}
                               {field.help ? <p className="mt-0.5 text-[11px] text-slate-500">{field.help}</p> : null}
                               {field.source ? (
-                                <p className="mt-0.5 text-[10px] text-slate-400">
-                                  Source: {field.source}{field.has_source_value ? " (pre-filled from record)" : " (not available in the record)"}
-                                </p>
+                                <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
+                                  <p className="min-w-0 break-words text-[10px] text-slate-400">
+                                    Source: {field.source} · {status === "auto" ? "saved record value" : status === "manual" ? "no saved record value; current value entered manually" : status === "override" ? "current value differs from the saved record value" : "no saved record value"}
+                                  </p>
+                                  <button type="button" className="min-h-[28px] shrink-0 rounded border border-slate-200 bg-white px-2 text-[11px] font-semibold text-brand-700 hover:bg-slate-50 disabled:opacity-60" onClick={() => void useRecordValue(field)} disabled={busy}>
+                                    {busy ? "Checking…" : "Use record value"}
+                                  </button>
+                                </div>
                               ) : null}
                             </div>
                           );

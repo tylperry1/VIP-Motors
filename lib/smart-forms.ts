@@ -26,6 +26,7 @@ import {
   isSmartFormCategory,
   safeSmartFormFilename,
   smartFormCategoryLabel,
+  smartFormFieldStatus,
   smartFormMissingFields,
   type SmartFormCategory,
   type SmartFormFieldDef,
@@ -846,6 +847,7 @@ type VehicleContextRow = {
   deal_id: string | null;
   resolved_deal_id: string | null;
   dealership_location_id: string | null;
+  resolved_location_id: string | null;
   dealership_location: string | null;
   location_name: string | null;
   location_street: string | null;
@@ -882,6 +884,60 @@ type DealerContextRow = {
   match_reason: string;
 };
 
+type RawDealerProfileRow = {
+  id: string;
+  name: string;
+  license_number: string | null;
+  fi_number: string | null;
+  vendor_number: string | null;
+  phone: string | null;
+  email: string | null;
+  address: string | null;
+  city: string | null;
+  state: string | null;
+  zip: string | null;
+  contact_phone: string | null;
+  contact_email: string | null;
+  contact_address: string | null;
+  contact_city: string | null;
+  contact_state: string | null;
+  contact_zip: string | null;
+  contact_mailing_address: string | null;
+  contact_mailing_city: string | null;
+  contact_mailing_state: string | null;
+  contact_mailing_zip: string | null;
+};
+
+function firstText(...values: Array<string | null | undefined>): string | null {
+  for (const value of values) {
+    const text = textOrNull(value);
+    if (text) return text;
+  }
+  return null;
+}
+
+// Production locations and dealers are often linked only by their saved legal
+// name. Older locations may omit the legal suffix (for example "VIP Motors IN"
+// vs "VIP Motors IN, LLC"), so compare a normalized form as a last-resort fallback.
+function normalizeDealerLocationName(name: string): string {
+  const base = name.toLowerCase().replace(/\./g, "").replace(/[^a-z0-9]+/g, " ").trim();
+  const withoutSuffix = base.replace(/\s+(llc|inc|incorporated|corp|corporation|co|company|ltd|limited|lp|pllc)$/i, "").trim();
+  return withoutSuffix || base;
+}
+
+const DEALER_MATCH_REASON_TEXT: Record<string, string> = {
+  vehicle_location: "Dealer is the selected vehicle location's primary dealer record.",
+  location_organization: "Dealer is the organization linked to the selected dealership location.",
+  dealer_location_primary: "Dealer is the primary dealer linked to the selected dealership location.",
+  dealer_location: "Dealer is linked to the selected dealership location.",
+  dealer_name: "Dealer saved legal name matches the selected dealership location.",
+  dealer_name_normalized: "Dealer saved legal name matches the selected dealership location after removing punctuation and legal suffix.",
+};
+
+function dealerMatchReasonText(reason: string): string {
+  return DEALER_MATCH_REASON_TEXT[reason] ?? "Dealer saved location name matches the selected dealership location.";
+}
+
 async function loadVehicleContext(vehicleId: string): Promise<{
   vehicle: VehicleContextRow;
   dealer: DealerContextRow | null;
@@ -892,6 +948,7 @@ async function loadVehicleContext(vehicleId: string): Promise<{
   const rows = await query<VehicleContextRow>(
     `SELECT v.id, v.vin, v.year, v.make, v.model, v.body_style, v.exterior_color,
             v.customer_id, v.deal_id, v.dealership_location_id, v.dealership_location,
+            l.id AS resolved_location_id,
             COALESCE(
               v.customer_id,
               (SELECT cv.customer_id FROM customer_vehicles cv
@@ -914,7 +971,12 @@ async function loadVehicleContext(vehicleId: string): Promise<{
             COALESCE(NULLIF(c.state, ''), NULLIF(c.mailing_state, ''), NULLIF(ct.state, ''), NULLIF(ct.mailing_state, '')) AS customer_state,
             COALESCE(NULLIF(c.zip, ''), NULLIF(c.mailing_zip, ''), NULLIF(ct.zip, ''), NULLIF(ct.mailing_zip, '')) AS customer_zip
        FROM vehicles v
-       LEFT JOIN locations l ON l.id = v.dealership_location_id
+       LEFT JOIN locations l ON l.id = COALESCE(
+         v.dealership_location_id,
+         (SELECT l2.id FROM locations l2
+           WHERE lower(l2.name) = lower(btrim(COALESCE(v.dealership_location, '')))
+           LIMIT 1)
+       )
        LEFT JOIN customers c ON c.id = COALESCE(
          v.customer_id,
          (SELECT cv.customer_id FROM customer_vehicles cv
@@ -928,20 +990,90 @@ async function loadVehicleContext(vehicleId: string): Promise<{
   );
   const vehicle = rows[0];
   if (!vehicle) throw new ApiError(404, "Vehicle not found.");
-  const dealerRows = vehicle.dealership_location_id
+  if (!vehicle.dealership_location_id && vehicle.resolved_location_id) {
+    vehicle.dealership_location_id = vehicle.resolved_location_id;
+  }
+  const locationId = vehicle.dealership_location_id;
+  // A dealership can be linked to its selected location in several supported
+  // ways: the dealer's primary location, dealer_locations, the location's
+  // organization link, or a matching saved location name. Read the dealer's
+  // saved profile first and fall back to the selected location profile for
+  // address, phone and email fields that are blank on the dealer record.
+  const dealerRows = locationId
     ? await query<DealerContextRow>(
-        `SELECT d.id, d.name, d.license_number, d.fi_number, d.vendor_number, d.phone, d.email,
-                d.address, d.city, d.state, d.zip,
-                CASE WHEN d.dealership_location_id = $1 THEN 'vehicle_location' ELSE 'location_link' END AS match_reason
+        `SELECT d.id, d.name, d.license_number, d.fi_number, d.vendor_number,
+                COALESCE(NULLIF(d.phone, ''), NULLIF(ct.phone, ''), NULLIF(l.phone, '')) AS phone,
+                COALESCE(NULLIF(d.email, ''), NULLIF(ct.email, ''), NULLIF(l.email, '')) AS email,
+                COALESCE(NULLIF(d.address, ''), NULLIF(ct.address_line1, ''), NULLIF(ct.mailing_address_line1, ''), NULLIF(l.street_address, '')) AS address,
+                COALESCE(NULLIF(d.city, ''), NULLIF(ct.city, ''), NULLIF(ct.mailing_city, ''), NULLIF(l.city, '')) AS city,
+                COALESCE(NULLIF(d.state, ''), NULLIF(ct.state, ''), NULLIF(ct.mailing_state, ''), NULLIF(l.state, '')) AS state,
+                COALESCE(NULLIF(d.zip, ''), NULLIF(ct.zip, ''), NULLIF(ct.mailing_zip, ''), NULLIF(l.zip, '')) AS zip,
+                CASE
+                  WHEN d.dealership_location_id = $1 THEN 'vehicle_location'
+                  WHEN l.organization_type = 'dealer' AND l.organization_id = d.id THEN 'location_organization'
+                  WHEN (dl.dealer_id IS NOT NULL AND COALESCE(dl.is_primary, false)) THEN 'dealer_location_primary'
+                  WHEN dl.dealer_id IS NOT NULL THEN 'dealer_location'
+                  WHEN lower(btrim(d.name)) = lower(btrim(l.name)) THEN 'dealer_name'
+                  ELSE 'location_name'
+                END AS match_reason
            FROM dealers d
+           JOIN locations l ON l.id = $1
+           LEFT JOIN contacts ct ON ct.id = d.contact_id
            LEFT JOIN dealer_locations dl ON dl.dealer_id = d.id AND dl.location_id = $1
           WHERE d.deleted_at IS NULL
-            AND (d.dealership_location_id = $1 OR dl.dealer_id IS NOT NULL)
-          ORDER BY (d.dealership_location_id = $1) DESC, COALESCE(dl.is_primary, false) DESC, d.created_at ASC
+            AND (
+              d.dealership_location_id = $1
+              OR dl.dealer_id IS NOT NULL
+              OR (l.organization_type = 'dealer' AND l.organization_id = d.id)
+              OR lower(btrim(COALESCE(d.dealership_location, ''))) = lower(btrim(l.name))
+              OR lower(btrim(d.name)) = lower(btrim(l.name))
+            )
+          ORDER BY
+            (d.dealership_location_id = $1) DESC,
+            (l.organization_type = 'dealer' AND l.organization_id = d.id) DESC,
+            COALESCE(dl.is_primary, false) DESC,
+            (lower(btrim(d.name)) = lower(btrim(l.name))) DESC,
+            d.created_at ASC
           LIMIT 1`,
-        [vehicle.dealership_location_id],
+        [locationId],
       )
     : [];
+  if (!dealerRows.length) {
+    const locationName = firstText(vehicle.location_name, vehicle.dealership_location);
+    const wantedName = locationName ? normalizeDealerLocationName(locationName) : "";
+    if (wantedName) {
+      const dealerProfiles = await query<RawDealerProfileRow>(
+        `SELECT d.id, d.name, d.license_number, d.fi_number, d.vendor_number,
+                d.phone, d.email, d.address, d.city, d.state, d.zip,
+                ct.phone AS contact_phone, ct.email AS contact_email,
+                ct.address_line1 AS contact_address, ct.city AS contact_city, ct.state AS contact_state, ct.zip AS contact_zip,
+                ct.mailing_address_line1 AS contact_mailing_address, ct.mailing_city AS contact_mailing_city,
+                ct.mailing_state AS contact_mailing_state, ct.mailing_zip AS contact_mailing_zip
+           FROM dealers d
+           LEFT JOIN contacts ct ON ct.id = d.contact_id
+          WHERE d.deleted_at IS NULL
+          ORDER BY d.created_at ASC, d.id ASC`,
+      );
+      const normalizedMatches = dealerProfiles.filter((row) => normalizeDealerLocationName(row.name) === wantedName);
+      if (normalizedMatches.length === 1) {
+        const match = normalizedMatches[0];
+        dealerRows.push({
+          id: match.id,
+          name: match.name,
+          license_number: match.license_number,
+          fi_number: match.fi_number,
+          vendor_number: match.vendor_number,
+          phone: firstText(match.phone, match.contact_phone, vehicle.location_phone),
+          email: firstText(match.email, match.contact_email, vehicle.location_email),
+          address: firstText(match.address, match.contact_address, match.contact_mailing_address, vehicle.location_street),
+          city: firstText(match.city, match.contact_city, match.contact_mailing_city, vehicle.location_city),
+          state: firstText(match.state, match.contact_state, match.contact_mailing_state, vehicle.location_state),
+          zip: firstText(match.zip, match.contact_zip, match.contact_mailing_zip, vehicle.location_zip),
+          match_reason: "dealer_name_normalized",
+        });
+      }
+    }
+  }
   const transactions = await query<{ id: string; label: string }>(
     `SELECT t.id,
             concat_ws(' · ',
@@ -1079,7 +1211,7 @@ export async function prepareSmartForm(options: SmartFormPrepareOptions): Promis
         zip: textOrNull(dealer.zip) ?? location.zip,
         phone: textOrNull(dealer.phone) ?? location.phone,
         email: textOrNull(dealer.email) ?? location.email,
-        match_reason: dealer.match_reason === "vehicle_location" ? "Dealer is the selected vehicle location's primary dealer record." : "Dealer is linked to the selected vehicle location.",
+        match_reason: dealerMatchReasonText(dealer.match_reason),
       }
     : null;
 
@@ -1088,6 +1220,8 @@ export async function prepareSmartForm(options: SmartFormPrepareOptions): Promis
     "vehicle.make": textOrNull(vehicle.make),
     "vehicle.model": textOrNull(vehicle.model),
     "vehicle.vin": textOrNull(vehicle.vin),
+    // The vehicles table has no mileage/odometer or license plate column. Keep
+    // these source values empty so a typed value is correctly marked MANUAL.
     "vehicle.mileage": null,
     "vehicle.color": textOrNull(vehicle.exterior_color),
     "vehicle.licensePlate": null,
@@ -1145,7 +1279,9 @@ export async function prepareSmartForm(options: SmartFormPrepareOptions): Promis
     } else {
       value = "";
     }
-    const auto = !isConfirmation && hasSource;
+    const resolvedSourceValue = hasSource ? String(sourceValue ?? "").trim() : null;
+    const status = smartFormFieldStatus(isConfirmation ? null : resolvedSourceValue, value);
+    const auto = !isConfirmation && status === "auto";
     const pdfMapped = Boolean(field.pdfField || field.pdfFields?.length || (field.overlay && !field.overlay.preprinted));
     return {
       key: field.key,
@@ -1153,6 +1289,8 @@ export async function prepareSmartForm(options: SmartFormPrepareOptions): Promis
       type: field.type,
       value,
       source: field.source ?? null,
+      source_value: resolvedSourceValue,
+      status,
       auto,
       read_only: auto && !field.sensitive,
       required: field.required === true,
