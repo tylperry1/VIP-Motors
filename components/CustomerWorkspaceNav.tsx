@@ -2,6 +2,7 @@ import Link from "next/link";
 
 export const CUSTOMER_WORKSPACE_TABS = [
   { key: "overview", label: "Overview" },
+  { key: "account", label: "Account" },
   { key: "deals", label: "Deal Numbers" },
   { key: "vehicles", label: "Vehicles" },
   { key: "transfers", label: "Title Transfers" },

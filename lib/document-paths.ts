@@ -16,7 +16,8 @@ export type AttachmentEntityType =
   | "deal"
   | "contact"
   | "bmv_office"
-  | "location";
+  | "location"
+  | "charge_off";
 
 const ENTITY_TYPES: AttachmentEntityType[] = [
   "vehicle",
@@ -34,6 +35,7 @@ const ENTITY_TYPES: AttachmentEntityType[] = [
   "contact",
   "bmv_office",
   "location",
+  "charge_off",
 ];
 
 export function isAttachmentEntityType(value: unknown): value is AttachmentEntityType {

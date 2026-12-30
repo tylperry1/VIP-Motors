@@ -277,37 +277,7 @@ export async function updateTitleRecord(
           SET title_status = $2, title_state = $3, title_number = $4, title_holder = $5,
               title_location = $6, title_location_id = $7, date_received = $8, date_sent = $9,
               date_returned = $10, tracking_number = $11, notes = $12,
-              processing_status = CASE WHEN $13::boolean THEN $14 ELSE processing_status END,
-              physical_location = CASE
-                WHEN physical_location = title_location AND title_location IS DISTINCT FROM $6
-                THEN COALESCE(NULLIF($6, ''), 'Unknown / Needs Verification')
-                ELSE physical_location
-              END,
-              physical_location_verified = CASE
-                WHEN physical_location = title_location AND title_location IS DISTINCT FROM $6
-                THEN false
-                ELSE physical_location_verified
-              END,
-              physical_location_verified_at = CASE
-                WHEN physical_location = title_location AND title_location IS DISTINCT FROM $6 THEN NULL
-                ELSE physical_location_verified_at
-              END,
-              physical_location_verified_by = CASE
-                WHEN physical_location = title_location AND title_location IS DISTINCT FROM $6 THEN NULL
-                ELSE physical_location_verified_by
-              END,
-              physical_location_verified_by_name = CASE
-                WHEN physical_location = title_location AND title_location IS DISTINCT FROM $6 THEN NULL
-                ELSE physical_location_verified_by_name
-              END,
-              physical_location_verification_notes = CASE
-                WHEN physical_location = title_location AND title_location IS DISTINCT FROM $6 THEN NULL
-                ELSE physical_location_verification_notes
-              END,
-              physical_location_verification_attachment_id = CASE
-                WHEN physical_location = title_location AND title_location IS DISTINCT FROM $6 THEN NULL
-                ELSE physical_location_verification_attachment_id
-              END
+              processing_status = CASE WHEN $13::boolean THEN $14 ELSE processing_status END
         WHERE vehicle_id = $1
         RETURNING *`,
       [
@@ -753,11 +723,16 @@ export async function createTitleTransaction(
     }
 
     let rawNewLocation = values.new_location;
+    if (values.transaction_type === "bmv_submission" && (!rawNewLocation || /^bmv$/i.test(rawNewLocation.trim()))) {
+      rawNewLocation = values.tracking_number ? "In Transit" : (bmvLocation?.name || "BMV");
+    }
     if (!rawNewLocation) {
-      if (values.transaction_type === "bmv_submission") rawNewLocation = "BMV";
-      else if (values.transaction_type === "bmv_return" || values.transaction_type === "title_received") {
-        rawNewLocation = current.dealership_location;
-      } else if (values.transaction_type === "customer_title_transfer") rawNewLocation = "Customer";
+      if (values.transaction_type === "bmv_return" || values.transaction_type === "title_received") {
+        throw new ApiError(400, "Select the actual physical title location. The vehicle dealership is not assumed as the physical title location.", {
+          new_location: "Physical title location is required.",
+        });
+      }
+      if (values.transaction_type === "customer_title_transfer") rawNewLocation = "Customer";
       else if (values.transaction_type === "dealer_handoff" && dealer) {
         rawNewLocation = dealer.city
           ? `${dealer.name} — ${dealer.city}${dealer.state ? `, ${dealer.state}` : ""}`
@@ -891,13 +866,51 @@ export async function createTitleTransaction(
     // Physical movement stays independent from the legacy title_status and
     // produces a permanent chain-of-custody entry for state-changing activities.
     const txId = inserted.rows[0].id;
-    const bmvPhysical = bmvLocation?.state === "IN" ? "Indiana BMV" : bmvLocation?.state === "OH" ? "Ohio BMV" : bmvLocation?.state === "KY" ? "Kentucky County Clerk" : (bmvLocation?.name || "In Transit");
+    const actorRows = await client.query<{ name: string }>("SELECT name FROM users WHERE id = $1 LIMIT 1", [userId]);
+    const actorName = actorRows.rows[0]?.name ?? null;
     const physicalNewLocation =
-      values.transaction_type === "bmv_submission" ? bmvPhysical :
+      values.transaction_type === "bmv_submission" ? (newLocationName || (bmvLocation?.name || "In Transit")) :
       values.transaction_type === "customer_title_transfer" ? "Customer" :
-      (newLocationName || (values.transaction_type === "bmv_return" ? current.title_location : null) || current.title_location || "Unknown / Needs Verification");
-    const previousPhysical = current.physical_location || current.title_location || "Unknown / Needs Verification";
+      (newLocationName || "Unknown / Needs Verification");
+    const previousPhysical = current.physical_location || "Unknown / Needs Verification";
+    const receivedByName = values.received_by || actorName || null;
+    const physicalNewCustodian =
+      values.transaction_type === "customer_title_transfer" ? (customerName || partyName || "Customer") :
+      values.transaction_type === "bmv_submission" ? (bmvLocation?.name || "BMV") :
+      values.transaction_type === "title_sent" || values.transaction_type === "dealer_handoff"
+        ? (values.received_by || partyName || dealer?.name || "External holder")
+        : values.transaction_type === "title_reassignment"
+          ? (values.received_by || values.new_holder || partyName || "New holder")
+          : (receivedByName || current.physical_custodian || "Unknown");
     const movementTypes = ["title_received", "title_sent", "dealer_handoff", "bmv_submission", "bmv_return", "customer_title_transfer", "title_reassignment"];
+    const shouldMovePhysical = movementTypes.includes(values.transaction_type) && Boolean(newLocationName || values.transaction_type === "bmv_submission" || values.transaction_type === "customer_title_transfer");
+    const movementDetails = {
+      movement_event: values.transaction_type,
+      ...(values.transaction_type === "title_sent" || values.transaction_type === "dealer_handoff" ? { handoff_destination: physicalNewLocation } : {}),
+      verification_status: "unverified",
+      verified_at: null,
+      verified_by_name: null,
+      ...(values.tracking_number ? { tracking_number: values.tracking_number } : {}),
+      ...(values.transaction_type === "bmv_submission"
+        ? {
+            bmv_office_id: bmvLocation?.id ?? null,
+            office: bmvLocation?.name ?? null,
+            submission_date: effectiveSubmissionDate ?? values.transaction_date,
+            confirmation_number: values.receipt_number || values.submission_reference || null,
+          }
+        : {}),
+      ...(values.transaction_type === "bmv_return"
+        ? { returned_at: effectiveReturnDate ?? values.transaction_date, received_by: receivedByName }
+        : {}),
+      ...(values.transaction_type === "customer_title_transfer"
+        ? {
+            delivery_method: optionalText(body.delivery_method) || "Customer transfer",
+            recipient_name: customerName || partyName || "Customer",
+            delivered_at: values.transaction_date,
+          }
+        : {}),
+    };
+    const physicalLocationType = values.transaction_type === "bmv_submission" ? "bmv" : "registered";
     const stageForTransaction: Record<string, string> = {
       title_received: "title_received",
       bmv_submission: "submitted_to_bmv",
@@ -916,7 +929,7 @@ export async function createTitleTransaction(
     const initialTxStatus =
       values.transaction_type === "customer_title_transfer" ? "completed" :
       values.transaction_type === "bmv_submission" ? "submitted_to_bmv" :
-      values.transaction_type === "bmv_return" ? "completed" :
+      values.transaction_type === "bmv_return" ? "returned_to_dealership" :
       values.transaction_type === "title_received" ? "title_received" :
       values.transaction_type === "dealer_handoff" || values.transaction_type === "title_sent" ? "awaiting_return" :
       stageForTransaction[values.transaction_type] ??
@@ -933,20 +946,22 @@ export async function createTitleTransaction(
       [txId, initialTxStatus, userId, assignedEmployeeId],
     );
     const handoffRequired = values.transaction_type === "title_sent" || values.transaction_type === "dealer_handoff";
-    if (movementTypes.includes(values.transaction_type)) {
+    const recordedPhysicalLocation = handoffRequired ? "In Transit" : physicalNewLocation;
+    if (shouldMovePhysical) {
       await client.query(
         `UPDATE title_records
             SET processing_status = COALESCE($2, processing_status),
                 status_entered_at = CASE WHEN $2 IS NOT NULL AND $2 <> processing_status THEN now() ELSE status_entered_at END,
                 previous_physical_location = physical_location,
                 previous_physical_custodian = physical_custodian,
-                physical_location = COALESCE(NULLIF($3, ''), physical_location),
-                physical_location_type = NULL,
+                physical_location = $3,
+                physical_location_type = $5,
                 physical_location_details = '{}'::jsonb,
-                physical_custodian = COALESCE($4::text, physical_custodian),
+                physical_custodian = $4,
                 physical_custodian_type = NULL,
                 physical_custodian_contact_id = NULL,
                 physical_custodian_details = '{}'::jsonb,
+                physical_custodian_user_id = NULL,
                 physical_location_verified = false,
                 physical_location_verified_at = NULL,
                 physical_location_verified_by = NULL,
@@ -956,35 +971,61 @@ export async function createTitleTransaction(
                 physical_location_updated_at = now(),
                 updated_at = now()
           WHERE id = $1`,
-        [current.id, nextProcessingStage ?? null, physicalNewLocation, values.received_by || null],
+        [current.id, nextProcessingStage ?? null, recordedPhysicalLocation, physicalNewCustodian, physicalLocationType],
       );
       await client.query(
         `INSERT INTO title_movements
            (vehicle_id, title_record_id, title_transaction_id, vin, previous_location, new_location,
-            previous_custodian, new_custodian, released_by_user_id, released_by_name, received_by_name,
-            moved_at, reason, notes, handoff_required, dealership_location_id, created_by, created_by_name)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,COALESCE($12::date, CURRENT_DATE),$13,$14,$15,$16,$17,$18)`,
+            previous_custodian, new_custodian, released_by_user_id, released_by_name, received_by_user_id,
+            received_by_name, moved_at, reason, notes, handoff_required, dealership_location_id, created_by, created_by_name,
+            location_type, new_location_details, custodian_type)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NULL,$11,COALESCE($12::date, CURRENT_DATE),$13,$14,$15,$16,$17,$18,$19,$20::jsonb,'person')`,
         [
           vehicleId,
           current.id,
           txId,
           current.vin,
           previousPhysical,
-          physicalNewLocation,
+          recordedPhysicalLocation,
           current.physical_custodian || null,
-          values.received_by || null,
+          physicalNewCustodian,
           userId,
-          values.given_by || null,
-          values.received_by || null,
+          values.given_by || actorName || null,
+          receivedByName,
           values.transaction_date || null,
           `${values.transaction_type.replace(/_/g, " ")}${values.notes ? `: ${values.notes}` : ""}`,
           values.notes || null,
           handoffRequired,
           current.dealership_location_id,
           userId,
-          null,
+          actorName,
+          physicalLocationType,
+          JSON.stringify(movementDetails),
         ],
       );
+      await client.query(
+        `UPDATE title_transactions
+            SET physical_location = $2,
+                physical_location_type = $3,
+                physical_location_details = $4::jsonb,
+                physical_custodian = $5,
+                physical_custodian_type = 'person',
+                physical_location_updated_at = now()
+          WHERE id = $1`,
+        [txId, recordedPhysicalLocation, physicalLocationType, JSON.stringify({ ...movementDetails, handoff_destination: handoffRequired ? physicalNewLocation : null }), physicalNewCustodian],
+      );
+      if (values.transaction_type === "title_received") {
+        await client.query(
+          `UPDATE title_records
+              SET original_title_received = true,
+                  original_title_receipt_date = COALESCE(original_title_receipt_date, COALESCE($2::date, $3::date)),
+                  original_title_received_by = COALESCE(original_title_received_by, $4::uuid),
+                  original_title_received_by_name = COALESCE(original_title_received_by_name, $5),
+                  original_title_received_at = COALESCE(original_title_received_at, now())
+            WHERE id = $1`,
+          [current.id, values.receipt_date || null, values.transaction_date || null, userId, actorName],
+        );
+      }
     } else if (startNewWork && nextProcessingStage) {
       await client.query(
         `UPDATE title_records

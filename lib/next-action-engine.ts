@@ -138,12 +138,23 @@ function openExceptionBlocker(exceptions: NextActionException[]): NextActionExce
   return exceptions.find((item) => String(item.status ?? "open") === "open") ?? null;
 }
 
-function isUnknownLocation(location: string | null | undefined, verified: boolean | undefined): boolean {
+function isUnknownLocation(location: string | null | undefined): boolean {
   const value = clean(location).toLowerCase();
   if (!value) return true;
-  if (value.includes("unknown") || value.includes("needs verification")) return true;
-  return verified === false;
+  return value.includes("unknown") || value.includes("needs verification");
 }
+
+// Verification is required only before BMV submission. Once the title is at
+// the BMV or returns from it, the pending BMV workflow is the next action.
+export const LOCATION_VERIFICATION_STATUSES = [
+  "title_received",
+  "awaiting_documents",
+  "ready_for_processing",
+  "in_progress",
+  "final_disposition_recorded",
+  "exception_needs_attention",
+  "ready_for_bmv",
+];
 
 export function recommendNextAction(input: NextActionInput): NextActionRecommendation {
   const isInsurance = input.titleTransactionType === "insurance_total_loss" || Boolean(input.insurance);
@@ -154,7 +165,8 @@ export function recommendNextAction(input: NextActionInput): NextActionRecommend
   const overrideAction = clean(input.overrideAction || insurance?.nextRequiredAction);
   const overrideReason = clean(input.overrideReason) || null;
   const location = insurance?.titleLocation || input.titleLocation;
-  const unknownLocation = isUnknownLocation(location, input.locationVerified);
+  const unknownLocation = isUnknownLocation(location);
+  const locationUnverified = !unknownLocation && input.locationVerified === false;
   const missing = [...(input.missingDocuments ?? []), ...(insurance?.missingDocuments ?? [])]
     .map(clean)
     .filter(Boolean);
@@ -169,6 +181,8 @@ export function recommendNextAction(input: NextActionInput): NextActionRecommend
       ["awaiting_original_title", "title_documents_requested", "disposition_confirmed", "awaiting_documents"].includes(effectiveStatus));
   const receiptConfirmedInPreReceiptStatus =
     receiptConfirmed && ["awaiting_original_title", "title_documents_requested"].includes(effectiveStatus);
+  const locationNeedsVerification =
+    LOCATION_VERIFICATION_STATUSES.includes(effectiveStatus) && (unknownLocation || locationUnverified);
   const openException = openExceptionBlocker(input.exceptions ?? []);
   const waitingOn = clean(input.waitingOn) || null;
   const waitingReason = clean(input.waitingReason) || null;
@@ -210,9 +224,12 @@ export function recommendNextAction(input: NextActionInput): NextActionRecommend
       recommendedAction = docAction;
       reason = `Required documents are outstanding: ${actionableMissing.join(", ")}.`;
     } else if (receiptConfirmedInPreReceiptStatus) {
-      recommendedAction = unknownLocation ? "Verify physical title location" : "Prepare BMV submission";
-      reason = unknownLocation
-        ? "The original title receipt is confirmed, but the physical title location is unknown or unverified."
+      const preBmvVerify = unknownLocation || locationUnverified;
+      recommendedAction = preBmvVerify ? "Verify physical title location" : "Prepare BMV submission";
+      reason = preBmvVerify
+        ? unknownLocation
+          ? "The original title receipt is confirmed, but the physical title location is unknown."
+          : "The original title receipt is confirmed, but the physical title location is not verified."
         : "The original title receipt is confirmed and the physical title location is verified.";
     } else if (originalTitleMissing && !originalTitle.includes("received") && !originalTitle.includes("in hand") && !originalTitle.includes("available")) {
       recommendedAction = "Obtain original title";
@@ -239,20 +256,31 @@ export function recommendNextAction(input: NextActionInput): NextActionRecommend
       recommendedAction = isInsurance ? "Request title documents" : "Collect title documents";
       reason = "The disposition is confirmed. Request the title documents needed for the next step.";
     } else if (effectiveStatus === "awaiting_documents") {
-      recommendedAction = isInsurance ? "Contact insurer for missing documentation" : "Upload missing documents";
-      reason = "The transaction is waiting on required documents.";
-    } else if (effectiveStatus === "title_received") {
-      if (unknownLocation) {
+      if (receiptConfirmed && locationNeedsVerification) {
         recommendedAction = "Verify physical title location";
-        reason = "The title receipt is recorded, but the physical title location or custodian is not verified.";
+        reason = unknownLocation
+          ? "The original title receipt is confirmed, but the physical title location is unknown."
+          : "The original title receipt is confirmed, but the physical title location is not verified yet.";
+      } else {
+        recommendedAction = isInsurance ? "Contact insurer for missing documentation" : "Upload missing documents";
+        reason = "The transaction is waiting on required documents.";
+      }
+    } else if (effectiveStatus === "title_received") {
+      if (locationNeedsVerification) {
+        recommendedAction = "Verify physical title location";
+        reason = unknownLocation
+          ? "The title receipt is recorded, but the physical title location is unknown."
+          : "The title receipt is recorded, but the physical title location is not verified yet.";
       } else {
         recommendedAction = "Prepare BMV submission";
-        reason = "The physical title is in custody. Prepare the required forms and BMV packet.";
+        reason = "The physical title is in custody and its location is verified. Prepare the required forms and BMV packet.";
       }
     } else if (["ready_for_processing", "in_progress", "final_disposition_recorded", "exception_needs_attention"].includes(effectiveStatus)) {
-      if (unknownLocation) {
+      if (locationNeedsVerification) {
         recommendedAction = "Verify physical title location";
-        reason = "The physical title location or custodian is not verified.";
+        reason = unknownLocation
+          ? "The physical title location is unknown."
+          : "The physical title location is not verified yet.";
       } else if (openException) {
         recommendedAction = clean(openException.next_action) || "Resolve open exception";
         reason = clean(openException.description) || "An open exception must be resolved.";
@@ -264,8 +292,13 @@ export function recommendNextAction(input: NextActionInput): NextActionRecommend
         reason = "The documents are complete. Prepare the BMV submission packet.";
       }
     } else if (effectiveStatus === "ready_for_bmv") {
-      recommendedAction = "Submit title to BMV";
-      reason = "Required documents are complete and the transaction is ready for BMV.";
+      if (locationNeedsVerification) {
+        recommendedAction = "Verify physical title location";
+        reason = "Confirm and verify the physical title location before submitting the title to the BMV.";
+      } else {
+        recommendedAction = "Submit title to BMV";
+        reason = "Required documents are complete and the transaction is ready for BMV.";
+      }
     } else if (["submitted_to_bmv", "bmv_pending"].includes(effectiveStatus)) {
       recommendedAction = "Await BMV response";
       reason = "The title is at the BMV. Track the response and record it when received.";
@@ -275,9 +308,9 @@ export function recommendNextAction(input: NextActionInput): NextActionRecommend
     } else if (["returned_to_dealership", "ready_for_filing"].includes(effectiveStatus)) {
       recommendedAction = "Complete transaction";
       reason = "The title returned to the dealership. Record final disposition and complete the transaction.";
-    } else if (unknownLocation) {
+    } else if (locationNeedsVerification) {
       recommendedAction = "Verify physical title location";
-      reason = "The physical title location or custodian is not verified.";
+      reason = unknownLocation ? "The physical title location is unknown." : "The physical title location is not verified yet.";
     } else if (openException) {
       recommendedAction = clean(openException.next_action) || "Resolve open exception";
       reason = clean(openException.description) || "An open exception must be resolved.";
@@ -301,7 +334,9 @@ export function recommendNextAction(input: NextActionInput): NextActionRecommend
   else if (input.hasRejectedBmv || effectiveStatus === "bmv_rejected") blocker = "BMV rejection needs correction";
   else if (isInsurance && ["settlement_pending", "under_review", "pending"].includes(settlementStatus) && stage !== "completion") blocker = "Insurance settlement is pending";
   else if (isInsurance && !disposition && !["completed", "filed_stored"].includes(effectiveStatus)) blocker = "Vehicle disposition is not confirmed";
-  else if (unknownLocation) blocker = "Physical title location is unknown or unverified";
+  else if (locationNeedsVerification || (receiptConfirmedInPreReceiptStatus && (unknownLocation || locationUnverified))) {
+    blocker = unknownLocation ? "Physical title location is unknown" : "Physical title location is not verified";
+  }
   else if (waitingReason) blocker = waitingReason;
   else if (waitingOn) blocker = `Waiting on ${waitingOn.replace(/_/g, " ")}`;
 

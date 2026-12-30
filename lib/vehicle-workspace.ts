@@ -11,7 +11,7 @@ import {
 import type { InsuranceDetail } from "./insurance";
 import type { TitleTransaction } from "./titles";
 import type { TitleOperationsBundle } from "./title-operations";
-import { isMissingCustodyLocation } from "./title-custody";
+import { isMissingCustodyLocation, titleLocationVerificationStatus, type TitleLocationVerificationStatus } from "./title-custody";
 import { recommendNextAction } from "./next-action-engine";
 
 export type WorkspaceEarningRow = {
@@ -63,6 +63,12 @@ export type WorkspaceMovement = {
   attachmentId: string | null;
   attachmentFilename: string | null;
   transactionId: string | null;
+  verificationStatus: TitleLocationVerificationStatus | null;
+  verifiedAt: string | null;
+  verifiedByName: string | null;
+  trackingNumber: string | null;
+  deliveryMethod: string | null;
+  recipientName: string | null;
 };
 
 export type WorkspaceInsurance = {
@@ -137,6 +143,9 @@ export type VehicleWorkspaceTransaction = {
   physicalLocationType: string | null;
   physicalLocationDetails: Record<string, unknown> | null;
   physicalLocationVerified: boolean;
+  physicalLocationVerificationStatus: TitleLocationVerificationStatus;
+  originalTitleReceived: boolean;
+  physicalLocationVerificationAttachmentId: string | null;
   physicalLocationVerifiedAt: string | null;
   physicalLocationVerifiedBy: string | null;
   physicalLocationVerificationNotes: string | null;
@@ -441,33 +450,50 @@ export function buildVehicleWorkspaceTransactions(input: {
               : bmvStatus === "approved"
                 ? "awaiting_return"
                 : "completed";
-    const txPhysicalLocation = tx.physical_location || tx.new_location;
-    const physicalLocation = insurance?.physicalTitleLocation || txPhysicalLocation || (isLatest ? bundle.vehicle.physical_location : null) || "";
+    const isCurrentLocationRecord = isLatest || Boolean(insurance);
+    const openLocationException = bundle.exceptions.find(
+      (item) => item.status === "open" && item.exception_type === "title_location_unknown",
+    ) ?? null;
+    // The current title record is authoritative for the latest transaction.
+    // Historical transactions keep their own snapshot. Legacy new_location is
+    // never treated as the paper title's physical location.
+    const physicalLocation = insurance?.physicalTitleLocation
+      ? insurance.physicalTitleLocation
+      : isCurrentLocationRecord
+        ? bundle.vehicle.physical_location || ""
+        : tx.physical_location || "";
     const physicalLocationType = insurance
       ? null
-      : tx.physical_location_type || (isLatest && !txPhysicalLocation ? bundle.vehicle.physical_location_type ?? null : null);
+      : isCurrentLocationRecord
+        ? bundle.vehicle.physical_location_type ?? null
+        : tx.physical_location_type ?? null;
     const physicalLocationDetails = insurance
       ? null
-      : tx.physical_location_details || (isLatest && !txPhysicalLocation ? bundle.vehicle.physical_location_details ?? null : null);
-    const custodian = insurance?.physicalTitleLocation
+      : isCurrentLocationRecord
+        ? bundle.vehicle.physical_location_details ?? null
+        : tx.physical_location_details ?? null;
+    const custodian = insurance
       ? bundle.vehicle.physical_custodian || "—"
-      : tx.physical_custodian || tx.received_by || tx.new_holder || bundle.vehicle.physical_custodian || "—";
+      : isCurrentLocationRecord
+        ? bundle.vehicle.physical_custodian || tx.physical_custodian || "—"
+        : tx.physical_custodian || "—";
     const custodianType = insurance
       ? null
-      : tx.physical_custodian_type || (isLatest && !tx.physical_custodian ? bundle.vehicle.physical_custodian_type ?? null : null);
+      : isCurrentLocationRecord
+        ? bundle.vehicle.physical_custodian_type ?? null
+        : tx.physical_custodian_type ?? null;
     const custodianDetails = insurance
       ? null
-      : tx.physical_custodian_details || (isLatest && !tx.physical_custodian ? bundle.vehicle.physical_custodian_details ?? null : null);
-    const isCurrentLocationRecord = isLatest || Boolean(insurance);
-    const currentRecordLocation = (bundle.vehicle.physical_location ?? "").trim().toLowerCase();
-    const matchesCurrentRecord =
-      !isMissingCustodyLocation(physicalLocation) &&
-      currentRecordLocation === physicalLocation.trim().toLowerCase();
-    const locationVerified = Boolean(
-      isCurrentLocationRecord &&
-      bundle.vehicle.physical_location_verified &&
-      matchesCurrentRecord,
-    );
+      : isCurrentLocationRecord
+        ? bundle.vehicle.physical_custodian_details ?? null
+        : tx.physical_custodian_details ?? null;
+    const physicalLocationVerificationStatus = titleLocationVerificationStatus({
+      location: physicalLocation,
+      verified: isCurrentLocationRecord ? bundle.vehicle.physical_location_verified : false,
+      originalTitleReceived: isCurrentLocationRecord ? bundle.vehicle.original_title_received === true : false,
+      hasLocationException: isCurrentLocationRecord && Boolean(openLocationException),
+    });
+    const locationVerified = isCurrentLocationRecord && physicalLocationVerificationStatus === "verified";
     const assignedEmployeeId =
       insurance?.assignedEmployeeId ??
       tx.assigned_employee_id ??
@@ -491,6 +517,7 @@ export function buildVehicleWorkspaceTransactions(input: {
         next_action: item.next_action,
       })),
       hasRejectedBmv: bmvStatus === "rejected",
+      originalTitleReceiptConfirmed: isCurrentLocationRecord && !insurance ? bundle.vehicle.original_title_received === true : undefined,
       titleLocation: physicalLocation,
       locationVerified,
       assignedEmployeeId,
@@ -517,7 +544,13 @@ export function buildVehicleWorkspaceTransactions(input: {
           : !isLatest && !insurance && !bmvStatus,
     });
 
-    const mappedMovements: WorkspaceMovement[] = movementRows.map((movement) => ({
+    const mappedMovements: WorkspaceMovement[] = movementRows.map((movement) => {
+      const details = (movement.new_location_details ?? {}) as Record<string, unknown>;
+      const rawVerification = typeof details.verification_status === "string" ? details.verification_status : "";
+      const verificationStatus: TitleLocationVerificationStatus | null = ["verified", "unverified", "unknown", "verification_required"].includes(rawVerification)
+        ? (rawVerification as TitleLocationVerificationStatus)
+        : null;
+      return {
       id: movement.id,
       previousLocation: movement.previous_location || "Unknown Location",
       newLocation: movement.new_location,
@@ -538,7 +571,14 @@ export function buildVehicleWorkspaceTransactions(input: {
       attachmentId: movement.attachment_id || null,
       attachmentFilename: movement.attachment_filename || null,
       transactionId: movement.title_transaction_id || null,
-    }));
+      verificationStatus,
+      verifiedAt: typeof details.verified_at === "string" ? details.verified_at : null,
+      verifiedByName: typeof details.verified_by_name === "string" ? details.verified_by_name : null,
+      trackingNumber: typeof details.tracking_number === "string" ? details.tracking_number : null,
+      deliveryMethod: typeof details.delivery_method === "string" ? details.delivery_method : null,
+      recipientName: typeof details.recipient_name === "string" ? details.recipient_name : null,
+      };
+    });
 
     const insuranceActivity = insurance
       ? ((rawInsurance as unknown as Record<string, unknown>)?.activity as Array<Record<string, unknown>> | undefined ?? [])
@@ -639,7 +679,7 @@ export function buildVehicleWorkspaceTransactions(input: {
       displayStatus,
       workflowStatus: String(workflowStatus ?? ""),
       processingStatusInternal: perTxStatus,
-      nextRequiredAction: tx.next_required_action ?? null,
+      nextRequiredAction: engine.action,
       completedAt: tx.completed_at ?? null,
       needsAttention: displayStatus === "Correction Needed" || openExceptions.length > 0 || Boolean(engine.blocker),
       statusTone: toneForDisplayStatus(displayStatus),
@@ -650,6 +690,12 @@ export function buildVehicleWorkspaceTransactions(input: {
       physicalLocationType,
       physicalLocationDetails,
       physicalLocationVerified: locationVerified,
+      physicalLocationVerificationStatus,
+      originalTitleReceived: isCurrentLocationRecord && bundle.vehicle.original_title_received === true,
+      physicalLocationVerificationAttachmentId:
+        isCurrentLocationRecord && bundle.vehicle.physical_location_verification_attachment_id
+          ? bundle.vehicle.physical_location_verification_attachment_id
+          : null,
       physicalLocationVerifiedAt: locationVerified && isCurrentLocationRecord ? bundle.vehicle.physical_location_verified_at ?? null : null,
       physicalLocationVerifiedBy: locationVerified && isCurrentLocationRecord ? bundle.vehicle.physical_location_verified_by_name ?? null : null,
       physicalLocationVerificationNotes: locationVerified && isCurrentLocationRecord ? bundle.vehicle.physical_location_verification_notes ?? null : null,
@@ -658,11 +704,11 @@ export function buildVehicleWorkspaceTransactions(input: {
       custodian,
       custodianType,
       custodianDetails,
-      nextAction: tx.next_required_action || engine.action,
+      nextAction: engine.action,
       recommendedNextAction: engine.recommendedAction,
-      nextActionIsOverride: Boolean(tx.next_required_action) || engine.isOverride,
-      nextActionOverrideReason: tx.next_required_action ? "Custom next action recorded on this transaction." : engine.overrideReason,
-      nextActionReason: tx.next_required_action ? "Next action set on this transaction." : engine.reason,
+      nextActionIsOverride: engine.isOverride,
+      nextActionOverrideReason: engine.overrideReason,
+      nextActionReason: engine.reason,
       blocker: engine.blocker,
       waitingOn: engine.waitingOn,
       waitingReason: isLatest && !insurance ? bundle.vehicle.waiting_reason : null,

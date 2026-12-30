@@ -45,15 +45,62 @@ export type CustodyRegisteredLocationOption = {
   active: boolean;
 };
 
+export type CustodyDocumentOption = {
+  id: string;
+  original_filename: string;
+  category: string;
+  created_at: string;
+};
+
 export type TitleCustodyOptions = {
   dealerships: CustodyDealershipOption[];
   bmvOffices: CustodyBmvOfficeOption[];
   custodyLocations: CustodyRegisteredLocationOption[];
   people: CustodyPerson[];
+  documents?: CustodyDocumentOption[];
   states: string[];
   canAddDealership: boolean;
   canEdit: boolean;
 };
+
+export type TitleLocationVerificationStatus = "verified" | "unverified" | "unknown" | "verification_required";
+
+export const TITLE_LOCATION_VERIFICATION_LABELS: Record<TitleLocationVerificationStatus, string> = {
+  verified: "Verified",
+  unverified: "Unverified",
+  unknown: "Unknown",
+  verification_required: "Verification required",
+};
+
+export function titleLocationVerificationTone(
+  status: TitleLocationVerificationStatus,
+): "green" | "yellow" | "slate" | "red" {
+  if (status === "verified") return "green";
+  if (status === "unverified") return "yellow";
+  if (status === "verification_required") return "red";
+  return "slate";
+}
+
+/**
+ * Derives the four-state verification status from existing title record fields,
+ * the original-title receipt flag and open location exceptions. No new status
+ * column is needed; Unknown is distinct from Unverified and Verification required.
+ */
+export function titleLocationVerificationStatus(input: {
+  location?: string | null;
+  verified?: boolean | null;
+  originalTitleReceived?: boolean | null;
+  hasLocationException?: boolean | null;
+}): TitleLocationVerificationStatus {
+  const missing = isMissingCustodyLocation(input.location);
+  if (missing) {
+    if (input.hasLocationException || input.originalTitleReceived) return "verification_required";
+    return "unknown";
+  }
+  if (input.verified === true) return "verified";
+  if (input.hasLocationException) return "verification_required";
+  return "unverified";
+}
 
 /** True when a stored location is blank or an old placeholder, not a real place. */
 export function isMissingCustodyLocation(name: string | null | undefined): boolean {
@@ -79,6 +126,7 @@ export function custodyLocationTypeLabel(type: string | null | undefined): strin
   if (type === "dealership") return "Dealership";
   if (type === "bmv") return "BMV";
   if (type === "person") return "Person";
+  if (type === "registered") return "Saved location";
   return "Location";
 }
 

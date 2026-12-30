@@ -2,6 +2,7 @@ import type { PoolClient } from "pg";
 import { EXPENSE_REIMBURSEMENT_METHODS } from "./constants";
 import { ApiError } from "./api";
 import { query, withTransaction } from "./db";
+import { notifyExpenseReviewRequired } from "./email-notifications";
 import type { Expense } from "./expenses";
 import { locationScopeClause, type LocationScope } from "./location-filter";
 import { isUuid, optionalText } from "./validation";
@@ -192,6 +193,7 @@ export async function submitExpense(actor: ExpenseWorkflowActor, expenseId: stri
     );
     await insertWorkflowAudit(client, expenseId, "submitted", null, actor, { status: expense.status }, { status: "submitted" });
   });
+  await notifyExpenseReviewRequired(expenseId, actor.id).catch(() => undefined);
 }
 
 export async function reviewExpense(

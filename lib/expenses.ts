@@ -28,7 +28,11 @@ export type Expense = {
   vin_text: string | null;
   dealer_id: string | null;
   dealer_name: string | null;
+  deal_id: string | null;
+  deal_number: string | null;
   title_transaction_id: string | null;
+  title_transaction_type: string | null;
+  title_transaction_date: string | null;
   notes: string | null;
   employee_id: string | null;
   employee_name: string | null;
@@ -57,7 +61,9 @@ export type ExpenseValues = {
   customer_id: string | null;
   vin_text: string | null;
   dealer_id: string | null;
+  deal_id: string | null;
   dealership_location_id: string | null;
+  title_transaction_id: string | null;
   notes: string | null;
 };
 
@@ -171,6 +177,9 @@ const SELECT = `
          COALESCE(e.dealership_location_id, v.dealership_location_id, c.dealership_location_id) AS dealership_location_id,
          COALESCE(l.name, v.dealership_location, c.dealership_location) AS dealership_location,
          d.name AS dealer_name,
+         dl.deal_number,
+         tt.transaction_type AS title_transaction_type,
+         tt.transaction_date::text AS title_transaction_date,
          emp.name AS employee_name,
          COALESCE((
            SELECT SUM(a.amount) FROM expense_reimbursement_allocations a
@@ -187,6 +196,8 @@ const SELECT = `
     FROM expenses e
     LEFT JOIN vehicles v ON v.id = e.vehicle_id
     LEFT JOIN dealers d ON d.id = e.dealer_id
+    LEFT JOIN deals dl ON dl.id = e.deal_id
+    LEFT JOIN title_transactions tt ON tt.id = e.title_transaction_id
     LEFT JOIN customers c ON c.id = COALESCE(e.customer_id, v.customer_id)
     LEFT JOIN locations l ON l.id = COALESCE(e.dealership_location_id, v.dealership_location_id, c.dealership_location_id)
     LEFT JOIN users emp ON emp.id = e.employee_id
@@ -350,7 +361,11 @@ export async function getExpense(id: string, options: { includeDeleted?: boolean
 export async function listExpensesForVehicle(vehicleId: string): Promise<Expense[]> {
   if (!isUuid(vehicleId)) return [];
   return query<Expense>(
-    `${SELECT} WHERE e.deleted_at IS NULL AND e.vehicle_id = $1 ORDER BY e.expense_date DESC, e.created_at DESC`,
+    `${SELECT} WHERE e.deleted_at IS NULL AND (
+       e.vehicle_id = $1
+       OR e.title_transaction_id IN (SELECT id FROM title_transactions WHERE vehicle_id = $1 AND deleted_at IS NULL)
+       OR e.deal_id IN (SELECT id FROM deals WHERE vehicle_id = $1)
+     ) ORDER BY e.expense_date DESC, e.created_at DESC`,
     [vehicleId],
   );
 }
@@ -426,6 +441,14 @@ export function validateExpenseInput(body: Record<string, unknown>): {
   const dealer_id = optionalText(body.dealer_id);
   if (dealer_id && !isUuid(dealer_id)) errors.dealer_id = "Select a valid dealer.";
 
+  const deal_id = optionalText(body.deal_id);
+  if (deal_id && !isUuid(deal_id)) errors.deal_id = "Select a valid deal.";
+
+  const title_transaction_id = optionalText(body.title_transaction_id);
+  if (title_transaction_id && !isUuid(title_transaction_id)) {
+    errors.title_transaction_id = "Select a valid title transaction.";
+  }
+
   const business_purpose = optionalText(body.business_purpose ?? body.businessPurpose);
   if (business_purpose && business_purpose.length > 1000) {
     errors.business_purpose = "Business purpose must be 1000 characters or fewer.";
@@ -453,7 +476,9 @@ export function validateExpenseInput(body: Record<string, unknown>): {
       customer_id,
       vin_text,
       dealer_id,
+      deal_id,
       dealership_location_id,
+      title_transaction_id,
       notes,
     },
   };
@@ -468,6 +493,46 @@ async function assertDealershipLocation(locationId: string | null): Promise<void
   if (!rows[0]) {
     throw new ApiError(400, "Selected dealership not found.", { dealership_location_id: "Dealership not found." });
   }
+}
+
+async function resolveExpenseLinkValues(values: ExpenseValues): Promise<ExpenseValues> {
+  let vehicleId = values.vehicle_id;
+  let customerId = values.customer_id;
+  if (values.title_transaction_id) {
+    const rows = await query<{ vehicle_id: string; customer_id: string | null }>(
+      "SELECT vehicle_id, customer_id FROM title_transactions WHERE id = $1 AND deleted_at IS NULL LIMIT 1",
+      [values.title_transaction_id],
+    );
+    if (!rows[0]) {
+      throw new ApiError(400, "Selected title transaction not found.", {
+        title_transaction_id: "Title transaction not found.",
+      });
+    }
+    if (vehicleId && vehicleId !== rows[0].vehicle_id) {
+      throw new ApiError(400, "The selected title transaction belongs to another vehicle.", {
+        title_transaction_id: "The selected title transaction belongs to another vehicle.",
+      });
+    }
+    vehicleId = vehicleId ?? rows[0].vehicle_id;
+    customerId = customerId ?? rows[0].customer_id;
+  }
+  if (values.deal_id) {
+    const rows = await query<{ vehicle_id: string | null; customer_id: string | null }>(
+      "SELECT vehicle_id, customer_id FROM deals WHERE id = $1 LIMIT 1",
+      [values.deal_id],
+    );
+    if (!rows[0]) {
+      throw new ApiError(400, "Selected deal not found.", { deal_id: "Deal not found." });
+    }
+    if (vehicleId && rows[0].vehicle_id && rows[0].vehicle_id !== vehicleId) {
+      throw new ApiError(400, "The selected deal belongs to another vehicle.", {
+        deal_id: "The selected deal belongs to another vehicle.",
+      });
+    }
+    if (!vehicleId && rows[0].vehicle_id) vehicleId = rows[0].vehicle_id;
+    customerId = customerId ?? rows[0].customer_id;
+  }
+  return { ...values, vehicle_id: vehicleId, customer_id: customerId };
 }
 
 async function assertLinks(
@@ -523,6 +588,45 @@ async function assertDealer(dealerId: string | null): Promise<void> {
   if (!rows[0]) throw new ApiError(400, "Selected dealer not found.", { dealer_id: "Dealer not found." });
 }
 
+/** Title transaction and deal choices for linking an expense to existing records. */
+export async function listExpenseAssociationOptions(
+  locationScope: LocationScope = { mode: "all" },
+): Promise<{ titleTransactions: Array<{ id: string; label: string }>; deals: Array<{ id: string; label: string }> }> {
+  const txScope = locationScopeClause("COALESCE(tt.dealership_location_id, v.dealership_location_id)", locationScope, 1);
+  const dealScope = locationScopeClause("COALESCE(d.location_id, v.dealership_location_id)", locationScope, 1);
+  const [titleTransactions, deals] = await Promise.all([
+    query<{ id: string; label: string }>(
+      `SELECT tt.id,
+              trim(concat_ws(' · ',
+                NULLIF(trim(concat_ws(' ', v.year, v.make, v.model)), ''),
+                v.vin,
+                tt.transaction_date::text
+              )) AS label
+         FROM title_transactions tt
+         JOIN vehicles v ON v.id = tt.vehicle_id AND v.deleted_at IS NULL
+        WHERE tt.deleted_at IS NULL AND ${txScope.sql}
+        ORDER BY tt.transaction_date DESC, tt.created_at DESC
+        LIMIT 300`,
+      txScope.params,
+    ),
+    query<{ id: string; label: string }>(
+      `SELECT d.id,
+              trim(concat_ws(' · ',
+                d.deal_number,
+                NULLIF(trim(concat_ws(' ', v.year, v.make, v.model)), ''),
+                v.vin
+              )) AS label
+         FROM deals d
+         LEFT JOIN vehicles v ON v.id = d.vehicle_id AND v.deleted_at IS NULL
+        WHERE ${dealScope.sql}
+        ORDER BY d.created_at DESC, d.id DESC
+        LIMIT 300`,
+      dealScope.params,
+    ),
+  ]);
+  return { titleTransactions, deals };
+}
+
 export async function createExpense(
   values: ExpenseValues,
   userId: string,
@@ -533,42 +637,45 @@ export async function createExpense(
     businessPurpose?: string | null;
   } = {},
 ): Promise<string> {
-  const { vin: vehicleVin, vehicleCustomerId, vehicleDealershipLocationId } = await assertLinks(values);
-  await assertDealer(values.dealer_id);
-  await assertCustomer(values.customer_id);
-  await assertDealershipLocation(values.dealership_location_id);
-  const customerId = values.customer_id ?? vehicleCustomerId;
+  const resolved = await resolveExpenseLinkValues(values);
+  const { vin: vehicleVin, vehicleCustomerId, vehicleDealershipLocationId } = await assertLinks(resolved);
+  await assertDealer(resolved.dealer_id);
+  await assertCustomer(resolved.customer_id);
+  await assertDealershipLocation(resolved.dealership_location_id);
+  const customerId = resolved.customer_id ?? vehicleCustomerId;
   const dealershipLocationId =
-    values.dealership_location_id ??
+    resolved.dealership_location_id ??
     (await resolveExpenseDealershipLocation(
-      values.vehicle_id,
+      resolved.vehicle_id,
       customerId,
       vehicleDealershipLocationId,
     ));
   // A linked vehicle's VIN always comes from the vehicle record, never from
   // stale free text typed into the form.
-  const vinText = values.vehicle_id ? vehicleVin : values.vin_text;
+  const vinText = resolved.vehicle_id ? vehicleVin : resolved.vin_text;
   const status = options.status && EXPENSE_STATUSES.values.includes(options.status) ? options.status : "approved";
-  const businessPurpose = options.businessPurpose ?? values.business_purpose ?? null;
+  const businessPurpose = options.businessPurpose ?? resolved.business_purpose ?? null;
   const submittedAt = options.submittedAt ? new Date().toISOString() : null;
   const rows = await query<{ id: string }>(
     `INSERT INTO expenses
        (expense_date, description, business_purpose, category, amount, payment_method, vehicle_id, customer_id,
-        vin_text, dealer_id, notes, created_by, dealership_location_id, employee_id, status, submitted_at)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+        vin_text, dealer_id, deal_id, title_transaction_id, notes, created_by, dealership_location_id, employee_id, status, submitted_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
      RETURNING id`,
     [
-      values.expense_date,
-      values.description,
+      resolved.expense_date,
+      resolved.description,
       businessPurpose,
-      values.category,
-      values.amount,
-      values.payment_method,
-      values.vehicle_id,
+      resolved.category,
+      resolved.amount,
+      resolved.payment_method,
+      resolved.vehicle_id,
       customerId,
       vinText,
-      values.dealer_id,
-      values.notes,
+      resolved.dealer_id,
+      resolved.deal_id,
+      resolved.title_transaction_id,
+      resolved.notes,
       userId,
       dealershipLocationId,
       options.employeeId ?? null,
@@ -582,8 +689,8 @@ export async function createExpense(
       customerId,
       actorId: userId,
       activityType: "expense.created",
-      description: `Expense recorded: ${values.description} ($${values.amount}).`,
-      metadata: { expenseId: id, vehicleId: values.vehicle_id },
+      description: `Expense recorded: ${resolved.description} ($${resolved.amount}).`,
+      metadata: { expenseId: id, vehicleId: resolved.vehicle_id, titleTransactionId: resolved.title_transaction_id, dealId: resolved.deal_id },
     });
   }
   return id;
@@ -594,47 +701,54 @@ export async function updateExpense(id: string, values: ExpenseValues, userId: s
   const existingRows = await query<{
     vehicle_id: string | null;
     customer_id: string | null;
+    deal_id: string | null;
+    title_transaction_id: string | null;
     dealership_location_id: string | null;
   }>(
-    "SELECT vehicle_id, customer_id, dealership_location_id FROM expenses WHERE id = $1 AND deleted_at IS NULL LIMIT 1",
+    "SELECT vehicle_id, customer_id, deal_id, title_transaction_id, dealership_location_id FROM expenses WHERE id = $1 AND deleted_at IS NULL LIMIT 1",
     [id],
   );
   const existing = existingRows[0];
   if (!existing) throw new ApiError(404, "Expense not found.");
-  const { vin: vehicleVin, vehicleCustomerId, vehicleDealershipLocationId } = await assertLinks(values);
-  await assertDealer(values.dealer_id);
-  await assertCustomer(values.customer_id);
-  await assertDealershipLocation(values.dealership_location_id);
-  const customerId = values.customer_id ?? vehicleCustomerId;
+  const resolved = await resolveExpenseLinkValues(values);
+  const { vin: vehicleVin, vehicleCustomerId, vehicleDealershipLocationId } = await assertLinks(resolved);
+  await assertDealer(resolved.dealer_id);
+  await assertCustomer(resolved.customer_id);
+  await assertDealershipLocation(resolved.dealership_location_id);
+  const customerId = resolved.customer_id ?? vehicleCustomerId;
   const linksChanged =
-    (existing.vehicle_id ?? null) !== (values.vehicle_id ?? null) ||
-    (existing.customer_id ?? null) !== (customerId ?? null);
+    (existing.vehicle_id ?? null) !== (resolved.vehicle_id ?? null) ||
+    (existing.customer_id ?? null) !== (customerId ?? null) ||
+    (existing.deal_id ?? null) !== (resolved.deal_id ?? null) ||
+    (existing.title_transaction_id ?? null) !== (resolved.title_transaction_id ?? null);
   const dealershipLocationId =
-    values.dealership_location_id ??
+    resolved.dealership_location_id ??
     (linksChanged
-      ? await resolveExpenseDealershipLocation(values.vehicle_id, customerId, vehicleDealershipLocationId)
+      ? await resolveExpenseDealershipLocation(resolved.vehicle_id, customerId, vehicleDealershipLocationId)
       : existing.dealership_location_id);
-  const vinText = values.vehicle_id ? vehicleVin : values.vin_text;
+  const vinText = resolved.vehicle_id ? vehicleVin : resolved.vin_text;
   const rows = await query<{ id: string }>(
     `UPDATE expenses
         SET expense_date = $2, description = $3, business_purpose = $4, category = $5, amount = $6,
             payment_method = $7, vehicle_id = $8, customer_id = $9, vin_text = $10,
-            dealer_id = $11, notes = $12, dealership_location_id = $13
+            dealer_id = $11, deal_id = $12, title_transaction_id = $13, notes = $14, dealership_location_id = $15
       WHERE id = $1
       RETURNING id`,
     [
       id,
-      values.expense_date,
-      values.description,
-      values.business_purpose,
-      values.category,
-      values.amount,
-      values.payment_method,
-      values.vehicle_id,
+      resolved.expense_date,
+      resolved.description,
+      resolved.business_purpose,
+      resolved.category,
+      resolved.amount,
+      resolved.payment_method,
+      resolved.vehicle_id,
       customerId,
       vinText,
-      values.dealer_id,
-      values.notes,
+      resolved.dealer_id,
+      resolved.deal_id,
+      resolved.title_transaction_id,
+      resolved.notes,
       dealershipLocationId,
     ],
   );

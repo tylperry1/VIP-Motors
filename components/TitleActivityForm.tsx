@@ -77,7 +77,8 @@ export function TitleActivityForm({
   function defaultsFor(next: string) {
     let newLocation = "";
     if (next === "title_received" || next === "bmv_return") {
-      newLocation = findLocationName(locations, dealershipLocation) || dealershipLocation || firstActiveLocation;
+      // Never assume the vehicle dealership received the paper title.
+      newLocation = "";
     } else if (next === "dealer_handoff") {
       newLocation = findLocationName(locations, "Another Dealer");
     } else if (next === "title_reassignment") {
@@ -282,7 +283,10 @@ export function TitleActivityForm({
     const clientErrors: Record<string, string> = {};
     if (!transactionDate) clientErrors.transaction_date = "Select a date.";
     if (type === "title_received" && !newLocation) {
-      clientErrors.new_location = "Select a new title location.";
+      clientErrors.new_location = "Select the actual location where the title was physically received.";
+    }
+    if (type === "bmv_return" && !newLocation) {
+      clientErrors.new_location = "Select the actual location where the title was physically returned.";
     }
     if (type === "dealer_handoff") {
       if ((!addNewDealer && !dealerId) || (addNewDealer && !dealer.name.trim() && !partyName.trim())) {

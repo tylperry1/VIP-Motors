@@ -1,8 +1,10 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import type { Attachment } from "@/lib/attachments";
+import { listAttachments, type Attachment } from "@/lib/attachments";
 import { Badge } from "@/components/Badge";
+import { CustomerAccountWorkspace } from "@/components/CustomerAccountWorkspace";
+import { listChargeOffAssignees, listChargeOffs } from "@/lib/charge-offs";
 import { BmvWorkflowSummaryList } from "@/components/BmvWorkflowSummaryList";
 import { CustomerActivityTimeline } from "@/components/CustomerActivityTimeline";
 import { CustomerDealsWorkspace } from "@/components/CustomerDealsWorkspace";
@@ -19,6 +21,7 @@ import { accessHas, loadAccessContext } from "@/lib/access";
 import { requirePageUser } from "@/lib/auth";
 import { listBmvWorkflowsForCustomer } from "@/lib/bmv-documents";
 import { getContact } from "@/lib/contacts";
+import { query } from "@/lib/db";
 import { listCustomerNotes } from "@/lib/customer-notes";
 import {
   getCustomerProfile,
@@ -161,16 +164,32 @@ export default async function CustomerProfilePage({ params, searchParams }: { pa
   if (!locationScopeMatches(recordScope, profile.customer.dealership_location_id)) notFound();
   const { customer, vehicles, dealNumbers, titleRecords, transfers, expenses, documents, activities } = profile;
 
-  const [contact, notes, titleTransactions, bmvWorkflows, deadlines, locations] = await Promise.all([
+  const [contact, notes, titleTransactions, bmvWorkflows, deadlines, locations, chargeOffs] = await Promise.all([
     customer.contact_id ? getContact(customer.contact_id) : Promise.resolve(null),
     activeTab === "notes" ? listCustomerNotes(customer.id) : Promise.resolve([]),
-    activeTab === "deals" || activeTab === "documents"
+    activeTab === "deals" || activeTab === "documents" || activeTab === "account"
       ? listCustomerTitleTransactionOptions(customer.id, recordScope)
       : Promise.resolve([]),
     activeTab === "documents" ? listBmvWorkflowsForCustomer(customer.id, recordScope) : Promise.resolve([]),
     activeTab === "transfers" || activeTab === "overview" ? listDeadlinesForCustomer(customer.id) : Promise.resolve([]),
     listLocations(),
+    listChargeOffs({ customerId: customer.id, locationScope: recordScope }),
   ]);
+  const chargeOffAssignees = activeTab === "account"
+    ? await listChargeOffAssignees(customer.dealership_location_id)
+    : [];
+  const chargeOffAttachments = activeTab === "account" && chargeOffs.length > 0
+    ? Object.fromEntries(
+        await Promise.all(
+          chargeOffs.map(async (item) => [item.id, await listAttachments("charge_off", item.id)] as const),
+        ),
+      )
+    : {};
+  const chargeOffBmvLocations = activeTab === "account"
+    ? await query<{ id: string; name: string; state: string | null }>(
+        "SELECT id, name, state FROM bmv_locations WHERE active = true ORDER BY name ASC LIMIT 100",
+      ).catch(() => [])
+    : [];
 
   const canEditCustomer = accessHas(access, "customers:edit");
   const canEditDeals = canEditCustomer;
@@ -184,6 +203,7 @@ export default async function CustomerProfilePage({ params, searchParams }: { pa
   const totalExpenses = expenses.reduce((sum, expense) => sum + Number(expense.amount || 0), 0);
   const documentItems = buildDocumentItems(documents, profile, titleTransactions);
   const counts: Partial<Record<CustomerWorkspaceTab, number>> = {
+    account: chargeOffs.filter((item) => item.status !== "title_processing_completed").length,
     deals: dealNumbers.length,
     vehicles: vehicles.length,
     transfers: activeTransfers.length,
@@ -263,6 +283,55 @@ export default async function CustomerProfilePage({ params, searchParams }: { pa
       <div data-customer-tab-panel={activeTab}>
         {activeTab === "overview" ? (
           <CustomerOverview profile={profile} contact={contact} deadlines={deadlines} canEdit={canEditCustomer} />
+        ) : null}
+
+        {activeTab === "account" ? (
+          <CustomerAccountWorkspace
+            customer={{
+              id: customer.id,
+              name: customer.name,
+              customer_number: customer.customer_number,
+              archived_at: customer.archived_at,
+              dealership_location: customer.dealership_location,
+            }}
+            vehicles={vehicles.map((vehicle) => ({
+              id: vehicle.id,
+              label: `${vehicle.year} ${vehicle.make} ${vehicle.model}`,
+              vin: vehicle.vin,
+              deal_number: vehicle.deal_number,
+            }))}
+            dealNumbers={dealNumbers.map((deal) => ({
+              id: deal.id,
+              deal_number: deal.deal_number,
+              deal_date: deal.deal_date,
+              vin: deal.vin,
+              vehicle_id: deal.vehicle_id,
+              dealership_location: deal.dealership_location,
+            }))}
+            transfers={transfers.map((transfer) => ({
+              id: transfer.id,
+              vehicle_label: transfer.vehicle_label,
+              vin: transfer.vin,
+              deal_number: transfer.deal_number,
+              status: transfer.status,
+              date_requested: transfer.date_requested,
+              amount_due: transfer.amount_due,
+              amount_received: transfer.amount_received,
+              payment_status: transfer.payment_status,
+            }))}
+            chargeOffs={chargeOffs}
+            attachmentsByChargeOff={chargeOffAttachments}
+            employees={chargeOffAssignees}
+            locations={dealLocations.map((location) => ({ id: location.id, name: location.name }))}
+            bmvLocations={chargeOffBmvLocations}
+            permissions={{
+              canEdit: canEditCustomer,
+              canTitleEdit: accessHas(access, "titles:edit"),
+              canApprove: accessHas(access, "titles:approve"),
+              canUploadDocuments: canUploadDocuments,
+              canViewFinancials: accessHas(access, "expenses:view"),
+            }}
+          />
         ) : null}
 
         {activeTab === "deals" ? (

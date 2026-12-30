@@ -8,7 +8,7 @@ import { BulkActionBar, BulkSelectCheckbox, BulkSelectionProvider } from "@/comp
 import { NewTitleTransactionForm } from "@/components/NewTitleTransactionForm";
 import { TitleManagementPanel } from "@/components/TitleManagementPanel";
 import { TitleOperationsPanel } from "@/components/TitleOperationsPanel";
-import { TitleCustodyTransfer } from "@/components/TitleCustodyTransfer";
+import { TitleLocationResolver } from "@/components/TitleLocationResolver";
 import { OriginalTitleReceiptConfirm } from "@/components/OriginalTitleReceiptConfirm";
 import { TransactionWorkspaceList } from "@/components/TransactionWorkspaceList";
 import { ReceiptList } from "@/components/ReceiptPreviewList";
@@ -48,7 +48,13 @@ import { expirationTypeLabel, formatDaysRemaining } from "@/lib/title-deadline-c
 import { listDeadlinesForVehicle } from "@/lib/title-deadlines";
 import { listLocations } from "@/lib/locations";
 import { getTitleOperationsBundle } from "@/lib/title-operations";
-import { formatCustodyDetails, formatCustodyLocation } from "@/lib/title-custody";
+import {
+  formatCustodyDetails,
+  formatCustodyLocation,
+  TITLE_LOCATION_VERIFICATION_LABELS,
+  titleLocationVerificationStatus,
+  titleLocationVerificationTone,
+} from "@/lib/title-custody";
 import { getTitleRecord, listTitleTransactions } from "@/lib/titles";
 import { listTransfersForVehicle } from "@/lib/transfers";
 import { getVehicle } from "@/lib/vehicles";
@@ -182,16 +188,21 @@ export default async function VehicleDetailPage({
         ...(canSeeTitleCompensation ? { viewerId: user.id } : {}),
       })
     : null;
-  const originalTitlePhysicalLocation = titleOpsBundle?.vehicle.physical_location || titleRecord?.physical_location || titleRecord?.title_location || null;
-  const originalTitleCustodian = titleOpsBundle?.vehicle.physical_custodian || titleRecord?.title_holder || null;
-  const originalTitleVerified = Boolean(titleOpsBundle?.vehicle.physical_location_verified ?? titleRecord?.physical_location_verified);
+  const originalTitlePhysicalLocation = titleOpsBundle?.vehicle.physical_location ?? titleRecord?.physical_location ?? null;
+  const originalTitleCustodian = titleOpsBundle?.vehicle.physical_custodian || null;
   const originalTitleReceiptConfirmed = Boolean(titleOpsBundle?.vehicle.original_title_received ?? titleRecord?.original_title_received);
   const originalTitleReceiptDate = titleOpsBundle?.vehicle.original_title_receipt_date ?? titleRecord?.original_title_receipt_date ?? null;
   const originalTitleRecordedBy = titleOpsBundle?.vehicle.original_title_received_by_name ?? titleRecord?.original_title_received_by_name ?? null;
+  const openTitleLocationException = titleOpsBundle?.exceptions.find((item) => item.status === "open" && item.exception_type === "title_location_unknown") ?? null;
+  const titleLocationVerification = titleLocationVerificationStatus({
+    location: originalTitlePhysicalLocation,
+    verified: titleOpsBundle?.vehicle.physical_location_verified ?? titleRecord?.physical_location_verified ?? false,
+    originalTitleReceived: originalTitleReceiptConfirmed,
+    hasLocationException: Boolean(openTitleLocationException),
+  });
+  const originalTitleVerified = titleLocationVerification === "verified";
   const originalTitleStatusLabel = originalTitleReceiptConfirmed
-    ? originalTitleVerified
-      ? "Received and verified"
-      : "Received"
+    ? "Received"
     : originalTitleDocument
       ? "Not received — scan uploaded"
       : "Not received";
@@ -333,14 +344,17 @@ export default async function VehicleDetailPage({
       ? friendlyProcessingLabel(titleOpsBundle.vehicle.processing_status)
       : TITLE_STATUSES.label(titleRecord.title_status)
     : "No title record";
-  const titleLocation = titleOpsBundle?.vehicle.physical_location
-    ? formatCustodyLocation(titleOpsBundle.vehicle.physical_location, titleOpsBundle.vehicle.physical_location_type, titleOpsBundle.vehicle.physical_location_details)
-    : titleRecord?.title_location || "Not recorded";
+  const titleLocation = formatCustodyLocation(
+    titleOpsBundle?.vehicle.physical_location ?? titleRecord?.physical_location ?? null,
+    titleOpsBundle?.vehicle.physical_location_type ?? null,
+    titleOpsBundle?.vehicle.physical_location_details ?? null,
+  );
   const assignedProcessor = titleOpsBundle?.vehicle.assigned_employee_name || "Unassigned";
-  const nextRequiredAction =
-    titleOpsBundle?.next_actions[0] ||
-    titleRecord?.next_required_action ||
-    (titleRecord ? "Review the title record and confirm the next step" : "Add a title transaction");
+  const nextRequiredAction = titleOpsBundle
+    ? titleOpsBundle.next_actions[0] || "Review the title transaction and confirm the next step"
+    : titleRecord
+      ? "Review the title record and confirm the next step"
+      : "Add a title transaction";
   const activeTransactions = transactions.filter((entry) => {
     const workspace = workspaceTransactions.find((item) => item.id === entry.id);
     return workspace ? workspace.displayStatus !== "Completed" : true;
@@ -392,8 +406,8 @@ export default async function VehicleDetailPage({
       customerName: vehicle.customer_name,
       titleState: titleRecord?.title_state ?? null,
       titleHolder: titleRecord?.title_holder ?? null,
-      physicalLocation: titleOpsBundle?.vehicle.physical_location ?? titleRecord?.title_location ?? null,
-      physicalCustodian: titleOpsBundle?.vehicle.physical_custodian ?? titleRecord?.title_holder ?? null,
+      physicalLocation: titleOpsBundle?.vehicle.physical_location ?? titleRecord?.physical_location ?? null,
+      physicalCustodian: titleOpsBundle?.vehicle.physical_custodian ?? titleRecord?.physical_custodian ?? null,
       vehicleLocation: vehicle.vehicle_location ?? null,
     },
     employees: titleOpsBundle?.employees ?? [],
@@ -500,12 +514,14 @@ export default async function VehicleDetailPage({
           </InfoField>
           <InfoField label="Recorded by">{originalTitleRecordedBy || "—"}</InfoField>
           <InfoField label="Current physical title location">
-            {originalTitlePhysicalLocation ? formatCustodyLocation(originalTitlePhysicalLocation, titleOpsBundle?.vehicle.physical_location_type, titleOpsBundle?.vehicle.physical_location_details) : "Not recorded"}
+            {formatCustodyLocation(originalTitlePhysicalLocation, titleOpsBundle?.vehicle.physical_location_type, titleOpsBundle?.vehicle.physical_location_details)}
           </InfoField>
           <InfoField label="Current custodian">{originalTitleCustodian || "Not recorded"}</InfoField>
           <InfoField label="Related title transaction">{originalTitleTransactionLabel || "—"}</InfoField>
           <InfoField label="Verification state">
-            <Badge tone={originalTitleVerified ? "green" : "slate"}>{originalTitleVerified ? "Physical location verified" : "Physical location not verified"}</Badge>
+            <span data-overview-verification-status={titleLocationVerification}>
+              <Badge tone={titleLocationVerificationTone(titleLocationVerification)}>{TITLE_LOCATION_VERIFICATION_LABELS[titleLocationVerification]}</Badge>
+            </span>
             <span className="block text-[11px] text-slate-500">Uploading a document does not verify the physical title location.</span>
           </InfoField>
         </dl>
@@ -527,7 +543,7 @@ export default async function VehicleDetailPage({
           ) : (
             <Link href={`?tab=documents&upload=original_title#vehicle-document-library`} className="btn-primary btn-sm">Upload Original Title</Link>
           )}
-          <Link href={`?tab=overview#title-custody-transfer`} className="btn-secondary btn-sm">Update Physical Location</Link>
+          {canEditTitleOps ? <Link href={`?tab=overview#title-location-resolver`} className="btn-secondary btn-sm">Update Physical Title Location</Link> : null}
         </div>
       </section>
 
@@ -559,13 +575,15 @@ export default async function VehicleDetailPage({
           <InfoField label="Documents needing attention">
             {documentLibrary.attention.length > 0 ? documentLibrary.attention.join(" ") : "None"}
           </InfoField>
-          <InfoField label="Physical title custody">{originalTitlePhysicalLocation || "Not recorded"}</InfoField>
+          <InfoField label="Physical title custody">
+            {formatCustodyLocation(originalTitlePhysicalLocation, titleOpsBundle?.vehicle.physical_location_type, titleOpsBundle?.vehicle.physical_location_details)}
+          </InfoField>
         </dl>
         <div className="mt-3 flex flex-wrap gap-2">
           <Link href={`?tab=documents#vehicle-document-library`} className="btn-secondary btn-sm">View All Documents</Link>
           {canUploadDocuments ? <Link href={`?tab=documents#original-title-upload`} className="btn-secondary btn-sm">Upload Document</Link> : null}
           {canUploadDocuments ? <Link href={`?tab=documents&upload=original_title#vehicle-document-library`} className="btn-primary btn-sm">Upload Original Title</Link> : null}
-          <Link href={`?tab=overview#title-custody-transfer`} className="btn-secondary btn-sm">Update Physical Title Location</Link>
+          {canEditTitleOps ? <Link href={`?tab=overview#title-location-resolver`} className="btn-secondary btn-sm">Update Physical Title Location</Link> : null}
         </div>
       </section>
 
@@ -600,9 +618,13 @@ export default async function VehicleDetailPage({
                 <span className="block text-[11px] text-slate-500">Physical location verification is separate from receipt.</span>
               </InfoField>
             </dl>
-            {originalTitleReceiptConfirmed && !originalTitleVerified ? (
-              <p className="mt-2 rounded border border-amber-200 bg-amber-50 px-2.5 py-2 text-xs font-medium text-amber-900" data-original-title-location-warning="1">
-                Location warning: original title physical receipt is recorded, but the physical title location is unknown or unverified. Verify the location separately.
+            {originalTitleReceiptConfirmed && titleLocationVerification !== "verified" ? (
+              <p className="mt-2 rounded border border-amber-200 bg-amber-50 px-2.5 py-2 text-xs font-medium text-amber-900" data-original-title-location-warning={titleLocationVerification}>
+                {titleLocationVerification === "unknown"
+                  ? "Physical title location is unknown. Record where the paper title is; the dealership is not assumed."
+                  : titleLocationVerification === "verification_required"
+                    ? "Physical title location requires verification. Confirm the paper title location and custodian."
+                    : "Physical title location is recorded but not verified. Confirm the physical location to clear this warning."}
               </p>
             ) : null}
           </div>
@@ -614,15 +636,28 @@ export default async function VehicleDetailPage({
             </InfoField>
             <InfoField label="Physical title location">
               {formatCustodyLocation(titleOpsBundle.vehicle.physical_location, titleOpsBundle.vehicle.physical_location_type, titleOpsBundle.vehicle.physical_location_details)}
-              {titleOpsBundle.vehicle.physical_location_verified ? " · verified" : " · unverified"}
               {formatCustodyDetails(titleOpsBundle.vehicle.physical_location_details) ? (
                 <span className="block text-[11px] text-slate-500">{formatCustodyDetails(titleOpsBundle.vehicle.physical_location_details)}</span>
               ) : null}
             </InfoField>
             <InfoField label="Current custodian">
-              {titleOpsBundle.vehicle.physical_custodian || "—"}
+              {titleOpsBundle.vehicle.physical_custodian || "Not recorded"}
               {formatCustodyDetails(titleOpsBundle.vehicle.physical_custodian_details) ? (
                 <span className="block text-[11px] text-slate-500">{formatCustodyDetails(titleOpsBundle.vehicle.physical_custodian_details)}</span>
+              ) : null}
+            </InfoField>
+            <InfoField label="Verification">
+              <span data-summary-verification-status={titleLocationVerification}>
+                <Badge tone={titleLocationVerificationTone(titleLocationVerification)}>{TITLE_LOCATION_VERIFICATION_LABELS[titleLocationVerification]}</Badge>
+              </span>
+              {originalTitleVerified && titleOpsBundle.vehicle.physical_location_verified_at ? (
+                <span className="block text-[11px] text-slate-500">
+                  {formatDate(titleOpsBundle.vehicle.physical_location_verified_at)}
+                  {titleOpsBundle.vehicle.physical_location_verified_by_name ? ` by ${titleOpsBundle.vehicle.physical_location_verified_by_name}` : ""}
+                </span>
+              ) : null}
+              {!originalTitleVerified && titleOpsBundle.vehicle.physical_location_verification_notes ? (
+                <span className="block text-[11px] text-slate-500">{titleOpsBundle.vehicle.physical_location_verification_notes}</span>
               ) : null}
             </InfoField>
             <InfoField label="Open exceptions">
@@ -641,11 +676,17 @@ export default async function VehicleDetailPage({
             </InfoField>
           </dl>
           <div className="mt-3">
-            <TitleCustodyTransfer
+            <TitleLocationResolver
               vehicleId={vehicle.id}
+              transactionId={workspaceTransactions.find((item) => item.isLatest)?.id ?? null}
               currentLocation={titleOpsBundle.vehicle.physical_location}
               currentCustodian={titleOpsBundle.vehicle.physical_custodian}
               currentLocationType={titleOpsBundle.vehicle.physical_location_type}
+              currentLocationDetails={titleOpsBundle.vehicle.physical_location_details}
+              currentVerified={originalTitleVerified}
+              originalTitleReceived={originalTitleReceiptConfirmed}
+              currentVerificationAttachmentId={titleOpsBundle.vehicle.physical_location_verification_attachment_id ?? null}
+              unresolvedException={openTitleLocationException ? { id: openTitleLocationException.id, description: openTitleLocationException.description } : null}
               canEdit={canEditTitleOps}
             />
           </div>

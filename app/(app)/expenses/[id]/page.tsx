@@ -6,15 +6,15 @@ import { ExpenseApprovalActions } from "@/components/ExpenseApprovalActions";
 import { ExpenseForm } from "@/components/ExpenseForm";
 import { ReceiptManager } from "@/components/ReceiptManager";
 import { RecordReimbursementButton } from "@/components/RecordReimbursementButton";
-import { loadAccessContext } from "@/lib/access";
+import { accessHas, loadAccessContext } from "@/lib/access";
 import { listAttachments } from "@/lib/attachments";
 import { requirePageUser } from "@/lib/auth";
 import { EXPENSE_CATEGORIES, EXPENSE_REIMBURSEMENT_METHODS, EXPENSE_STATUSES, PAYMENT_METHODS } from "@/lib/constants";
 import { query } from "@/lib/db";
-import { getExpense, getExpenseAccess, type ExpenseAccessActor } from "@/lib/expenses";
+import { getExpense, getExpenseAccess, listExpenseAssociationOptions, type ExpenseAccessActor } from "@/lib/expenses";
 import { getExpenseReimbursementsForExpense, getExpenseWorkflowAudits } from "@/lib/expense-workflow";
 import { formatDate, formatDateTime, formatMoney, todayIso } from "@/lib/format";
-import { locationScopeMatches, resolveLocationFilter } from "@/lib/location-filter";
+import { accessLocationScope, locationScopeMatches, resolveLocationFilter } from "@/lib/location-filter";
 import { isAdminRole } from "@/lib/roles";
 
 export const dynamic = "force-dynamic";
@@ -40,13 +40,17 @@ export default async function ExpenseDetailPage({ params }: { params: Params }) 
   const info = getExpenseAccess(expense, actor);
   if (!info.canView) notFound();
   if (!info.isOwner && !locationScopeMatches(location.scope, expense.dealership_location_id)) notFound();
-  const [attachments, reimbursements, workflowAudits, locationRows] = await Promise.all([
+  const canAssociateRecords = accessHas(access, "vehicles:view") || accessHas(access, "customers:view");
+  const [attachments, reimbursements, workflowAudits, locationRows, associationOptions] = await Promise.all([
     listAttachments("expense", expense.id),
     getExpenseReimbursementsForExpense(expense.id),
     expense.employee_id ? getExpenseWorkflowAudits(expense.id) : Promise.resolve([]),
     query<{ id: string; name: string }>(
       `SELECT id, name FROM locations WHERE active = true AND is_dealership = true ORDER BY name ASC`,
     ),
+    canAssociateRecords
+      ? listExpenseAssociationOptions(accessLocationScope(access))
+      : Promise.resolve({ titleTransactions: [], deals: [] }),
   ]);
   const allowedLocations = access.allLocations
     ? locationRows
@@ -180,6 +184,9 @@ export default async function ExpenseDetailPage({ params }: { params: Params }) 
               mode="edit"
               expense={expense}
               employeeMode={info.isEmployeeExpense}
+              canAssociateRecords={canAssociateRecords}
+              titleTransactions={associationOptions.titleTransactions}
+              deals={associationOptions.deals}
               locations={locations}
               defaultLocationId={expense.dealership_location_id ?? ""}
               readOnly={!info.canEdit}

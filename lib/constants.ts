@@ -229,7 +229,17 @@ export const TITLE_EXCEPTION_TYPES = optionList([
   { value: "shipping_delivery_problem", label: "Shipping or Delivery Problem", tone: "yellow" },
   { value: "missing_customer_documentation", label: "Missing Customer Documentation", tone: "yellow" },
   { value: "title_location_unknown", label: "Unknown Title Location", tone: "red" },
+  { value: "repossession_review", label: "Repossession Review", tone: "yellow" },
   { value: "other", label: "Other", tone: "slate" },
+] as const);
+
+export const CHARGE_OFF_STATUSES = optionList([
+  { value: "recorded", label: "Charge-off Recorded", tone: "red" },
+  { value: "repossession_review_required", label: "Repossession Review Required", tone: "yellow" },
+  { value: "repossession_approved", label: "Repossession Approved", tone: "blue" },
+  { value: "repossession_referral_submitted", label: "Repossession Referral Submitted", tone: "purple" },
+  { value: "vehicle_recovered", label: "Vehicle Recovered", tone: "green" },
+  { value: "title_processing_completed", label: "Title Processing Completed", tone: "green" },
 ] as const);
 
 export const TITLE_EXCEPTION_PRIORITIES = optionList([

@@ -3,14 +3,33 @@ import { accessHas, requireAccess } from "@/lib/access";
 import { STATE_CODES } from "@/lib/constants";
 import { query } from "@/lib/db";
 import { canManageLocations } from "@/lib/locations";
-import { custodyLocationLabel, type CustodyPerson, type TitleCustodyOptions } from "@/lib/title-custody";
+import { requireVehicleInScope } from "@/lib/record-scope";
+import { isUuid } from "@/lib/validation";
+import { custodyLocationLabel, type CustodyDocumentOption, type CustodyPerson, type TitleCustodyOptions } from "@/lib/title-custody";
 
 export const dynamic = "force-dynamic";
 
 /** Options for the conditional Dealership / BMV / Person custody transfer form. */
-export async function GET() {
+export async function GET(request: Request) {
   return apiHandler(async () => {
     const { user, access } = await requireAccess("titles:view", "You do not have permission to view title locations.");
+    const vehicleId = new URL(request.url).searchParams.get("vehicle_id");
+    let documents: CustodyDocumentOption[] = [];
+    if (vehicleId && isUuid(vehicleId)) {
+      await requireVehicleInScope(vehicleId, user.id);
+      documents = await query<CustodyDocumentOption>(
+        `SELECT id, original_filename, category, created_at
+           FROM attachments
+          WHERE deleted_at IS NULL AND superseded_at IS NULL
+            AND (vehicle_id = $1
+              OR (entity_type = 'vehicle' AND entity_id = $1)
+              OR (entity_type = 'title_record' AND entity_id IN (SELECT id FROM title_records WHERE vehicle_id = $1))
+              OR (entity_type = 'title_transaction' AND entity_id IN (SELECT id FROM title_transactions WHERE vehicle_id = $1 AND deleted_at IS NULL)))
+          ORDER BY created_at DESC
+          LIMIT 60`,
+        [vehicleId],
+      );
+    }
     const [dealershipRows, bmvRows, custodyLocationRows, employeeRows, contactRows, dealerRows] = await Promise.all([
       query<{ id: string; name: string; active: boolean }>(
         "SELECT id, name, active FROM locations WHERE active = true ORDER BY CASE WHEN lower(name) = 'vip motors in' THEN 0 WHEN lower(name) IN ('vip motors oh', 'vip motors ohio') THEN 1 WHEN lower(name) IN ('vip cincy', 'vip motors cincy') THEN 2 ELSE 3 END, lower(name)",
@@ -87,6 +106,7 @@ export async function GET() {
         phone: row.phone,
       })),
       people,
+      documents,
       states: [...STATE_CODES],
       canAddDealership: canManageLocations(user.role),
       canEdit: accessHas(access, "titles:edit"),

@@ -9,6 +9,7 @@ import {
   validateExpenseInput,
   type ExpenseAccessActor,
 } from "@/lib/expenses";
+import { notifyExpenseReviewRequired } from "@/lib/email-notifications";
 import { resolveLocationFilter } from "@/lib/location-filter";
 import { isUuid, optionalText } from "@/lib/validation";
 
@@ -113,6 +114,9 @@ export async function POST(request: Request) {
           submittedAt: !asDraft,
         },
       );
+      if (!asDraft) {
+        await notifyExpenseReviewRequired(id, user.id).catch(() => undefined);
+      }
       return Response.json({ expense: { id, status: asDraft ? "draft" : "submitted" } }, { status: 201 });
     }
 

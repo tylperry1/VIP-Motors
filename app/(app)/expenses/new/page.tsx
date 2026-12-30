@@ -1,11 +1,12 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { ExpenseForm } from "@/components/ExpenseForm";
-import { loadAccessContext } from "@/lib/access";
+import { accessHas, loadAccessContext } from "@/lib/access";
 import { requirePageUser } from "@/lib/auth";
 import { query } from "@/lib/db";
 import { getCustomer } from "@/lib/customers";
-import { canSuperviseExpenses, type ExpenseAccessActor } from "@/lib/expenses";
+import { canSuperviseExpenses, listExpenseAssociationOptions, type ExpenseAccessActor } from "@/lib/expenses";
+import { accessLocationScope } from "@/lib/location-filter";
 import { getVehicle } from "@/lib/vehicles";
 import { PageHeader } from "@/components/PageHeader";
 import { FormCard } from "@/components/FormSection";
@@ -27,8 +28,9 @@ export default async function NewExpensePage({ searchParams }: { searchParams: S
     locationIds: access.locationIds,
   };
   const employeeMode = !canSuperviseExpenses(actor);
+  const canAssociateRecords = accessHas(access, "vehicles:view") || accessHas(access, "customers:view");
   const params = await searchParams;
-  const [vehicle, customer, locationRows] = await Promise.all([
+  const [vehicle, customer, locationRows, associationOptions] = await Promise.all([
     params.vehicleId ? getVehicle(params.vehicleId) : Promise.resolve(null),
     params.customerId ? getCustomer(params.customerId) : Promise.resolve(null),
     query<{ id: string; name: string }>(
@@ -36,6 +38,9 @@ export default async function NewExpensePage({ searchParams }: { searchParams: S
         WHERE active = true AND is_dealership = true
         ORDER BY name ASC`,
     ),
+    canAssociateRecords
+      ? listExpenseAssociationOptions(accessLocationScope(access))
+      : Promise.resolve({ titleTransactions: [], deals: [] }),
   ]);
   const allowedLocations = access.allLocations
     ? locationRows
@@ -87,6 +92,9 @@ export default async function NewExpensePage({ searchParams }: { searchParams: S
         <ExpenseForm
           mode="create"
           employeeMode={employeeMode}
+          canAssociateRecords={canAssociateRecords}
+          titleTransactions={associationOptions.titleTransactions}
+          deals={associationOptions.deals}
           locations={locations}
           defaultLocationId={employeeMode ? locations[0]?.id ?? "" : ""}
           presetCustomer={customer ? { id: customer.id, name: customer.name } : null}

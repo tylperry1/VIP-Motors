@@ -42,6 +42,9 @@ export function ExpenseForm({
   redirectTo,
   onCreated,
   employeeMode = false,
+  canAssociateRecords = false,
+  titleTransactions = [],
+  deals = [],
   locations = [],
   defaultLocationId = "",
   readOnly = false,
@@ -54,11 +57,15 @@ export function ExpenseForm({
   redirectTo?: string;
   onCreated?: (id: string) => void;
   employeeMode?: boolean;
+  canAssociateRecords?: boolean;
+  titleTransactions?: Array<{ id: string; label: string }>;
+  deals?: Array<{ id: string; label: string }>;
   locations?: Array<{ id: string; name: string }>;
   defaultLocationId?: string;
   readOnly?: boolean;
 }) {
   const router = useRouter();
+  const showAssociations = !employeeMode || canAssociateRecords;
   const initialVehicle = expense
     ? {
         id: expense.vehicle_id ?? "",
@@ -93,9 +100,20 @@ export function ExpenseForm({
   const [vinText, setVinText] = useState(expense?.vin_text ?? initialVehicle.vin);
   const [dealerId, setDealerId] = useState(expense?.dealer_id ?? "");
   const [dealerLabel, setDealerLabel] = useState(expense?.dealer_name ?? "");
+  const [dealId, setDealId] = useState(expense?.deal_id ?? "");
+  const [titleTransactionId, setTitleTransactionId] = useState(expense?.title_transaction_id ?? "");
   const [notes, setNotes] = useState(expense?.notes ?? "");
   const [receiptFiles, setReceiptFiles] = useState<File[]>([]);
   const [receiptInputKey, setReceiptInputKey] = useState(0);
+  const [scanning, setScanning] = useState(false);
+  const [scanError, setScanError] = useState<string | null>(null);
+  const [scanReview, setScanReview] = useState<{
+    fields: { vendor: string | null; date: string | null; amount: string | null; category: string; description: string };
+    confidence: number;
+    warnings: string[];
+    raw_text: string;
+  } | null>(null);
+  const [scanApplied, setScanApplied] = useState(false);
 
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -103,6 +121,57 @@ export function ExpenseForm({
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [saved, setSaved] = useState(false);
   const [createdId, setCreatedId] = useState<string | null>(null);
+
+  async function scanReceipt() {
+    const file = receiptFiles[0];
+    if (!file) {
+      setScanError("Choose a receipt file first.");
+      return;
+    }
+    setScanning(true);
+    setScanError(null);
+    setScanReview(null);
+    setScanApplied(false);
+    try {
+      const form = new FormData();
+      form.set("file", file);
+      const response = await fetch("/api/expenses/receipt-scan", { method: "POST", body: form });
+      const data = (await response.json().catch(() => ({}))) as {
+        fields?: { vendor: string | null; date: string | null; amount: string | null; category: string; description: string };
+        confidence?: number;
+        warnings?: string[];
+        raw_text?: string;
+        error?: string;
+      };
+      if (!response.ok || !data.fields) {
+        setScanError(data.error ?? "The receipt could not be scanned. Enter the expense manually.");
+        return;
+      }
+      setScanReview({
+        fields: data.fields,
+        confidence: Number(data.confidence ?? 0),
+        warnings: data.warnings ?? [],
+        raw_text: data.raw_text ?? "",
+      });
+    } catch {
+      setScanError("Network error while scanning the receipt.");
+    } finally {
+      setScanning(false);
+    }
+  }
+
+  function applyScanReview() {
+    if (!scanReview) return;
+    const fields = scanReview.fields;
+    if (fields.date) setExpenseDate(fields.date);
+    if (fields.amount) setAmount(fields.amount);
+    if (fields.description) setDescription(fields.description);
+    if (fields.category) setCategory(fields.category);
+    if (fields.vendor) {
+      setNotes((current) => (current.trim() ? (current.includes(fields.vendor!) ? current : `${current}\nVendor: ${fields.vendor}`) : `Vendor: ${fields.vendor}`));
+    }
+    setScanApplied(true);
+  }
 
   function selectVehicle(option: VehicleOption | null) {
     setVehicleId(option?.id ?? "");
@@ -159,10 +228,12 @@ export function ExpenseForm({
         category,
         amount,
         payment_method: paymentMethod || null,
-        vehicle_id: employeeMode ? null : vehicleId || null,
-        customer_id: employeeMode ? null : customerId || null,
-        vin_text: employeeMode ? null : vehicleId ? vehicleVin : vinText,
-        dealer_id: employeeMode ? null : dealerId || null,
+        vehicle_id: showAssociations ? vehicleId || null : null,
+        customer_id: showAssociations ? customerId || null : null,
+        vin_text: showAssociations ? (vehicleId ? vehicleVin : vinText) : null,
+        dealer_id: showAssociations ? dealerId || null : null,
+        deal_id: showAssociations ? dealId || null : null,
+        title_transaction_id: showAssociations ? titleTransactionId || null : null,
         dealership_location_id: dealershipLocationId || null,
         notes,
         ...(employeeMode ? { submission_action: intent } : {}),
@@ -389,7 +460,7 @@ export function ExpenseForm({
             ))}
           </select>
         </div>
-        {!employeeMode ? (
+        {showAssociations ? (
         <>
         <div className="sm:col-span-2">
           <label htmlFor="expense-customer" className="label">Related customer (optional)</label>
@@ -438,7 +509,7 @@ export function ExpenseForm({
           ) : null}
         </div>
         <div className="sm:col-span-2">
-          <label htmlFor="expense-dealer" className="label">Related dealer (optional)</label>
+          <label htmlFor="expense-dealer" className="label">Related dealer / vendor (optional)</label>
           <DealerPicker
             id="expense-dealer"
             value={dealerId}
@@ -448,6 +519,26 @@ export function ExpenseForm({
               setDealerLabel(dealer?.name ?? "");
             }}
           />
+        </div>
+        <div>
+          <label htmlFor="expense-deal" className="label">Related deal number (optional)</label>
+          <select id="expense-deal" className="input" value={dealId} onChange={(event) => setDealId(event.target.value)}>
+            <option value="">—</option>
+            {deals.map((deal) => (
+              <option key={deal.id} value={deal.id}>{deal.label}</option>
+            ))}
+          </select>
+          {fieldErrors.deal_id ? <p className="field-error">{fieldErrors.deal_id}</p> : null}
+        </div>
+        <div>
+          <label htmlFor="expense-title-transaction" className="label">Related title transaction (optional)</label>
+          <select id="expense-title-transaction" className="input" value={titleTransactionId} onChange={(event) => setTitleTransactionId(event.target.value)}>
+            <option value="">—</option>
+            {titleTransactions.map((tx) => (
+              <option key={tx.id} value={tx.id}>{tx.label}</option>
+            ))}
+          </select>
+          {fieldErrors.title_transaction_id ? <p className="field-error">{fieldErrors.title_transaction_id}</p> : null}
         </div>
         </>
         ) : null}
@@ -527,13 +618,49 @@ export function ExpenseForm({
                       type="button"
                       className="icon-button shrink-0 text-red-600"
                       aria-label={`Remove ${file.name}`}
-                      onClick={() => setReceiptFiles((current) => current.filter((_, itemIndex) => itemIndex !== index))}
+                      onClick={() => {
+                        setReceiptFiles((current) => current.filter((_, itemIndex) => itemIndex !== index));
+                        setScanReview(null);
+                        setScanApplied(false);
+                      }}
                     >
                       <TrashIcon className="h-4 w-4" />
                     </button>
                   </li>
                 ))}
               </ul>
+              <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-2">
+                <button type="button" className="btn-secondary btn-sm" onClick={() => void scanReceipt()} disabled={scanning} data-receipt-scan-button>
+                  {scanning ? "Scanning receipt…" : "Scan receipt to prefill"}
+                </button>
+                <span className="text-xs text-slate-500">Reads the first selected receipt. Review the values before saving.</span>
+              </div>
+              {scanError ? (
+                <p role="alert" className="mt-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{scanError}</p>
+              ) : null}
+              {scanReview ? (
+                <div className="mt-3 rounded-lg border border-brand-200 bg-brand-50/40 p-3" data-receipt-scan-review>
+                  <p className="text-xs font-semibold uppercase tracking-wide text-brand-800">Review extracted receipt information</p>
+                  <dl className="mt-2 grid grid-cols-2 gap-2 text-xs">
+                    <div><dt className="text-slate-500">Vendor</dt><dd className="font-semibold text-slate-800">{scanReview.fields.vendor || "Not found"}</dd></div>
+                    <div><dt className="text-slate-500">Date</dt><dd className="font-semibold text-slate-800">{scanReview.fields.date || "Not found"}</dd></div>
+                    <div><dt className="text-slate-500">Total</dt><dd className="font-semibold text-slate-800">{scanReview.fields.amount ? `$${scanReview.fields.amount}` : "Not found"}</dd></div>
+                    <div><dt className="text-slate-500">Suggested category</dt><dd className="font-semibold text-slate-800">{scanReview.fields.category}</dd></div>
+                    <div className="col-span-2"><dt className="text-slate-500">Description</dt><dd className="font-semibold text-slate-800">{scanReview.fields.description}</dd></div>
+                  </dl>
+                  <p className="mt-2 text-[11px] text-slate-500">OCR confidence: {scanReview.confidence}%. Check these values against the receipt before you save.</p>
+                  {scanReview.warnings.length > 0 ? (
+                    <ul className="mt-1 list-disc pl-4 text-[11px] text-amber-800">
+                      {scanReview.warnings.map((warning) => <li key={warning}>{warning}</li>)}
+                    </ul>
+                  ) : null}
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <button type="button" className="btn-primary btn-sm" onClick={applyScanReview} data-receipt-scan-apply>Apply extracted values</button>
+                    <button type="button" className="btn-secondary btn-sm" onClick={() => { setScanReview(null); setScanApplied(false); }}>Discard</button>
+                    {scanApplied ? <span className="text-xs font-semibold text-emerald-700">Applied. Review the fields above, then save the expense.</span> : null}
+                  </div>
+                </div>
+              ) : null}
             </div>
           ) : null}
         </div>

@@ -91,6 +91,7 @@ const DOCUMENT_TYPE_VALUES = [
   "title_assignment",
   "supporting_correspondence",
   "title_scan",
+  "charge_off_document",
   ...ATTACHMENT_CATEGORIES.values,
 ];
 
@@ -149,6 +150,16 @@ export async function listAttachmentsForVehicle(vehicleId: string): Promise<Atta
               SELECT v.customer_id FROM vehicles v WHERE v.id = $1 AND v.customer_id IS NOT NULL
               UNION
               SELECT cv.customer_id FROM customer_vehicles cv WHERE cv.vehicle_id = $1
+            ))
+         OR (a.entity_type = 'expense' AND a.entity_id IN (
+              SELECT e.id FROM expenses e
+               WHERE e.deleted_at IS NULL
+                 AND (e.vehicle_id = $1
+                   OR e.title_transaction_id IN (SELECT id FROM title_transactions WHERE vehicle_id = $1 AND deleted_at IS NULL)
+                   OR e.deal_id IN (SELECT id FROM deals WHERE vehicle_id = $1))
+            ))
+         OR (a.entity_type = 'charge_off' AND a.entity_id IN (
+              SELECT co.id FROM charge_offs co WHERE co.vehicle_id = $1
             )))
       ORDER BY a.created_at DESC`,
     [vehicleId],
@@ -172,6 +183,16 @@ export async function listVehicleDocumentLibrary(vehicleId: string): Promise<Veh
             ))
          OR (a.entity_type = 'title_transaction' AND a.entity_id IN (
               SELECT id FROM title_transactions WHERE vehicle_id = $1
+            ))
+         OR (a.entity_type = 'expense' AND a.entity_id IN (
+              SELECT e.id FROM expenses e
+               WHERE e.deleted_at IS NULL
+                 AND (e.vehicle_id = $1
+                   OR e.title_transaction_id IN (SELECT id FROM title_transactions WHERE vehicle_id = $1)
+                   OR e.deal_id IN (SELECT id FROM deals WHERE vehicle_id = $1))
+            ))
+         OR (a.entity_type = 'charge_off' AND a.entity_id IN (
+              SELECT co.id FROM charge_offs co WHERE co.vehicle_id = $1
             )))
       ORDER BY a.created_at DESC`,
     [vehicleId],
@@ -274,6 +295,10 @@ export async function listAttachmentsForCustomer(customerId: string): Promise<At
               SELECT d.id FROM deals d
                WHERE d.customer_id = $1
                   OR d.vehicle_id IN (${associatedVehicles})
+            ))
+         OR (a.entity_type = 'charge_off' AND a.entity_id IN (
+              SELECT co.id FROM charge_offs co
+               WHERE co.customer_id = $1 OR co.vehicle_id IN (${associatedVehicles})
             )))
       ORDER BY a.created_at DESC`,
     [customerId],
@@ -337,6 +362,7 @@ const ATTACHMENT_PARENT_SQL: Record<string, string> = {
   bmv_office: "SELECT NULL::uuid AS location_id FROM bmv_locations WHERE id = $1 LIMIT 1",
   location: "SELECT id AS location_id FROM locations WHERE id = $1 LIMIT 1",
   deal: "SELECT COALESCE(d.location_id, v.dealership_location_id) AS location_id FROM deals d LEFT JOIN vehicles v ON v.id = d.vehicle_id AND v.deleted_at IS NULL WHERE d.id = $1 LIMIT 1",
+  charge_off: "SELECT COALESCE(co.dealership_location_id, v.dealership_location_id, c.dealership_location_id) AS location_id FROM charge_offs co LEFT JOIN vehicles v ON v.id = co.vehicle_id LEFT JOIN customers c ON c.id = co.customer_id WHERE co.id = $1 LIMIT 1",
 };
 
 export async function attachmentParentLocation(
@@ -486,6 +512,7 @@ async function entityExists(entityType: AttachmentEntityType, entityId: string):
     customer: "customers",
     dealer: "dealers",
     deal: "deals",
+    charge_off: "charge_offs",
     contact: "contacts",
     bmv_office: "bmv_locations",
     location: "locations",
@@ -512,6 +539,14 @@ async function resolveAttachmentVehicleId(entityType: AttachmentEntityType, enti
   }
   if (entityType === "deal") {
     const rows = await query<{ vehicle_id: string | null }>("SELECT vehicle_id FROM deals WHERE id = $1 LIMIT 1", [entityId]);
+    return rows[0]?.vehicle_id ?? null;
+  }
+  if (entityType === "expense") {
+    const rows = await query<{ vehicle_id: string | null }>("SELECT vehicle_id FROM expenses WHERE id = $1 AND deleted_at IS NULL LIMIT 1", [entityId]);
+    return rows[0]?.vehicle_id ?? null;
+  }
+  if (entityType === "charge_off") {
+    const rows = await query<{ vehicle_id: string | null }>("SELECT vehicle_id FROM charge_offs WHERE id = $1 LIMIT 1", [entityId]);
     return rows[0]?.vehicle_id ?? null;
   }
   return null;
@@ -576,6 +611,7 @@ export async function createAttachment(input: NewAttachmentInput): Promise<Attac
   const originalFilename = displayFilename(input.filename || "document");
   const digest = sha256Hex(input.data);
   const vehicleId = await resolveAttachmentVehicleId(entityType, entityId);
+  const parentLocation = await attachmentParentLocation(entityType, entityId);
 
   // The same original title file is reused instead of creating a duplicate version.
   if (isOriginalTitle && vehicleId) {
@@ -664,11 +700,11 @@ export async function createAttachment(input: NewAttachmentInput): Promise<Attac
   const inserted = await query<Attachment>(
     `INSERT INTO attachments
        (entity_type, entity_id, original_filename, storage_path, category, mime_type, file_size, uploaded_by,
-        document_type, version, document_notes, vehicle_id, parent_attachment_id, content_sha256)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+        document_type, version, document_notes, vehicle_id, parent_attachment_id, content_sha256, dealership_location_id)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
      RETURNING *`,
     [entityType, entityId, originalFilename, stored.pathname, finalCategory, mimeType, input.size, input.userId,
-      documentType, version, documentNotes, vehicleId, parentAttachmentId, digest],
+      documentType, version, documentNotes, vehicleId, parentAttachmentId, digest, parentLocation.locationId],
   );
 
   if (isOriginalTitle && supersedeId && supersedeId !== inserted[0].id) {

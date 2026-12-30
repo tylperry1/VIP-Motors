@@ -6,7 +6,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Badge } from "./Badge";
 import { OriginalTitleReceiptConfirm } from "./OriginalTitleReceiptConfirm";
 import { SmartFormGenerator } from "./SmartFormGenerator";
-import { TitleCustodyTransfer } from "./TitleCustodyTransfer";
 import { TitleLocationResolver } from "./TitleLocationResolver";
 import { ATTACHMENT_CATEGORIES } from "@/lib/constants";
 import { categoryLabelOf, isTitleRelevantDocument, suggestDocumentCategory } from "@/lib/document-categories";
@@ -19,7 +18,13 @@ import {
   TITLE_PROCESSING_STATUSES,
 } from "@/lib/constants";
 import { formatDate, formatDateTime, formatMoney } from "@/lib/format";
-import { formatCustodyDetails, formatCustodyLocation, isMissingCustodyLocation } from "@/lib/title-custody";
+import {
+  formatCustodyDetails,
+  formatCustodyLocation,
+  isMissingCustodyLocation,
+  TITLE_LOCATION_VERIFICATION_LABELS,
+  titleLocationVerificationTone,
+} from "@/lib/title-custody";
 import type { VehicleWorkspaceTransaction, WorkspaceInsurance } from "@/lib/vehicle-workspace";
 
 type WorkspaceTab = "overview" | "documents" | "bmv" | "location" | "activity" | "earnings";
@@ -125,9 +130,12 @@ function activityLabel(label: string): string {
   return text ? text.charAt(0).toUpperCase() + text.slice(1) : "Activity";
 }
 
-function primaryActionFor(current: VehicleWorkspaceTransaction): { label: string; kind: "documents" | "bmv" | "advanced" } | null {
+function primaryActionFor(current: VehicleWorkspaceTransaction): { label: string; kind: "documents" | "bmv" | "advanced" | "location" } | null {
   if (current.displayStatus === "Completed") return null;
   const action = current.nextAction.toLowerCase();
+  if (/verify physical title location|physical title location/.test(action)) {
+    return { label: "Update Physical Title Location", kind: "location" };
+  }
   if (current.documentSummary.missing > 0 || /title|document|upload|signature|power of attorney|poa|inspection/.test(action)) {
     return { label: "Upload Document", kind: "documents" };
   }
@@ -838,6 +846,11 @@ export function TransactionWorkspaceList({
       setTab("bmv");
       return;
     }
+    if (primaryAction.kind === "location") {
+      setTab("location");
+      window.setTimeout(() => document.getElementById("title-location-resolver")?.scrollIntoView({ behavior: "smooth", block: "center" }), 60);
+      return;
+    }
     goToAdvanced();
   }
 
@@ -1181,6 +1194,17 @@ export function TransactionWorkspaceList({
                     {current.custodian}
                     {formatCustodyDetails(current.custodianDetails) ? (
                       <span className="block text-[11px] text-slate-500">{formatCustodyDetails(current.custodianDetails)}</span>
+                    ) : null}
+                  </Field>
+                  <Field label="Verification status">
+                    <Badge tone={titleLocationVerificationTone(current.physicalLocationVerificationStatus)}>
+                      {TITLE_LOCATION_VERIFICATION_LABELS[current.physicalLocationVerificationStatus]}
+                    </Badge>
+                    {current.physicalLocationVerificationStatus === "verified" && current.physicalLocationVerifiedAt ? (
+                      <span className="block text-[11px] text-slate-500">
+                        {formatDateTime(current.physicalLocationVerifiedAt)}
+                        {current.physicalLocationVerifiedBy ? ` by ${current.physicalLocationVerifiedBy}` : ""}
+                      </span>
                     ) : null}
                   </Field>
                   <Field label="Current processing stage">{current.currentStageLabel}</Field>
@@ -1709,10 +1733,11 @@ export function TransactionWorkspaceList({
                 <dl className="grid grid-cols-1 gap-x-5 gap-y-2.5 sm:grid-cols-2">
                   <Field label="Physical title location">
                     <span className={currentLocationVerified ? "font-semibold text-emerald-800" : "font-semibold text-slate-900"}>
-                      {hasRecordedLocation
-                        ? formatCustodyLocation(current.physicalLocation, current.physicalLocationType, current.physicalLocationDetails)
-                        : "Not recorded"}
+                      {formatCustodyLocation(current.physicalLocation, current.physicalLocationType, current.physicalLocationDetails)}
                     </span>
+                    <Badge tone={titleLocationVerificationTone(current.physicalLocationVerificationStatus)}>
+                      {TITLE_LOCATION_VERIFICATION_LABELS[current.physicalLocationVerificationStatus]}
+                    </Badge>
                     {formatCustodyDetails(current.physicalLocationDetails) ? (
                       <span className="block text-[11px] text-slate-500">{formatCustodyDetails(current.physicalLocationDetails)}</span>
                     ) : null}
@@ -1721,13 +1746,26 @@ export function TransactionWorkspaceList({
                         Verified{current.physicalLocationVerifiedAt ? ` ${formatDateTime(current.physicalLocationVerifiedAt)}` : ""}
                         {current.physicalLocationVerifiedBy ? ` by ${current.physicalLocationVerifiedBy}` : ""}.
                         {current.physicalLocationVerificationNotes ? ` ${current.physicalLocationVerificationNotes}` : ""}
+                        {current.physicalLocationVerificationAttachmentId ? (
+                          <a href={`/api/attachments/${current.physicalLocationVerificationAttachmentId}/file`} target="_blank" rel="noreferrer" className="ml-1 font-semibold text-brand-700 hover:underline">
+                            Verification document
+                          </a>
+                        ) : null}
                       </span>
                     ) : null}
-                    {isCurrentLocationRecord && !currentLocationVerified ? (
+                    {isCurrentLocationRecord && current.physicalLocationVerificationStatus === "verification_required" ? (
+                      <span className="block text-[11px] text-red-700" data-location-unverified-status>
+                        Physical title location requires verification. Confirm where the paper title is and who has it.
+                      </span>
+                    ) : null}
+                    {isCurrentLocationRecord && current.physicalLocationVerificationStatus === "unverified" ? (
                       <span className="block text-[11px] text-amber-700" data-location-unverified-status>
-                        {hasRecordedLocation
-                          ? "This location is recorded but not verified yet. Confirm the paper title is physically here to verify it."
-                          : "No physical title location is recorded. Select where the paper title is kept and confirm it."}
+                        This location is recorded but not verified. Confirm the paper title is physically here to verify it.
+                      </span>
+                    ) : null}
+                    {isCurrentLocationRecord && current.physicalLocationVerificationStatus === "unknown" ? (
+                      <span className="block text-[11px] text-slate-600" data-location-unverified-status>
+                        Physical title location is unknown. It is not assumed to be at the dealership.
                       </span>
                     ) : null}
                     {isCurrentLocationRecord && openLocationException ? (
@@ -1766,22 +1804,13 @@ export function TransactionWorkspaceList({
                       currentLocationDetails={current.physicalLocationDetails}
                       currentCustodian={current.custodian}
                       currentVerified={currentLocationVerified}
+                      originalTitleReceived={current.originalTitleReceived}
+                      currentVerificationAttachmentId={current.physicalLocationVerificationAttachmentId}
                       unresolvedException={openLocationException ? { id: openLocationException.id, description: openLocationException.description } : null}
-                    />
-                  </div>
-                ) : null}
-                {canEdit ? (
-                  <div className="space-y-1.5">
-                    <TitleCustodyTransfer
-                      vehicleId={vehicleId}
-                      transactionId={current.id}
-                      currentLocation={current.physicalLocation}
-                      currentCustodian={current.custodian}
-                      currentLocationType={current.physicalLocationType}
                       canEdit={canEdit}
                     />
                     <p className="text-xs text-slate-600">
-                      Custody changes separately from processing status.{" "}
+                      Location, custody and verification change together in this form and are saved to history.{" "}
                       <button type="button" className="font-semibold text-brand-700 hover:underline" onClick={() => goToAdvanced("mv-location")}>
                         Advanced movement options →
                       </button>
@@ -1810,6 +1839,21 @@ export function TransactionWorkspaceList({
                             Released by {movement.releasedBy || "—"} · Received by {movement.receivedBy || movement.newCustodian || "—"} · Recorded by {movement.recordingEmployee || "—"}
                           </p>
                           <p className="mt-0.5 text-slate-700">Reason: {movement.reason}</p>
+                          {movement.verificationStatus ? (
+                            <p className="mt-0.5 text-slate-600">
+                              Verification: {TITLE_LOCATION_VERIFICATION_LABELS[movement.verificationStatus]}
+                              {movement.verifiedAt ? ` on ${formatDate(movement.verifiedAt)}` : ""}
+                              {movement.verifiedByName ? ` by ${movement.verifiedByName}` : ""}
+                            </p>
+                          ) : null}
+                          {movement.trackingNumber ? <p className="mt-0.5 text-slate-600">Tracking: {movement.trackingNumber}</p> : null}
+                          {movement.deliveryMethod || movement.recipientName ? (
+                            <p className="mt-0.5 text-slate-600">
+                              {movement.deliveryMethod ? `Delivery method: ${movement.deliveryMethod}` : ""}
+                              {movement.deliveryMethod && movement.recipientName ? " · " : ""}
+                              {movement.recipientName ? `Recipient: ${movement.recipientName}` : ""}
+                            </p>
+                          ) : null}
                           {movement.notes ? <p className="mt-0.5 whitespace-pre-wrap text-slate-600">{movement.notes}</p> : null}
                           {movement.handoffRequired ? (
                             <div className="mt-1">

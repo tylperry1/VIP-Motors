@@ -150,15 +150,18 @@ export function TitleRecordForm({
           </select>
         </div>
         <div className="sm:col-span-2">
-          <label htmlFor="title_location" className="label">Current title location</label>
+          <label htmlFor="title_location" className="label">Legacy title office/location (not physical custody)</label>
           <LocationSelect
             id="title_location"
             locations={locations}
             value={titleLocation}
             onChange={setTitleLocation}
-            placeholder="Where is the physical title?"
-            emptyLabel="No title location"
+            placeholder="Legacy holder or dealership location"
+            emptyLabel="No legacy title location"
           />
+          <p className="mt-1 text-[11px] text-slate-500">
+            This field does not change the paper title&apos;s physical location. Use Update Physical Title Location on the vehicle overview or title transaction.
+          </p>
         </div>
         <div>
           <label htmlFor="date_received" className="label">Date physical title received</label>

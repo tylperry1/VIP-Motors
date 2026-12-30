@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Badge } from "./Badge";
-import { TitleCustodyTransfer } from "./TitleCustodyTransfer";
+import { TitleLocationResolver } from "./TitleLocationResolver";
 import { AlertIcon, CheckCircleIcon, XIcon } from "./Icons";
 import {
   BMV_SUBMISSION_STATUSES,
@@ -15,7 +15,13 @@ import {
   TITLE_TRANSACTION_CATEGORIES,
 } from "@/lib/constants";
 import { formatDate, formatDateTime, formatMoney, todayIso } from "@/lib/format";
-import { formatCustodyDetails, formatCustodyLocation } from "@/lib/title-custody";
+import {
+  formatCustodyDetails,
+  formatCustodyLocation,
+  TITLE_LOCATION_VERIFICATION_LABELS,
+  titleLocationVerificationStatus,
+  titleLocationVerificationTone,
+} from "@/lib/title-custody";
 import { GUIDED_STAGES, workflowStageForStatus } from "@/lib/next-action-engine";
 import type { TitleOperationsBundle } from "@/lib/title-operations";
 
@@ -260,6 +266,10 @@ export function TitleOperationsPanel({
         date: form.get("date"),
         new_location: form.get("new_location"),
         received_by_user_id: form.get("received_by_user_id") || null,
+        verify_location: form.get("verify_location") === "1",
+        verification_date: form.get("verification_date") || null,
+        verified_by_user_id: form.get("verified_by_user_id") || null,
+        verification_notes: form.get("verification_notes") || null,
         notes: form.get("notes") || null,
         final_disposition: form.get("final_disposition") || null,
       },
@@ -286,10 +296,8 @@ export function TitleOperationsPanel({
   async function addMovement(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    const latestTransactionId = bundle.history.find((item) => item.kind === "transaction")?.id ?? null;
     const ok = await postAction({
       action: "movement",
-      title_transaction_id: latestTransactionId,
       new_location: form.get("new_location"),
       new_custodian: form.get("new_custodian") || null,
       reason: form.get("reason"),
@@ -523,7 +531,9 @@ export function TitleOperationsPanel({
             <Badge tone={bundle.aging.level === "overdue" ? "red" : bundle.aging.level === "alert" ? "red" : bundle.aging.level === "warning" ? "yellow" : "green"}>
               {bundle.aging.days_in_stage} day{bundle.aging.days_in_stage === 1 ? "" : "s"} in stage · {bundle.aging.label}
             </Badge>
-            {v.physical_location_verified ? <Badge tone="green">Location verified</Badge> : <Badge tone="yellow">Location unverified</Badge>}
+            <Badge tone={titleLocationVerificationTone(titleLocationVerificationStatus({ location: v.physical_location, verified: v.physical_location_verified, originalTitleReceived: v.original_title_received, hasLocationException: bundle.exceptions.some((item) => item.status === "open" && item.exception_type === "title_location_unknown") }))}>
+              {TITLE_LOCATION_VERIFICATION_LABELS[titleLocationVerificationStatus({ location: v.physical_location, verified: v.physical_location_verified, originalTitleReceived: v.original_title_received, hasLocationException: bundle.exceptions.some((item) => item.status === "open" && item.exception_type === "title_location_unknown") })]}
+            </Badge>
             {bundle.exceptions.some((item) => item.status === "open") ? <Badge tone="red">{bundle.exceptions.filter((item) => item.status === "open").length} open exception(s)</Badge> : null}
           </div>
           <p className="mt-1 text-xs text-slate-500">
@@ -660,7 +670,7 @@ export function TitleOperationsPanel({
                   id="composite-location"
                   name="new_location"
                   className="input"
-                  defaultValue={compositeAction === "file" ? "Filing Cabinet / Storage" : ""}
+                  defaultValue=""
                   required
                   disabled={busy}
                 >
@@ -689,7 +699,33 @@ export function TitleOperationsPanel({
                 </div>
               ) : null}
               <div>
-                <label htmlFor="composite-notes" className="label">Notes</label>
+                <label htmlFor="composite-verify" className="label">Physical location verification</label>
+                <select id="composite-verify" name="verify_location" className="input" defaultValue="0" disabled={busy} data-composite-verification-status>
+                  <option value="0">Unverified — verification required</option>
+                  <option value="1">Verified</option>
+                </select>
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="composite-verified-date" className="label">Date verified (when verified)</label>
+                  <input id="composite-verified-date" name="verification_date" type="date" className="input" defaultValue={todayIso()} disabled={busy} />
+                </div>
+                <div>
+                  <label htmlFor="composite-verified-by" className="label">Verified by (when verified)</label>
+                  <select id="composite-verified-by" name="verified_by_user_id" className="input" defaultValue="" disabled={busy}>
+                    <option value="">My account</option>
+                    {bundle.employees.map((employee) => (
+                      <option key={employee.id} value={employee.id}>{employee.name}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label htmlFor="composite-verification-notes" className="label">Verification notes (required when verified)</label>
+                <input id="composite-verification-notes" name="verification_notes" className="input" maxLength={2000} disabled={busy} placeholder="How was the physical location confirmed?" />
+              </div>
+              <div>
+                <label htmlFor="composite-notes" className="label">Movement / receipt notes</label>
                 <textarea id="composite-notes" name="notes" className="input min-h-[70px]" rows={2} disabled={busy} />
               </div>
               <div className="flex flex-col-reverse gap-2 pt-1 min-[420px]:flex-row min-[420px]:justify-end">
@@ -1087,13 +1123,20 @@ export function TitleOperationsPanel({
 
           {canEdit ? (
             <div className="rounded-xl border border-slate-200 bg-white p-3">
-              <TitleCustodyTransfer
+              <TitleLocationResolver
                 vehicleId={vehicleId}
                 currentLocation={v.physical_location}
                 currentCustodian={v.physical_custodian}
                 currentLocationType={v.physical_location_type}
+                currentLocationDetails={v.physical_location_details}
+                currentVerified={v.physical_location_verified}
+                originalTitleReceived={v.original_title_received === true}
+                currentVerificationAttachmentId={v.physical_location_verification_attachment_id ?? null}
+                unresolvedException={(() => {
+                  const open = bundle.exceptions.find((item) => item.status === "open" && item.exception_type === "title_location_unknown");
+                  return open ? { id: open.id, description: open.description } : null;
+                })()}
                 canEdit={canEdit}
-                onSaved={async () => { await refreshBundle(); }}
               />
             </div>
           ) : null}

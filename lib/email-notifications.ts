@@ -257,6 +257,170 @@ export async function notifyTitleReturned(input: {
   });
 }
 
+async function usersWithPermission(
+  module: string,
+  action: string,
+  locationId: string | null | undefined,
+  excludeIds: string[] = [],
+): Promise<UserContact[]> {
+  const rows = await query<UserContact>(
+    `SELECT DISTINCT u.id, u.name, u.email
+       FROM users u
+       JOIN roles r ON r.key = COALESCE(NULLIF(u.role_key, ''), u.role)
+       JOIN role_permissions rp ON rp.role_id = r.id
+       JOIN permissions p ON p.id = rp.permission_id
+      WHERE u.is_active = true
+        AND p.module = $1 AND p.action = $2
+        AND ($3::uuid IS NULL OR u.role = 'master_admin' OR u.all_locations = true
+             OR EXISTS (SELECT 1 FROM user_locations ul WHERE ul.user_id = u.id AND ul.location_id = $3::uuid))
+      ORDER BY u.name ASC`,
+    [module, action, locationId ?? null],
+  );
+  return rows.filter((row) => !excludeIds.includes(row.id));
+}
+
+/** Notifies approvers when an employee submits an expense (with or without a receipt). */
+export async function notifyExpenseReviewRequired(expenseId: string, actorId?: string | null): Promise<void> {
+  const rows = await query<{
+    id: string;
+    description: string;
+    amount: string;
+    dealership_location_id: string | null;
+    dealership_location: string | null;
+    employee_name: string | null;
+    receipt_count: number;
+  }>(
+    `SELECT e.id, e.description, e.amount::text, e.dealership_location_id,
+            l.name AS dealership_location,
+            COALESCE(u.name, 'Employee') AS employee_name,
+            (SELECT COUNT(*)::int FROM attachments a
+              WHERE a.entity_type = 'expense' AND a.entity_id = e.id AND a.deleted_at IS NULL) AS receipt_count
+       FROM expenses e
+       LEFT JOIN locations l ON l.id = e.dealership_location_id
+       LEFT JOIN users u ON u.id = COALESCE(e.employee_id, e.created_by)
+      WHERE e.id = $1 AND e.deleted_at IS NULL LIMIT 1`,
+    [expenseId],
+  );
+  const expense = rows[0];
+  if (!expense) return;
+  const recipients = await usersWithPermission("expenses", "approve", expense.dealership_location_id, actorId ? [actorId] : []);
+  for (const recipient of recipients) {
+    await queueNotification({
+      type: "expense_review_required",
+      to: recipient.email,
+      toName: recipient.name,
+      userId: recipient.id,
+      variables: {
+        name: recipient.name,
+        employee: expense.employee_name || "Employee",
+        description: expense.description,
+        amount: money(Number(expense.amount)),
+        dealership: expense.dealership_location || "Unassigned dealership",
+        receipt_status: expense.receipt_count > 0 ? `${expense.receipt_count} receipt${expense.receipt_count === 1 ? "" : "s"} attached` : "Check attached receipts and supporting documents",
+        action_url: `${appOriginFallback()}/expenses/${expense.id}`,
+      },
+      idempotencyKey: `expense-review:${expense.id}:${recipient.id}`,
+      notificationCategory: "announcements",
+    });
+  }
+}
+
+export type ChargeOffNotice = {
+  chargeOffId: string;
+  customerId: string;
+  chargeOffNumber: string;
+  customerName: string;
+  vehicleLabel: string;
+  vin: string | null;
+  amount: number | string;
+  dealership: string | null;
+  assignedEmployeeName?: string | null;
+  actionUrl?: string;
+};
+
+/** Sends the repossession review task notice to the assigned employee. */
+export async function notifyRepossessionReview(input: ChargeOffNotice & { assigneeId: string; actorId?: string | null; key?: string }): Promise<void> {
+  if (input.actorId && input.actorId === input.assigneeId) return;
+  const user = await activeUser(input.assigneeId);
+  if (!user) return;
+  const actionUrl = input.actionUrl ?? `${appOriginFallback()}/customers/${input.customerId}?tab=account#charge-off-${input.chargeOffId}`;
+  await queueNotification({
+    type: "repossession_review_required",
+    to: user.email,
+    toName: user.name,
+    userId: user.id,
+    variables: {
+      name: user.name,
+      customer: input.customerName,
+      vehicle: input.vehicleLabel,
+      vin: maskedVin(input.vin),
+      charge_off: input.chargeOffNumber,
+      amount: money(Number(input.amount)),
+      dealership: input.dealership || "Unassigned dealership",
+      next_action: "Review the charge-off record and documents. Repossession approval is required before recovery.",
+      action_url: actionUrl,
+    },
+    idempotencyKey: `repossession-review:${input.chargeOffId}:${input.assigneeId}:${input.key ?? "assigned"}`,
+    notificationCategory: "title_assignments",
+  });
+}
+
+/** Sends the approval request to administrators who hold titles:approve. */
+export async function notifyRepossessionApprovalRequired(input: ChargeOffNotice & { locationId?: string | null; actorId?: string | null; key?: string }): Promise<void> {
+  const recipients = await usersWithPermission("titles", "approve", input.locationId, input.actorId ? [input.actorId] : []);
+  const actionUrl = input.actionUrl ?? `${appOriginFallback()}/customers/${input.customerId}?tab=account#charge-off-${input.chargeOffId}`;
+  for (const recipient of recipients) {
+    await queueNotification({
+      type: "repossession_approval_required",
+      to: recipient.email,
+      toName: recipient.name,
+      userId: recipient.id,
+      variables: {
+        name: recipient.name,
+        customer: input.customerName,
+        vehicle: input.vehicleLabel,
+        vin: maskedVin(input.vin),
+        charge_off: input.chargeOffNumber,
+        amount: money(Number(input.amount)),
+        dealership: input.dealership || "Unassigned dealership",
+        assigned_employee: input.assignedEmployeeName || "Unassigned",
+        action_url: actionUrl,
+      },
+      idempotencyKey: `repossession-approval:${input.chargeOffId}:${recipient.id}:${input.key ?? "requested"}`,
+      notificationCategory: "title_assignments",
+    });
+  }
+}
+
+/** Notifies the office creator/assignee when a charge-off workflow status changes. */
+export async function notifyChargeOffStatusUpdated(input: ChargeOffNotice & { statusKey: string; statusLabel: string; update: string; recipientIds: Array<string | null | undefined>; actorId?: string | null }): Promise<void> {
+  const unique = Array.from(new Set(input.recipientIds.filter((id): id is string => Boolean(id))));
+  const actionUrl = input.actionUrl ?? `${appOriginFallback()}/customers/${input.customerId}?tab=account#charge-off-${input.chargeOffId}`;
+  for (const recipientId of unique) {
+    if (input.actorId && input.actorId === recipientId) continue;
+    const user = await activeUser(recipientId);
+    if (!user) continue;
+    await queueNotification({
+      type: "charge_off_status_updated",
+      to: user.email,
+      toName: user.name,
+      userId: user.id,
+      variables: {
+        name: user.name,
+        charge_off: input.chargeOffNumber,
+        customer: input.customerName,
+        vehicle: input.vehicleLabel,
+        status: input.statusLabel,
+        update: input.update.slice(0, 500),
+        dealership: input.dealership || "Unassigned dealership",
+        action_url: actionUrl,
+      },
+      idempotencyKey: `charge-off-status:${input.chargeOffId}:${input.statusKey}:${recipientId}`,
+      notificationCategory: "announcements",
+    });
+  }
+}
+
 /** Critical account state notices bypass notification preferences. */
 export async function notifyAccountStatus(input: {
   userId: string;
