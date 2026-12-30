@@ -90,6 +90,7 @@ const DOCUMENT_TYPE_VALUES = [
   "claim_documentation",
   "title_assignment",
   "supporting_correspondence",
+  "title_scan",
   ...ATTACHMENT_CATEGORIES.values,
 ];
 

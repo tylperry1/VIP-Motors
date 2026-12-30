@@ -938,76 +938,101 @@ function dealerMatchReasonText(reason: string): string {
   return DEALER_MATCH_REASON_TEXT[reason] ?? "Dealer saved location name matches the selected dealership location.";
 }
 
-async function loadVehicleContext(vehicleId: string): Promise<{
+async function loadVehicleContext(
+  vehicleId: string,
+  contextIds: { transactionId?: string | null; workflowId?: string | null } = {},
+): Promise<{
   vehicle: VehicleContextRow;
   dealer: DealerContextRow | null;
   employee: { id: string; name: string; title: string | null; phone: string | null; email: string | null };
   transactions: Array<{ id: string; label: string }>;
   workflows: Array<{ id: string; label: string; state_code: string }>;
 }> {
+  const transactionId = textOrNull(contextIds.transactionId);
+  const workflowId = textOrNull(contextIds.workflowId);
   const rows = await query<VehicleContextRow>(
-    `SELECT v.id, v.vin, v.year, v.make, v.model, v.body_style, v.exterior_color,
-            v.customer_id, v.deal_id, v.dealership_location_id, v.dealership_location,
-            l.id AS resolved_location_id,
-            COALESCE(
-              v.customer_id,
-              (SELECT cv.customer_id FROM customer_vehicles cv
-                WHERE cv.vehicle_id = v.id AND cv.is_current = true ORDER BY cv.created_at DESC LIMIT 1),
-              (SELECT d.customer_id FROM deals d WHERE d.vehicle_id = v.id AND d.customer_id IS NOT NULL ORDER BY d.created_at DESC LIMIT 1)
-            ) AS resolved_customer_id,
-            COALESCE(
-              v.deal_id,
-              (SELECT d.id FROM deals d WHERE d.vehicle_id = v.id ORDER BY d.created_at DESC LIMIT 1)
-            ) AS resolved_deal_id,
+    `WITH context AS (
+       SELECT
+         (SELECT t.customer_id FROM title_transactions t
+           WHERE t.id = $2::uuid AND t.vehicle_id = $1::uuid AND t.deleted_at IS NULL LIMIT 1) AS transaction_customer_id,
+         (SELECT t.dealership_location_id FROM title_transactions t
+           WHERE t.id = $2::uuid AND t.vehicle_id = $1::uuid AND t.deleted_at IS NULL LIMIT 1) AS transaction_location_id,
+         (SELECT w.customer_id FROM bmv_workflows w
+           WHERE w.id = $3::uuid AND w.vehicle_id = $1::uuid AND w.archived_at IS NULL LIMIT 1) AS workflow_customer_id,
+         (SELECT w.dealership_location_id FROM bmv_workflows w
+           WHERE w.id = $3::uuid AND w.vehicle_id = $1::uuid AND w.archived_at IS NULL LIMIT 1) AS workflow_location_id,
+         (SELECT NULLIF(btrim(w.dealership_location), '') FROM bmv_workflows w
+           WHERE w.id = $3::uuid AND w.vehicle_id = $1::uuid AND w.archived_at IS NULL LIMIT 1) AS workflow_location_name
+     ), resolved AS (
+       SELECT v.*,
+              COALESCE(
+                context.transaction_customer_id,
+                context.workflow_customer_id,
+                v.customer_id,
+                (SELECT d.customer_id FROM deals d WHERE d.id = v.deal_id AND d.customer_id IS NOT NULL LIMIT 1),
+                (SELECT cv.customer_id FROM customer_vehicles cv
+                  WHERE cv.vehicle_id = v.id AND cv.is_current = true ORDER BY cv.created_at DESC LIMIT 1),
+                (SELECT d.customer_id FROM deals d WHERE d.vehicle_id = v.id AND d.customer_id IS NOT NULL ORDER BY d.created_at DESC LIMIT 1)
+              ) AS resolved_customer_id,
+              COALESCE(
+                context.transaction_location_id,
+                context.workflow_location_id,
+                v.dealership_location_id,
+                (SELECT l2.id FROM locations l2
+                  WHERE lower(btrim(l2.name)) = lower(btrim(COALESCE(v.dealership_location, ''))) LIMIT 1),
+                (SELECT l2.id FROM locations l2
+                  WHERE lower(btrim(l2.name)) = lower(btrim(COALESCE(context.workflow_location_name, ''))) LIMIT 1)
+              ) AS resolved_location_id,
+              COALESCE(
+                v.deal_id,
+                (SELECT d.id FROM deals d WHERE d.vehicle_id = v.id ORDER BY d.created_at DESC LIMIT 1)
+              ) AS resolved_deal_id
+         FROM vehicles v
+         CROSS JOIN context
+        WHERE v.id = $1::uuid AND v.deleted_at IS NULL
+        LIMIT 1
+     )
+     SELECT r.id, r.vin, r.year, r.make, r.model, r.body_style, r.exterior_color,
+            r.customer_id, r.deal_id, r.dealership_location_id, r.dealership_location,
+            r.resolved_location_id, r.resolved_deal_id, r.resolved_customer_id,
             l.name AS location_name, l.street_address AS location_street, l.city AS location_city,
             l.state AS location_state, l.zip AS location_zip, l.phone AS location_phone, l.email AS location_email,
             c.first_name AS customer_first_name, c.last_name AS customer_last_name,
             ct.business_name AS customer_company_name,
             ct.first_name AS customer_contact_first, ct.last_name AS customer_contact_last,
-            COALESCE(NULLIF(c.phone, ''), ct.phone) AS customer_phone,
-            COALESCE(NULLIF(c.email, ''), ct.email) AS customer_email,
-            COALESCE(NULLIF(c.address_line1, ''), NULLIF(c.mailing_address_line1, ''), NULLIF(ct.address_line1, ''), NULLIF(ct.mailing_address_line1, '')) AS customer_address,
-            COALESCE(NULLIF(c.city, ''), NULLIF(c.mailing_city, ''), NULLIF(ct.city, ''), NULLIF(ct.mailing_city, '')) AS customer_city,
-            COALESCE(NULLIF(c.state, ''), NULLIF(c.mailing_state, ''), NULLIF(ct.state, ''), NULLIF(ct.mailing_state, '')) AS customer_state,
-            COALESCE(NULLIF(c.zip, ''), NULLIF(c.mailing_zip, ''), NULLIF(ct.zip, ''), NULLIF(ct.mailing_zip, '')) AS customer_zip
-       FROM vehicles v
-       LEFT JOIN locations l ON l.id = COALESCE(
-         v.dealership_location_id,
-         (SELECT l2.id FROM locations l2
-           WHERE lower(l2.name) = lower(btrim(COALESCE(v.dealership_location, '')))
-           LIMIT 1)
-       )
-       LEFT JOIN customers c ON c.id = COALESCE(
-         v.customer_id,
-         (SELECT cv.customer_id FROM customer_vehicles cv
-           WHERE cv.vehicle_id = v.id AND cv.is_current = true ORDER BY cv.created_at DESC LIMIT 1),
-         (SELECT d.customer_id FROM deals d WHERE d.vehicle_id = v.id AND d.customer_id IS NOT NULL ORDER BY d.created_at DESC LIMIT 1)
-       )
+            COALESCE(NULLIF(btrim(c.phone), ''), NULLIF(btrim(ct.phone), '')) AS customer_phone,
+            COALESCE(NULLIF(btrim(c.email), ''), NULLIF(btrim(ct.email), '')) AS customer_email,
+            COALESCE(NULLIF(btrim(c.address_line1), ''), NULLIF(btrim(c.mailing_address_line1), ''), NULLIF(btrim(ct.address_line1), ''), NULLIF(btrim(ct.mailing_address_line1), '')) AS customer_address,
+            COALESCE(NULLIF(btrim(c.city), ''), NULLIF(btrim(c.mailing_city), ''), NULLIF(btrim(ct.city), ''), NULLIF(btrim(ct.mailing_city), '')) AS customer_city,
+            COALESCE(NULLIF(btrim(c.state), ''), NULLIF(btrim(c.mailing_state), ''), NULLIF(btrim(ct.state), ''), NULLIF(btrim(ct.mailing_state), '')) AS customer_state,
+            COALESCE(NULLIF(btrim(c.zip), ''), NULLIF(btrim(c.mailing_zip), ''), NULLIF(btrim(ct.zip), ''), NULLIF(btrim(ct.mailing_zip), '')) AS customer_zip
+       FROM resolved r
+       LEFT JOIN locations l ON l.id = r.resolved_location_id
+       LEFT JOIN customers c ON c.id = r.resolved_customer_id
        LEFT JOIN contacts ct ON ct.id = c.contact_id
-      WHERE v.id = $1 AND v.deleted_at IS NULL
       LIMIT 1`,
-    [vehicleId],
+    [vehicleId, transactionId, workflowId],
   );
   const vehicle = rows[0];
   if (!vehicle) throw new ApiError(404, "Vehicle not found.");
-  if (!vehicle.dealership_location_id && vehicle.resolved_location_id) {
+  if (vehicle.resolved_location_id) {
     vehicle.dealership_location_id = vehicle.resolved_location_id;
   }
   const locationId = vehicle.dealership_location_id;
   // A dealership can be linked to its selected location in several supported
   // ways: the dealer's primary location, dealer_locations, the location's
-  // organization link, or a matching saved location name. Read the dealer's
-  // saved profile first and fall back to the selected location profile for
-  // address, phone and email fields that are blank on the dealer record.
+  // organization link, or a matching saved location name. Dealer fields come
+  // only from the saved dealer profile and its linked contact, never from the
+  // location directory record.
   const dealerRows = locationId
     ? await query<DealerContextRow>(
         `SELECT d.id, d.name, d.license_number, d.fi_number, d.vendor_number,
-                COALESCE(NULLIF(d.phone, ''), NULLIF(ct.phone, ''), NULLIF(l.phone, '')) AS phone,
-                COALESCE(NULLIF(d.email, ''), NULLIF(ct.email, ''), NULLIF(l.email, '')) AS email,
-                COALESCE(NULLIF(d.address, ''), NULLIF(ct.address_line1, ''), NULLIF(ct.mailing_address_line1, ''), NULLIF(l.street_address, '')) AS address,
-                COALESCE(NULLIF(d.city, ''), NULLIF(ct.city, ''), NULLIF(ct.mailing_city, ''), NULLIF(l.city, '')) AS city,
-                COALESCE(NULLIF(d.state, ''), NULLIF(ct.state, ''), NULLIF(ct.mailing_state, ''), NULLIF(l.state, '')) AS state,
-                COALESCE(NULLIF(d.zip, ''), NULLIF(ct.zip, ''), NULLIF(ct.mailing_zip, ''), NULLIF(l.zip, '')) AS zip,
+                COALESCE(NULLIF(btrim(d.phone), ''), NULLIF(btrim(ct.phone), '')) AS phone,
+                COALESCE(NULLIF(btrim(d.email), ''), NULLIF(btrim(ct.email), '')) AS email,
+                COALESCE(NULLIF(btrim(d.address), ''), NULLIF(btrim(ct.address_line1), ''), NULLIF(btrim(ct.mailing_address_line1), '')) AS address,
+                COALESCE(NULLIF(btrim(d.city), ''), NULLIF(btrim(ct.city), ''), NULLIF(btrim(ct.mailing_city), '')) AS city,
+                COALESCE(NULLIF(btrim(d.state), ''), NULLIF(btrim(ct.state), ''), NULLIF(btrim(ct.mailing_state), '')) AS state,
+                COALESCE(NULLIF(btrim(d.zip), ''), NULLIF(btrim(ct.zip), ''), NULLIF(btrim(ct.mailing_zip), '')) AS zip,
                 CASE
                   WHEN d.dealership_location_id = $1 THEN 'vehicle_location'
                   WHEN l.organization_type = 'dealer' AND l.organization_id = d.id THEN 'location_organization'
@@ -1063,12 +1088,12 @@ async function loadVehicleContext(vehicleId: string): Promise<{
           license_number: match.license_number,
           fi_number: match.fi_number,
           vendor_number: match.vendor_number,
-          phone: firstText(match.phone, match.contact_phone, vehicle.location_phone),
-          email: firstText(match.email, match.contact_email, vehicle.location_email),
-          address: firstText(match.address, match.contact_address, match.contact_mailing_address, vehicle.location_street),
-          city: firstText(match.city, match.contact_city, match.contact_mailing_city, vehicle.location_city),
-          state: firstText(match.state, match.contact_state, match.contact_mailing_state, vehicle.location_state),
-          zip: firstText(match.zip, match.contact_zip, match.contact_mailing_zip, vehicle.location_zip),
+          phone: firstText(match.phone, match.contact_phone),
+          email: firstText(match.email, match.contact_email),
+          address: firstText(match.address, match.contact_address, match.contact_mailing_address),
+          city: firstText(match.city, match.contact_city, match.contact_mailing_city),
+          state: firstText(match.state, match.contact_state, match.contact_mailing_state),
+          zip: firstText(match.zip, match.contact_zip, match.contact_mailing_zip),
           match_reason: "dealer_name_normalized",
         });
       }
@@ -1144,7 +1169,20 @@ export async function prepareSmartForm(options: SmartFormPrepareOptions): Promis
   }
   const version = template.current_version;
 
-  const { vehicle, dealer, transactions, workflows } = await loadVehicleContext(options.vehicleId);
+  const transactionId = textOrNull(options.transactionId);
+  if (transactionId) {
+    if (!isUuid(transactionId)) throw new ApiError(404, "Title transaction not found.");
+    const tx = await query<{ id: string }>("SELECT id FROM title_transactions WHERE id = $1 AND vehicle_id = $2 AND deleted_at IS NULL LIMIT 1", [transactionId, options.vehicleId]);
+    if (!tx[0]) throw new ApiError(404, "Title transaction not found for this vehicle.");
+  }
+  const workflowId = textOrNull(options.workflowId);
+  if (workflowId) {
+    if (!isUuid(workflowId)) throw new ApiError(404, "BMV workflow not found.");
+    const wf = await query<{ id: string }>("SELECT id FROM bmv_workflows WHERE id = $1 AND vehicle_id = $2 AND archived_at IS NULL LIMIT 1", [workflowId, options.vehicleId]);
+    if (!wf[0]) throw new ApiError(404, "BMV workflow not found for this vehicle.");
+  }
+
+  const { vehicle, dealer, transactions, workflows } = await loadVehicleContext(options.vehicleId, { transactionId, workflowId });
   const employeeRows = await query<{ id: string; name: string | null; email: string | null; phone: string | null; job_title: string | null }>(
     "SELECT id, name, email, phone, job_title FROM users WHERE id = $1 LIMIT 1",
     [options.user.id],
@@ -1157,19 +1195,6 @@ export async function prepareSmartForm(options: SmartFormPrepareOptions): Promis
     phone: textOrNull(employeeRow?.phone),
     email: textOrNull(employeeRow?.email) ?? options.user.email,
   };
-
-  const transactionId = textOrNull(options.transactionId);
-  if (transactionId) {
-    if (!isUuid(transactionId)) throw new ApiError(404, "Title transaction not found.");
-    const tx = await query<{ id: string }>("SELECT id FROM title_transactions WHERE id = $1 AND vehicle_id = $2 AND deleted_at IS NULL LIMIT 1", [transactionId, vehicle.id]);
-    if (!tx[0]) throw new ApiError(404, "Title transaction not found for this vehicle.");
-  }
-  const workflowId = textOrNull(options.workflowId);
-  if (workflowId) {
-    if (!isUuid(workflowId)) throw new ApiError(404, "BMV workflow not found.");
-    const wf = await query<{ id: string }>("SELECT id FROM bmv_workflows WHERE id = $1 AND vehicle_id = $2 AND archived_at IS NULL LIMIT 1", [workflowId, vehicle.id]);
-    if (!wf[0]) throw new ApiError(404, "BMV workflow not found for this vehicle.");
-  }
 
   const customerRestricted = !accessHas(options.access, "customers:view");
   const displayName = customerDisplayName(vehicle);
@@ -1201,16 +1226,16 @@ export async function prepareSmartForm(options: SmartFormPrepareOptions): Promis
   const dealerData = dealer
     ? {
         id: dealer.id,
-        legal_name: dealer.name,
+        legal_name: textOrNull(dealer.name) ?? "",
         dealer_number: textOrNull(dealer.license_number),
         fi_number: textOrNull(dealer.fi_number),
         vendor_number: textOrNull(dealer.vendor_number),
-        street_address: textOrNull(dealer.address) ?? location.street_address,
-        city: textOrNull(dealer.city) ?? location.city,
-        state: textOrNull(dealer.state) ?? location.state,
-        zip: textOrNull(dealer.zip) ?? location.zip,
-        phone: textOrNull(dealer.phone) ?? location.phone,
-        email: textOrNull(dealer.email) ?? location.email,
+        street_address: textOrNull(dealer.address),
+        city: textOrNull(dealer.city),
+        state: textOrNull(dealer.state),
+        zip: textOrNull(dealer.zip),
+        phone: textOrNull(dealer.phone),
+        email: textOrNull(dealer.email),
         match_reason: dealerMatchReasonText(dealer.match_reason),
       }
     : null;
@@ -1273,10 +1298,9 @@ export async function prepareSmartForm(options: SmartFormPrepareOptions): Promis
       // explicit user action in the request may set these true.
       value = false;
     } else if (hasSource) {
-      value = String(sourceValue);
-    } else if (typeof field.defaultValue === "string" && field.defaultValue.trim()) {
-      value = field.defaultValue;
+      value = String(sourceValue).trim();
     } else {
+      // Never display a mapping default as if it came from the record.
       value = "";
     }
     const resolvedSourceValue = hasSource ? String(sourceValue ?? "").trim() : null;

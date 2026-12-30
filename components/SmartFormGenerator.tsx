@@ -340,23 +340,37 @@ export function SmartFormGenerator({
   const issuesNow = serverIssues.length > 0 ? serverIssues : prepared?.issues ?? [];
   const missingToShow = serverMissing && serverMissing.length > 0 ? serverMissing : missingNow;
   const blocked = !prepared || missingNow.length > 0 || issuesNow.length > 0;
+  const fieldSource = useCallback((field: SmartFormPreparedField): string | null => {
+    if (Object.prototype.hasOwnProperty.call(sourceValues, field.key)) {
+      return sourceValues[field.key] ?? null;
+    }
+    return field.source_value ?? null;
+  }, [sourceValues]);
+  const fieldHasSource = useCallback((field: SmartFormPreparedField): boolean => {
+    const source = fieldSource(field);
+    return Boolean(source && String(source).trim());
+  }, [fieldSource]);
   const fieldStatus = useCallback((field: SmartFormPreparedField): SmartFormFieldStatus => {
     if (field.type === "checkbox" || field.type === "confirm") {
       return smartFormFieldStatus(null, values[field.key] ?? field.value);
     }
-    const source = Object.prototype.hasOwnProperty.call(sourceValues, field.key)
-      ? sourceValues[field.key]
-      : field.source_value ?? null;
-    return smartFormFieldStatus(source, values[field.key] ?? field.value);
-  }, [sourceValues, values]);
+    return smartFormFieldStatus(fieldSource(field), values[field.key] ?? field.value);
+  }, [fieldSource, values]);
+  const fieldStatusNote = useCallback((field: SmartFormPreparedField): string => {
+    const status = fieldStatus(field);
+    if (fieldHasSource(field)) {
+      return status === "auto" ? "saved record value" : "current value differs from the saved record value";
+    }
+    return status === "manual" ? "no saved record value; current value entered manually" : "no saved record value";
+  }, [fieldStatus, fieldHasSource]);
 
   const autoFields = useMemo(
-    () => prepared?.fields.filter((field) => field.type !== "checkbox" && field.type !== "confirm" && field.has_source_value) ?? [],
-    [prepared],
+    () => prepared?.fields.filter((field) => field.type !== "checkbox" && field.type !== "confirm" && fieldHasSource(field)) ?? [],
+    [prepared, fieldHasSource],
   );
   const manualFields = useMemo(
-    () => prepared?.fields.filter((field) => !field.has_source_value && field.type !== "checkbox" && field.type !== "confirm") ?? [],
-    [prepared],
+    () => prepared?.fields.filter((field) => field.type !== "checkbox" && field.type !== "confirm" && !fieldHasSource(field)) ?? [],
+    [prepared, fieldHasSource],
   );
   const autoPopulatedCount = useMemo(
     () => prepared?.fields.filter((field) => fieldStatus(field) === "auto").length ?? 0,
@@ -368,6 +382,7 @@ export function SmartFormGenerator({
   );
 
   function closeModal() {
+    clearPreparedState();
     setOpen(false);
     setError(null);
     setNotice(null);
@@ -397,7 +412,12 @@ export function SmartFormGenerator({
   }
 
   function chooseVehicle(nextId: string) {
+    // A title transaction or BMV workflow belongs to one vehicle. Clear both
+    // before loading the next vehicle so a stale link cannot be sent with it.
     setVehicleId(nextId);
+    setTransactionId("");
+    setWorkflowId("");
+    setVehicleSearch("");
     setError(null);
     setNotice(null);
     setPrepError(null);
@@ -798,7 +818,7 @@ export function SmartFormGenerator({
                     {prepared.transactions.length > 0 ? (
                       <div className="min-w-0">
                         <label htmlFor="smart-form-transaction" className="label">Link to title transaction (optional)</label>
-                        <select id="smart-form-transaction" className="input" value={transactionId} onChange={(event) => setTransactionId(event.target.value)}>
+                        <select id="smart-form-transaction" className="input" value={transactionId} onChange={(event) => { clearPreparedState(); setTransactionId(event.target.value); }}>
                           <option value="">Do not link a title transaction</option>
                           {prepared.transactions.map((transaction) => (
                             <option key={transaction.id} value={transaction.id}>{transaction.label}</option>
@@ -809,7 +829,7 @@ export function SmartFormGenerator({
                     {prepared.workflows.length > 0 ? (
                       <div className="min-w-0">
                         <label htmlFor="smart-form-workflow" className="label">Associate with BMV workflow (optional)</label>
-                        <select id="smart-form-workflow" className="input" value={workflowId} onChange={(event) => setWorkflowId(event.target.value)}>
+                        <select id="smart-form-workflow" className="input" value={workflowId} onChange={(event) => { clearPreparedState(); setWorkflowId(event.target.value); }}>
                           <option value="">No BMV workflow</option>
                           {prepared.workflows.map((workflow) => (
                             <option key={workflow.id} value={workflow.id}>{workflow.label}</option>
@@ -841,6 +861,7 @@ export function SmartFormGenerator({
                         <dt className="font-semibold uppercase tracking-wide text-slate-400">Vehicle</dt>
                         <dd className="mt-0.5 break-words font-medium text-slate-800">{prepared.vehicle.label}</dd>
                         <dd className="break-all font-mono text-[11px] text-slate-500">{prepared.vehicle.vin}</dd>
+                        <dd className="break-words text-[11px] text-slate-500">{[prepared.vehicle.body_style, prepared.vehicle.exterior_color].filter(Boolean).join(" · ") || "Body type and color not recorded"}</dd>
                       </div>
                       <div className="min-w-0">
                         <dt className="font-semibold uppercase tracking-wide text-slate-400">Owner / customer</dt>
@@ -850,6 +871,9 @@ export function SmartFormGenerator({
                             <dd className="break-words text-[11px] text-slate-500">
                               {[prepared.customer.address, prepared.customer.city, prepared.customer.state, prepared.customer.zip].filter(Boolean).join(", ") || "No address recorded"}
                             </dd>
+                            {prepared.customer.phone || prepared.customer.email ? (
+                              <dd className="break-words text-[11px] text-slate-500">{[prepared.customer.phone, prepared.customer.email].filter(Boolean).join(" · ")}</dd>
+                            ) : null}
                           </>
                         ) : (
                           <dd className="mt-0.5 text-slate-600">
@@ -863,7 +887,10 @@ export function SmartFormGenerator({
                         {prepared.licensed_dealer ? (
                           <dd className="break-words text-[11px] text-slate-500">
                             Licensed dealer: {prepared.licensed_dealer.legal_name} · {prepared.licensed_dealer.dealer_number || "No dealer number"}<br />
-                            {[prepared.licensed_dealer.street_address, prepared.licensed_dealer.city, prepared.licensed_dealer.state, prepared.licensed_dealer.zip].filter(Boolean).join(", ")}
+                            {[prepared.licensed_dealer.street_address, prepared.licensed_dealer.city, prepared.licensed_dealer.state, prepared.licensed_dealer.zip].filter(Boolean).join(", ") || "No dealer address recorded"}
+                            {prepared.licensed_dealer.phone || prepared.licensed_dealer.email ? (
+                              <><br />{[prepared.licensed_dealer.phone, prepared.licensed_dealer.email].filter(Boolean).join(" · ")}</>
+                            ) : null}
                           </dd>
                         ) : (
                           <dd className="text-[11px] font-medium text-amber-700">No dealer record is linked to this exact location.</dd>
@@ -953,8 +980,8 @@ export function SmartFormGenerator({
                                   {String(values[field.key] ?? field.value ?? "") || <span className="text-slate-400">—</span>}
                                 </p>
                               )}
-                              <p className="mt-1 break-words text-[10px] text-slate-400">
-                                Source: {field.source} · {status === "auto" ? "saved record value" : status === "override" ? "current value differs from the saved record value" : "no saved record value"}
+                                                              <p className="mt-1 break-words text-[10px] text-slate-400">
+                                Source: {field.source} · {fieldStatusNote(field)}
                               </p>
                               {field.help ? <p className="mt-0.5 text-[11px] text-slate-500">{field.help}</p> : null}
                             </div>
@@ -1011,7 +1038,7 @@ export function SmartFormGenerator({
                               {field.source ? (
                                 <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
                                   <p className="min-w-0 break-words text-[10px] text-slate-400">
-                                    Source: {field.source} · {status === "auto" ? "saved record value" : status === "manual" ? "no saved record value; current value entered manually" : status === "override" ? "current value differs from the saved record value" : "no saved record value"}
+                                    Source: {field.source} · {fieldStatusNote(field)}
                                   </p>
                                   <button type="button" className="min-h-[28px] shrink-0 rounded border border-slate-200 bg-white px-2 text-[11px] font-semibold text-brand-700 hover:bg-slate-50 disabled:opacity-60" onClick={() => void useRecordValue(field)} disabled={busy}>
                                     {busy ? "Checking…" : "Use record value"}

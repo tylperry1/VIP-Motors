@@ -33,12 +33,18 @@ const securityHeaders = [
 const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
-  // Tesseract runs its OCR worker from node_modules at request time.
-  serverExternalPackages: ["tesseract.js"],
+  // Tesseract, PDFium and sharp load runtime assets from node_modules at request time.
+  serverExternalPackages: ["tesseract.js", "@hyzyla/pdfium", "sharp"],
+  // Title scan accepts PDFs up to 25 MB and up to 50 MB total. Next buffers
+  // request bodies for middleware by default at 10 MB.
+  experimental: {
+    middlewareClientMaxBodySize: "60mb",
+  },
   // Initial official state PDF templates are read by the server at seed time.
   outputFileTracingIncludes: {
     "/api/forms/**": ["./form-templates/**/*"],
     "/forms/**": ["./form-templates/**/*"],
+    "/api/title-scan/**": ["./node_modules/@hyzyla/pdfium/dist/pdfium.wasm"],
   },
   // Allow the cloud preview hostname while developing locally.
   allowedDevOrigins: ["*.agent37.app", "*.style.dev"],

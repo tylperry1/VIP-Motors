@@ -155,17 +155,19 @@ export type SmartFormPreparedField = {
   max_length: number | null;
 };
 
-/** Separates the saved record value from the value currently shown on the form. */
+/**
+ * Separates the saved record value from the value currently shown on the form.
+ * A field can be MISSING only when the source record has no value and the
+ * form also has no value. If the source record has a value, an empty or
+ * different form value is an OVERRIDE, never a missing record value.
+ */
 export function smartFormFieldStatus(
   sourceValue: string | null | undefined,
   currentValue: string | boolean | null | undefined,
 ): SmartFormFieldStatus {
   const source = String(sourceValue ?? "").trim();
   const current = typeof currentValue === "boolean" ? (currentValue ? "true" : "") : String(currentValue ?? "").trim();
-  if (source) {
-    if (!current) return "missing";
-    return current === source ? "auto" : "override";
-  }
+  if (source) return current === source ? "auto" : "override";
   return current ? "manual" : "missing";
 }
 
